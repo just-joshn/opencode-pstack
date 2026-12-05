@@ -2519,15 +2519,13 @@ export class Workers {
     const selected = new Map<string, WorkerRecord>();
     const queue = [parentID];
     const seen = new Set(queue);
-    while (queue.length) {
-      const parent = queue.pop();
-      if (parent === undefined) break;
-      const add = (worker: WorkerRecord) => {
-        if (seen.has(worker.id)) return;
-        seen.add(worker.id);
-        selected.set(worker.id, worker);
-        if (!worker.host) queue.push(worker.id);
-      };
+    const add = (worker: WorkerRecord) => {
+      if (seen.has(worker.id)) return;
+      seen.add(worker.id);
+      selected.set(worker.id, worker);
+      if (!worker.host) queue.push(worker.id);
+    };
+    for (let parent = queue.pop(); parent !== undefined; parent = queue.pop()) {
       for (const worker of records) {
         if (worker.parentID === parent && !isGone(worker)) add(worker);
       }
@@ -3126,55 +3124,59 @@ export class Workers {
 
   async reconcile(runs: readonly RunRecord[]) {
     for (const run of runs) {
-      for (const worker of await this.deps.store.listWorkers(run.id)) {
-        if (worker.host) {
-          if (worker.state === "running" || worker.state === "idle")
-            await this.watchRemote(worker);
-          else if (worker.state === "pending" && worker.boot !== boot())
-            await this.removeInterruptedSpawn(run, worker);
-          continue;
-        }
-        if (!isInFlight(worker)) continue;
-        let session;
-        try {
-          session = await getSessionIfFound(this.ctx, worker.id);
-        } catch (error) {
-          console.warn(
-            `pstack: could not inspect worker ${worker.id} during reconciliation`,
-            error,
-          );
-          continue;
-        }
-        if (!session) {
-          await this.setState(worker, "lost", "its session is gone");
-          continue;
-        }
-        let messages: readonly TranscriptMessage[];
-        try {
-          messages = await this.ctx.session.context({ sessionID: worker.id });
-        } catch (error) {
-          if (isSessionNotFoundError(error)) {
-            await this.setState(worker, "lost", "its session is gone");
-            continue;
-          }
-          console.warn(
-            `pstack: could not read worker ${worker.id} transcript during reconciliation`,
-            error,
-          );
-          continue;
-        }
-        if (worker.state !== "running") {
-          if (worker.boot !== boot())
-            await this.removeInterruptedSpawn(run, worker);
-          continue;
-        }
-        if (!worker.linked) await this.relayFinished(worker, messages);
-        else {
-          const round = finishedRound(messages);
-          if (round) await this.settleLinked(worker, round.state, round.error);
-        }
-      }
+      for (const worker of await this.deps.store.listWorkers(run.id))
+        await this.reconcileWorker(run, worker);
     }
+  }
+
+  private async reconcileWorker(run: RunRecord, worker: WorkerRecord) {
+    if (worker.host) {
+      if (worker.state === "running" || worker.state === "idle")
+        await this.watchRemote(worker);
+      else if (worker.state === "pending" && worker.boot !== boot())
+        await this.removeInterruptedSpawn(run, worker);
+      return;
+    }
+    if (!isInFlight(worker)) return;
+    let session;
+    try {
+      session = await getSessionIfFound(this.ctx, worker.id);
+    } catch (error) {
+      console.warn(
+        `pstack: could not inspect worker ${worker.id} during reconciliation`,
+        error,
+      );
+      return;
+    }
+    if (!session) {
+      await this.setState(worker, "lost", "its session is gone");
+      return;
+    }
+    let messages: readonly TranscriptMessage[];
+    try {
+      messages = await this.ctx.session.context({ sessionID: worker.id });
+    } catch (error) {
+      if (isSessionNotFoundError(error)) {
+        await this.setState(worker, "lost", "its session is gone");
+        return;
+      }
+      console.warn(
+        `pstack: could not read worker ${worker.id} transcript during reconciliation`,
+        error,
+      );
+      return;
+    }
+    if (worker.state !== "running") {
+      if (worker.boot !== boot())
+        await this.removeInterruptedSpawn(run, worker);
+      return;
+    }
+    if (!worker.linked) {
+      await this.relayFinished(worker, messages);
+      return;
+    }
+    const round = finishedRound(messages);
+    if (round) await this.settleLinked(worker, round.state, round.error);
   }
 
   dispose() {

@@ -187,25 +187,26 @@ export function registerHistoryTool(
             ),
           };
         }
-        if (input.action === "context" && nonEmptyString(input.sessionID)) {
-          const worker = await store.workerForSession(input.sessionID);
-          if (worker?.host) {
-            if (
-              worker.parentID !== caller.id &&
-              (await runOwnerProject(ctx, store, worker.runID)) !== projectID
-            )
-              throw new Error(
-                "The host session was not recorded by this project.",
-              );
-            if (
-              nonEmptyString(input.directory) &&
-              input.directory !== worker.directory
-            )
-              throw new Error("The host worker is at a different directory.");
-            return {
-              content: JSON.stringify(await workers.remoteContext(worker)),
-            };
-          }
+        const worker =
+          input.action === "context" && nonEmptyString(input.sessionID)
+            ? await store.workerForSession(input.sessionID)
+            : undefined;
+        if (worker?.host) {
+          if (
+            worker.parentID !== caller.id &&
+            (await runOwnerProject(ctx, store, worker.runID)) !== projectID
+          )
+            throw new Error(
+              "The host session was not recorded by this project.",
+            );
+          if (
+            nonEmptyString(input.directory) &&
+            input.directory !== worker.directory
+          )
+            throw new Error("The host worker is at a different directory.");
+          return {
+            content: JSON.stringify(await workers.remoteContext(worker)),
+          };
         }
         const canonicalDirectory = await canonicalPath(directory);
         const scopedDirectory = await scopedHistoryDirectory(

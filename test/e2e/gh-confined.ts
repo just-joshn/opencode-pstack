@@ -117,36 +117,36 @@ function parseApiArgs(apiArgs: readonly string[]) {
     const short = arg.startsWith("--") ? null : SHORT_API_FLAG.exec(arg);
     const shortFlag = short?.[1];
     const eq = arg.indexOf("=");
+    const flagBeforeEquals = eq === -1 ? arg : arg.slice(0, eq);
     const flagName =
-      shortFlag !== undefined
-        ? `-${shortFlag}`
-        : eq === -1
-          ? arg
-          : arg.slice(0, eq);
+      shortFlag === undefined ? flagBeforeEquals : `-${shortFlag}`;
     if (flagName === "--hostname" || flagName === "--input")
       refuse(`${flagName} is not allowed with gh api`);
-    if (API_VALUE_FLAGS.has(flagName)) {
-      const shortValue = short?.[2];
-      const inline =
-        short !== null
-          ? shortValue !== undefined && shortValue !== ""
-            ? shortValue.replace(/^=/, "")
-            : undefined
-          : eq === -1
-            ? undefined
-            : arg.slice(eq + 1);
-      const value = inline ?? apiArgs[++index];
-      if (value === undefined) refuse(`flag ${flagName} requires a value`);
-      if (flagName === "-X" || flagName === "--method")
-        method = value.toUpperCase();
-      else if (flagName === "-f" || flagName === "--raw-field")
-        fields.push({ raw: true, spec: value });
-      else if (flagName === "-F" || flagName === "--field")
-        fields.push({ raw: false, spec: value });
+    if (!API_VALUE_FLAGS.has(flagName)) {
+      if (!arg.startsWith("-")) positionals.push(arg);
       continue;
     }
-    if (arg.startsWith("-")) continue;
-    positionals.push(arg);
+    const shortValue = short?.[2];
+    const valueAfterEquals = eq === -1 ? undefined : arg.slice(eq + 1);
+    const attachedShort =
+      shortValue === "" ? undefined : shortValue?.replace(/^=/, "");
+    const inline = short === null ? valueAfterEquals : attachedShort;
+    const value = inline ?? apiArgs[++index];
+    if (value === undefined) refuse(`flag ${flagName} requires a value`);
+    switch (flagName) {
+      case "-X":
+      case "--method":
+        method = value.toUpperCase();
+        break;
+      case "-f":
+      case "--raw-field":
+        fields.push({ raw: true, spec: value });
+        break;
+      case "-F":
+      case "--field":
+        fields.push({ raw: false, spec: value });
+        break;
+    }
   }
   if (positionals.length !== 1)
     refuse("gh api requires exactly one endpoint argument");
