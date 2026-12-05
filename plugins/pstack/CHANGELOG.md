@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.3 - 2026-12-05
+
+### Development
+
+- Simplify event dispatch, worker reconciliation, and run closing rules without changing tool behavior.
+- Flatten control flow in session history, model lookup, wake handling, webhook input, and development tooling.
+
 ## 0.3.2 - 2026-12-05
 
 ### Development
