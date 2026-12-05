@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.4 - 2026-12-05
+
+### Development
+
+- Share pending worker records across placements and reuse remote job cancellation for hold and interrupt.
+- Reuse validation and file writes in vendoring, and share setup across unit and integration tests.
+
 ## 0.3.3 - 2026-12-05
 
 ### Development

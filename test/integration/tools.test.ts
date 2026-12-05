@@ -19,7 +19,9 @@ import { renderRoleFile } from "../../plugins/pstack/src/models.ts";
 import {
   at,
   call,
+  enablePersistentMode,
   eventually,
+  promptAndReadToolCalls,
   promptAndWait,
   promptAnswering,
   pstackStatus,
@@ -28,6 +30,7 @@ import {
   settle,
   startServer,
   toolCalls,
+  waitForPersistentModeEntries,
 } from "./harness.ts";
 
 let server: Server;
@@ -210,12 +213,12 @@ await describe("tools", async () => {
     { timeout: 60_000 },
     async () => {
       const session = await newSession("detect");
-      await promptAndWait(
+      const [detect] = await promptAndReadToolCalls(
         server,
         session.id,
-        call("pstack_models", { action: "detect" }),
+        "pstack_models",
+        { action: "detect" },
       );
-      const [detect] = await toolCalls(server, session.id, "pstack_models");
       expect(detect?.state.status).toBe("completed");
       expect(detect?.state.metadata?.["models"]).toEqual(
         expect.arrayContaining(["scripted/test", "scripted/tiered"]),
@@ -331,20 +334,8 @@ await describe("tools", async () => {
         ],
       };
       const persistent = await newSession("persistent");
-      await server.client.session.command({
-        sessionID: persistent.id,
-        name: "poteto-mode",
-        text: "--on",
-      });
-      await eventually(async () =>
-        (
-          await server.client.experimental.session.instructions.entry.list({
-            sessionID: persistent.id,
-          })
-        ).length === 2
-          ? true
-          : undefined,
-      );
+      await enablePersistentMode(server, persistent.id);
+      await waitForPersistentModeEntries(server, persistent.id);
 
       const session = await newSession("write");
       const asked = await promptAnswering(

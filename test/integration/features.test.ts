@@ -8,6 +8,7 @@ import { expect } from "expect";
 import {
   at,
   call,
+  promptAndReadToolCalls,
   promptAndWait,
   pstackStatus,
   resultText,
@@ -41,12 +42,12 @@ await describe("features", async () => {
         ...at(server),
         title: "features",
       });
-      await promptAndWait(
+      const [detect] = await promptAndReadToolCalls(
         server,
         session.id,
-        call("pstack_models", { action: "detect" }),
+        "pstack_models",
+        { action: "detect" },
       );
-      const [detect] = await toolCalls(server, session.id, "pstack_models");
       expect(detect?.state.status).toBe("completed");
       expect(detect?.state.metadata?.["missing"]).toEqual([
         "todowrite",

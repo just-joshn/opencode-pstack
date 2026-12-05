@@ -19,8 +19,10 @@ import path from "node:path";
 import {
   at,
   call,
+  enablePersistentMode,
   eventually,
   PACKAGE_ROOT,
+  promptAndReadToolCalls,
   promptAndWait,
   run,
   type Server,
@@ -203,12 +205,12 @@ await describe("package", async () => {
         ...at(running),
         title: "installed",
       });
-      await promptAndWait(
+      const [detect] = await promptAndReadToolCalls(
         running,
         session.id,
-        call("pstack_models", { action: "detect" }),
+        "pstack_models",
+        { action: "detect" },
       );
-      const [detect] = await toolCalls(running, session.id, "pstack_models");
       expect(detect?.state.status).toBe("completed");
       await promptAndWait(
         running,
@@ -221,11 +223,7 @@ await describe("package", async () => {
         path.join(installed, "skills", "poteto-mode"),
       );
 
-      await running.client.session.command({
-        sessionID: session.id,
-        name: "poteto-mode",
-        text: "--on",
-      });
+      await enablePersistentMode(running, session.id);
       const entry = await eventually(async () =>
         (
           await running.client.experimental.session.instructions.entry.list({

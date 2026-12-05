@@ -7,6 +7,10 @@ import {
   type WorkerRecord,
 } from "../../plugins/pstack/src/run-state.ts";
 import type { Workers } from "../../plugins/pstack/src/workers.ts";
+import {
+  HISTORY_WORKTREE as WORKTREE,
+  historyWorker as workerRecord,
+} from "./fakes.ts";
 import { asCtx, toolContext, toolHarness } from "./recording-context.ts";
 
 interface HistorySession {
@@ -53,27 +57,6 @@ const isWorkers = (value: unknown): value is Workers =>
   typeof value === "object" && value !== null && "remoteContext" in value;
 
 const REPO = "/repo";
-const WORKTREE = "/repo/wt";
-
-const workerRecord = (
-  runID: string,
-  id: string,
-  parentID: string,
-  extra: Partial<WorkerRecord> = {},
-): WorkerRecord => ({
-  id,
-  runID,
-  parentID,
-  agent: "general",
-  description: "worker",
-  placement: "worktree",
-  linked: true,
-  directory: WORKTREE,
-  state: "idle",
-  created: 1,
-  updated: 1,
-  ...extra,
-});
 
 async function setup(
   options: {

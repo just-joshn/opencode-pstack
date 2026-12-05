@@ -21,7 +21,6 @@ import {
   familyOf,
   formatRef,
   isRejectedRef,
-  type ModelInfoLike,
   PANEL_ROLES,
   parseRoleFile,
   parseValue,
@@ -35,26 +34,9 @@ import {
   vendorOf,
   writeRoleFile,
 } from "../../plugins/pstack/src/models.ts";
+import { MODEL_EFFORTS, modelInfo as info } from "./fakes.ts";
 
-const LADDER = ["low", "medium", "high", "xhigh", "max"];
-
-function info(
-  providerID: string,
-  id: string,
-  variants: readonly string[],
-  extra: Partial<ModelInfoLike> = {},
-): ModelInfoLike {
-  return {
-    providerID,
-    id,
-    name: id,
-    type: "chat",
-    capabilities: { tools: true },
-    variants: variants.map((variant) => ({ id: variant })),
-    enabled: true,
-    ...extra,
-  };
-}
+const LADDER = [...MODEL_EFFORTS, "max"];
 
 const FULL: CatalogModel[] = catalogFrom([
   info("anthropic", "claude-opus-5-5", LADDER),

@@ -10,19 +10,20 @@ import type {
   RunRecord,
   WorkerRecord,
 } from "../../plugins/pstack/src/run-state.ts";
-import type { HostOption } from "../../plugins/pstack/src/workers.ts";
+import { workerRecord } from "./fakes.ts";
 import {
-  git,
   type Fixture,
   fixture,
   spawnInput,
   world,
   type WorldOptions,
-  workerRecord,
 } from "./workers-world.ts";
 import {
+  addFixtureRemote,
+  BOX,
   type HostScript,
   remoteHost,
+  remoteWorkerWorld,
   useRemoteHosts,
 } from "./workers-remote-host.ts";
 import {
@@ -37,27 +38,10 @@ import {
 let fx: Fixture;
 let sha: string;
 
-const PARENT = {
-  providerID: "anthropic",
-  id: "claude-opus-5-5",
-  variant: "high",
-};
-const BOX: HostOption = {
-  name: "box",
-  url: "https://box.invalid",
-  directory: "/srv/host",
-};
 await describe("hosted and remote worker bookkeeping", async () => {
   beforeAll(async () => {
     fx = await fixture();
-    await git(
-      fx.project,
-      "remote",
-      "add",
-      "origin",
-      "https://example.invalid/org/repo.git",
-    );
-    sha = await git(fx.project, "rev-parse", "HEAD");
+    sha = await addFixtureRemote(fx);
   });
   afterAll(async () => {
     await fx.dispose();
@@ -67,14 +51,8 @@ await describe("hosted and remote worker bookkeeping", async () => {
     script: Partial<HostScript> = {},
     options: WorldOptions = {},
   ) {
-    const host = remoteHost({ sha, ...script });
-    const w = world(fx, {
-      hosts: [BOX],
-      parentModel: PARENT,
-      ...options,
-    });
-    const spy = useRemoteHosts({ [BOX.url]: host });
-    const workers = w.workers({ watchTimeout: 300 });
+    const t = remoteWorkerWorld(fx, { sha, ...script }, options, 300);
+    const { w, workers } = t;
     const spawned = await toResult(
       workers.spawn(spawnInput({ host: "box", ref: "main", sha }), w.context),
     );
@@ -82,9 +60,7 @@ await describe("hosted and remote worker bookkeeping", async () => {
     const runID = text(spawned.metadata["runID"]);
     const record = async () => must(await w.store.getWorker(runID, sessionID));
     return {
-      w,
-      host,
-      workers,
+      ...t,
       sessionID,
       runID,
       record,
@@ -98,10 +74,6 @@ await describe("hosted and remote worker bookkeeping", async () => {
           spawnInput({ sessionID, prompt: "next step", ...extra }),
           w.context,
         ),
-      done: () => {
-        workers.dispose();
-        spy.mock.restore();
-      },
     };
   }
 

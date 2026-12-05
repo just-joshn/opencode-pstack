@@ -2,7 +2,34 @@ import { mock } from "node:test";
 import { OpenCode } from "@opencode/client";
 import { release } from "../../plugins/pstack/src/rpc.ts";
 import type { ModelInfoLike } from "../../plugins/pstack/src/models.ts";
+import type { HostOption } from "../../plugins/pstack/src/workers.ts";
+import { MODEL_EFFORTS, modelInfo } from "./fakes.ts";
 import { io } from "./strict.ts";
+import {
+  type Fixture,
+  git,
+  world,
+  type WorldOptions,
+} from "./workers-world.ts";
+
+const REMOTE_URL = "https://example.invalid/org/repo.git";
+
+export const PARENT_MODEL = {
+  providerID: "anthropic",
+  id: "claude-opus-5-5",
+  variant: "high",
+};
+
+export const BOX: HostOption = {
+  name: "box",
+  url: "https://box.invalid",
+  directory: "/srv/host",
+};
+
+export async function addFixtureRemote(fx: Fixture) {
+  await git(fx.project, "remote", "add", "origin", REMOTE_URL);
+  return git(fx.project, "rev-parse", "HEAD");
+}
 
 interface RemoteMessage {
   id?: string;
@@ -39,15 +66,7 @@ export interface HostScript {
 }
 
 export const CHAT_MODELS: readonly ModelInfoLike[] = [
-  {
-    providerID: "anthropic",
-    id: "claude-opus-5-5",
-    name: "opus",
-    type: "chat",
-    capabilities: { tools: true },
-    variants: ["low", "medium", "high", "xhigh"].map((id) => ({ id })),
-    enabled: true,
-  },
+  modelInfo("anthropic", "claude-opus-5-5", MODEL_EFFORTS, { name: "opus" }),
 ];
 
 export function remoteHost(script: HostScript) {
@@ -96,10 +115,7 @@ export function remoteHost(script: HostScript) {
     messages.set(sessionID, list);
     if (command.includes("git remote -v"))
       list.push(
-        reply(
-          script.fetchRemotes ??
-            "origin\thttps://example.invalid/org/repo.git (fetch)\n",
-        ),
+        reply(script.fetchRemotes ?? `origin\t${REMOTE_URL} (fetch)\n`),
       );
     else if (command.includes("git fetch"))
       list.push(reply(script.fetchedSha ?? script.sha));
@@ -354,4 +370,25 @@ export function useRemoteHosts(hosts: Record<string, RemoteHost>) {
       return found.client;
     },
   );
+}
+
+export function remoteWorkerWorld(
+  fx: Fixture,
+  script: HostScript,
+  options: WorldOptions,
+  watchTimeout: number,
+) {
+  const host = remoteHost(script);
+  const w = world(fx, { hosts: [BOX], parentModel: PARENT_MODEL, ...options });
+  const spy = useRemoteHosts({ [BOX.url]: host });
+  const workers = w.workers({ watchTimeout });
+  return {
+    w,
+    host,
+    workers,
+    done: () => {
+      workers.dispose();
+      spy.mock.restore();
+    },
+  };
 }

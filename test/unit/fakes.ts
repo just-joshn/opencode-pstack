@@ -1,4 +1,60 @@
-import type { Ctx } from "../../plugins/pstack/src/run-state.ts";
+import type { ModelInfoLike } from "../../plugins/pstack/src/models.ts";
+import type { Ctx, WorkerRecord } from "../../plugins/pstack/src/run-state.ts";
+
+export const MODEL_EFFORTS = ["low", "medium", "high", "xhigh"] as const;
+
+export function modelInfo(
+  providerID: string,
+  id: string,
+  variants: readonly string[] = MODEL_EFFORTS,
+  extra: Partial<ModelInfoLike> = {},
+): ModelInfoLike {
+  return {
+    providerID,
+    id,
+    name: id,
+    type: "chat",
+    capabilities: { tools: true },
+    variants: variants.map((variant) => ({ id: variant })),
+    enabled: true,
+    ...extra,
+  };
+}
+
+export function workerRecord(
+  runID: string,
+  fields: Partial<WorkerRecord> & Pick<WorkerRecord, "id">,
+): WorkerRecord {
+  return {
+    runID,
+    parentID: "ses_parent",
+    agent: "general",
+    description: "worker",
+    placement: "here",
+    linked: true,
+    state: "running",
+    created: 1,
+    updated: 1,
+    ...fields,
+  };
+}
+
+export const HISTORY_WORKTREE = "/repo/wt";
+
+export const historyWorker = (
+  runID: string,
+  id: string,
+  parentID: string,
+  extra: Partial<WorkerRecord> = {},
+) =>
+  workerRecord(runID, {
+    id,
+    parentID,
+    placement: "worktree",
+    directory: HISTORY_WORKTREE,
+    state: "idle",
+    ...extra,
+  });
 
 type Json = Parameters<Ctx["storage"]["set"]>[1];
 

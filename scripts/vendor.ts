@@ -275,16 +275,15 @@ const isString = (value: unknown): value is string => typeof value === "string";
 
 const isNumber = (value: unknown): value is number => typeof value === "number";
 
-const isStringArray = (value: unknown): value is string[] =>
-  Array.isArray(value) && value.every(isString);
+const isArrayOf =
+  <T>(check: (value: unknown) => value is T) =>
+  (value: unknown): value is T[] =>
+    Array.isArray(value) && value.every(check);
+
+const isStringArray = isArrayOf(isString);
 
 const isText = (value: unknown): value is Text =>
   isString(value) || isStringArray(value);
-
-const isArrayOf =
-  (check: (value: unknown) => boolean) =>
-  (value: unknown): boolean =>
-    Array.isArray(value) && value.every(check);
 
 const optional =
   (check: (value: unknown) => boolean) =>
@@ -508,6 +507,12 @@ async function run([command, ...args]: [string, ...string[]], cwd = ROOT) {
   return stdout;
 }
 
+async function writeOutput(target: string, { bytes, mode }: Output) {
+  await mkdir(path.dirname(target), { recursive: true });
+  await writeFile(target, bytes);
+  await chmod(target, mode === "100755" ? 0o755 : 0o644);
+}
+
 async function snapshotFrom(checkout: string, revisions: Revisions) {
   const head = (await run(["git", "-C", checkout, "rev-parse", "HEAD"])).trim();
   if (head !== revisions.upstream.commit)
@@ -558,10 +563,10 @@ async function snapshotFrom(checkout: string, revisions: Revisions) {
       throw new Error(
         `${entry.file} does not match upstream blob ${entry.blob}`,
       );
-    const target = path.join(SNAPSHOT, entry.file);
-    await mkdir(path.dirname(target), { recursive: true });
-    await writeFile(target, bytes);
-    await chmod(target, entry.mode === "100755" ? 0o755 : 0o644);
+    await writeOutput(path.join(SNAPSHOT, entry.file), {
+      bytes,
+      mode: entry.mode,
+    });
     files.push({
       source: entry.file,
       blob: entry.blob,
@@ -778,12 +783,8 @@ async function writeTree(result: BuildResult, previous: readonly FileEntry[]) {
     throw new Error(
       `Vendoring would overwrite or remove local files:\n${conflicts.join("\n")}`,
     );
-  for (const [destination, output] of writes) {
-    const target = path.join(ROOT, destination);
-    await mkdir(path.dirname(target), { recursive: true });
-    await writeFile(target, output.bytes);
-    await chmod(target, output.mode === "100755" ? 0o755 : 0o644);
-  }
+  for (const [destination, output] of writes)
+    await writeOutput(path.join(ROOT, destination), output);
   for (const file of removals) await rm(path.join(ROOT, file));
   return removals.length;
 }

@@ -18,12 +18,12 @@ import {
   registerWorkerLocation,
   type TranscriptMessage,
 } from "../../plugins/pstack/src/workers.ts";
+import { workerRecord } from "./fakes.ts";
 import {
   type Fixture,
   finished,
   fixture,
   spawnInput,
-  workerRecord,
   world,
   type World,
 } from "./workers-world.ts";

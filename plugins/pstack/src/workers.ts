@@ -370,22 +370,29 @@ function withSpawnDefaults(input: SpawnInput) {
   };
 }
 
-function workerStart(
+function pendingWorker(
   input: SpawnInput,
   ids: {
     readonly id: string;
     readonly runID: string;
     readonly parentID: string;
   },
+  model?: ModelRef,
 ) {
+  const now = Date.now();
   return {
-    id: ids.id,
-    runID: ids.runID,
-    parentID: ids.parentID,
+    ...ids,
     agent: input.agent,
     description: input.description,
     ...(input.role ? { role: input.role } : {}),
     ...(input.seat !== undefined ? { seat: input.seat } : {}),
+    ...(model ? { model: formatRef(model) } : {}),
+    ...(input.readOnly === true ? { readOnly: true } : {}),
+    boot: boot(),
+    state: "pending" as const,
+    ...deadline(input.stuckAfter, now),
+    created: now,
+    updated: now,
   };
 }
 
@@ -691,6 +698,31 @@ const sameRef = (a: ModelRef | undefined, b: ModelRef | undefined) =>
 
 type Catalog = ReturnType<typeof catalogFrom>;
 type HostClient = ReturnType<typeof OpenCode.make>;
+
+async function cancelRunningJobs(client: HostClient, sessionID: string) {
+  const jobs = await client.experimental.job.list({
+    sessionID,
+    descendants: true,
+    status: "running",
+  });
+  await Promise.all(
+    jobs.map((job) => client.experimental.job.cancel({ id: job.id })),
+  );
+}
+
+async function workerControlFailures(
+  workers: readonly WorkerRecord[],
+  control: (worker: WorkerRecord) => Promise<readonly string[]>,
+) {
+  const results = await Promise.allSettled(workers.map(control));
+  return results.flatMap((result, index) => {
+    if (result.status === "fulfilled") return result.value;
+    const worker = workers[index];
+    return worker === undefined
+      ? []
+      : [`${worker.id}: ${errorText(result.reason)}`];
+  });
+}
 
 const catalogHas = (catalog: Catalog, model: ModelRef) =>
   catalog.some(
@@ -1103,23 +1135,15 @@ export class Workers {
     const effectiveModel = model ?? agentModel;
     assertModelNotExcluded(effectiveModel, rejected);
     const childID = newSessionID();
-    const now = Date.now();
     const record: WorkerRecord = {
-      ...workerStart(input, {
-        id: childID,
-        runID: run.id,
-        parentID: caller.id,
-      }),
+      ...pendingWorker(
+        input,
+        { id: childID, runID: run.id, parentID: caller.id },
+        effectiveModel,
+      ),
       notes: resolved.notes,
-      ...(effectiveModel ? { model: formatRef(effectiveModel) } : {}),
-      ...(input.readOnly === true ? { readOnly: true } : {}),
-      ...deadline(input.stuckAfter, now),
       placement: "here",
       linked: true,
-      boot: boot(),
-      state: "pending",
-      created: now,
-      updated: now,
     };
     await this.deps.store.putWorker(record);
     let result;
@@ -1610,27 +1634,22 @@ export class Workers {
     const { place, permissions } = placement;
     const { signal } = context;
     const { resolved, model, agent, agentModel } = choice;
-    const effectiveModel = model ?? agentModel;
     const child = { runID: run.id, id: newSessionID() };
-    const now = Date.now();
     // Pending until the brief: the move runs a control-only round of its own, which is not the worker's work.
     await this.deps.store.putWorker({
-      ...workerStart(input, { ...child, parentID: caller.id }),
+      ...pendingWorker(
+        input,
+        { ...child, parentID: caller.id },
+        model ?? agentModel,
+      ),
       notes: resolved.notes,
       placement: input.worktree === true ? "worktree" : "directory",
-      ...(effectiveModel ? { model: formatRef(effectiveModel) } : {}),
       linked: true,
       directory: place.directory,
       ...withText("branch", place.branch),
       ...withText("ref", input.ref),
       sha: place.sha,
-      ...(input.readOnly === true ? { readOnly: true } : {}),
       createdWorktree: place.created,
-      boot: boot(),
-      state: "pending",
-      ...deadline(input.stuckAfter, now),
-      created: now,
-      updated: now,
     });
     let placed: boolean;
     try {
@@ -1771,27 +1790,22 @@ export class Workers {
     const reason = filled(place.sha)
       ? "its linked move could not be confirmed"
       : "it has a separate temporary output directory";
-    const effectiveModel = model ?? agentModel;
     const child = { runID: run.id, id: newSessionID() };
     const sessionID = child.id;
-    const now = Date.now();
     await this.deps.store.putWorker({
-      ...workerStart(input, { ...child, parentID: caller.id }),
+      ...pendingWorker(
+        input,
+        { ...child, parentID: caller.id },
+        model ?? agentModel,
+      ),
       notes: [...resolved.notes, reason],
       placement: "independent",
-      ...(effectiveModel ? { model: formatRef(effectiveModel) } : {}),
       linked: false,
       directory: place.directory,
       ...withText("branch", place.branch),
       ...withText("ref", input.ref),
       ...withText("sha", place.sha),
-      ...(input.readOnly === true ? { readOnly: true } : {}),
       createdWorktree: place.created,
-      boot: boot(),
-      state: "pending",
-      ...deadline(input.stuckAfter, now),
-      created: now,
-      updated: now,
     });
     try {
       const nextDepth = (await this.depthOf(caller.id)) + 1;
@@ -2080,14 +2094,12 @@ export class Workers {
       place = { projectID: location.project.id, directory };
       releaseFetchedRef = undefined;
       await cleanup();
-      const now = Date.now();
       await this.deps.store.putWorker({
-        ...workerStart(input, {
+        ...pendingWorker(input, {
           id: sessionID,
           runID: run.id,
           parentID: caller.id,
         }),
-        ...(input.readOnly === true ? { readOnly: true } : {}),
         placement: "host",
         linked: false,
         host: { name: host.name, url: host.url },
@@ -2096,11 +2108,6 @@ export class Workers {
         ref,
         sha: input.sha,
         createdWorktree: true,
-        boot: boot(),
-        state: "pending",
-        ...deadline(input.stuckAfter, now),
-        created: now,
-        updated: now,
       });
       await client.session.create(
         {
@@ -2732,49 +2739,26 @@ export class Workers {
         ? Boolean(worker.host) || isInFlight(worker)
         : isInFlight(worker),
     );
-    const results = await Promise.allSettled(
-      targets.map(async (worker): Promise<readonly string[]> => {
-        if (!worker.host) {
-          await this.ctx.session.interrupt({
-            sessionID: worker.id,
-            resume: false,
-          });
-          return [];
-        }
-        if (run.status === "complete") return this.haltWorker(worker, "");
-        const client = this.remoteClient(worker);
-        await client.session.interrupt({ sessionID: worker.id, resume: false });
-        const jobs = await client.experimental.job.list({
+    return workerControlFailures(targets, async (worker) => {
+      if (!worker.host) {
+        await this.ctx.session.interrupt({
           sessionID: worker.id,
-          descendants: true,
-          status: "running",
+          resume: false,
         });
-        await Promise.all(
-          jobs.map((job) => client.experimental.job.cancel({ id: job.id })),
-        );
         return [];
-      }),
-    );
-    return results.flatMap((result, index) => {
-      if (result.status !== "rejected") return result.value;
-      const target = targets[index];
-      return target === undefined
-        ? []
-        : [`${target.id}: ${errorText(result.reason)}`];
+      }
+      if (run.status === "complete") return this.haltWorker(worker, "");
+      const client = this.remoteClient(worker);
+      await client.session.interrupt({ sessionID: worker.id, resume: false });
+      await cancelRunningJobs(client, worker.id);
+      return [];
     });
   }
 
-  private async haltWorkers(workers: readonly WorkerRecord[], notice: string) {
-    const results = await Promise.allSettled(
-      workers.map((worker) => this.haltWorker(worker, notice)),
+  private haltWorkers(workers: readonly WorkerRecord[], notice: string) {
+    return workerControlFailures(workers, (worker) =>
+      this.haltWorker(worker, notice),
     );
-    return results.flatMap((result, index) => {
-      if (result.status !== "rejected") return result.value;
-      const worker = workers[index];
-      return worker === undefined
-        ? []
-        : [`${worker.id}: ${errorText(result.reason)}`];
-    });
   }
 
   private async interruptLocal(sessionID: string, notice: string) {
@@ -2808,14 +2792,7 @@ export class Workers {
           this.remoteLocation(worker),
         ),
       );
-      const jobs = await client.experimental.job.list({
-        sessionID: worker.id,
-        descendants: true,
-        status: "running",
-      });
-      await Promise.all(
-        jobs.map((job) => client.experimental.job.cancel({ id: job.id })),
-      );
+      await cancelRunningJobs(client, worker.id);
       return failures;
     } catch (error) {
       // A cold or unavailable broker must not prevent a best-effort direct interrupt; it still cannot confirm the hold.

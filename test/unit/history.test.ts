@@ -9,12 +9,14 @@ import {
 } from "@opencode/plugin/promise/tool";
 import { DateTime, Effect } from "effect";
 import { registerHistoryTool } from "../../plugins/pstack/src/history.ts";
-import {
-  RunStore,
-  type WorkerRecord,
-} from "../../plugins/pstack/src/run-state.ts";
+import { RunStore } from "../../plugins/pstack/src/run-state.ts";
 import { Workers } from "../../plugins/pstack/src/workers.ts";
-import { fakeCtx, type FakeSession, MemoryStorage } from "./fakes.ts";
+import {
+  fakeCtx,
+  type FakeSession,
+  historyWorker as workerRecord,
+  MemoryStorage,
+} from "./fakes.ts";
 
 type HistoryExecute = (
   input: {
@@ -82,26 +84,6 @@ const worktreeInfo = (directory: string): Worktree.Info =>
 type RegisteredTool = ReturnType<ToolEditor["list"]>[number];
 const isRegisteredTool = (value: unknown): value is RegisteredTool =>
   isRecord(value) && typeof value["execute"] === "function";
-
-const workerRecord = (
-  runID: string,
-  id: string,
-  parentID: string,
-  extra: Partial<WorkerRecord> = {},
-): WorkerRecord => ({
-  id,
-  runID,
-  parentID,
-  agent: "general",
-  description: "worker",
-  placement: "worktree",
-  linked: true,
-  directory: "/repo/wt",
-  state: "idle",
-  created: 1,
-  updated: 1,
-  ...extra,
-});
 
 async function setupHistory(options: {
   readonly sessions: Record<string, SessionRecord>;

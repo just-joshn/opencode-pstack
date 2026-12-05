@@ -4,11 +4,7 @@ import path from "node:path";
 import type { ToolContext } from "@opencode/plugin/promise/tool";
 import { Effect } from "effect";
 import type { ModelInfoLike } from "../../plugins/pstack/src/models.ts";
-import {
-  type Ctx,
-  RunStore,
-  type WorkerRecord,
-} from "../../plugins/pstack/src/run-state.ts";
+import { type Ctx, RunStore } from "../../plugins/pstack/src/run-state.ts";
 import type { RoleAgents } from "../../plugins/pstack/src/role-agents.ts";
 import {
   type TranscriptMessage,
@@ -18,7 +14,7 @@ import {
   Workers,
 } from "../../plugins/pstack/src/workers.ts";
 import { capture } from "../process.ts";
-import { MemoryStorage } from "./fakes.ts";
+import { MemoryStorage, MODEL_EFFORTS, modelInfo as chat } from "./fakes.ts";
 import { io, stub } from "./strict.ts";
 
 export async function git(cwd: string, ...args: string[]) {
@@ -76,29 +72,9 @@ export async function fixture(): Promise<Fixture> {
   };
 }
 
-const LADDER = ["low", "medium", "high", "xhigh"];
-
-export function chat(
-  providerID: string,
-  id: string,
-  variants: readonly string[] = LADDER,
-  extra: Partial<ModelInfoLike> = {},
-): ModelInfoLike {
-  return {
-    providerID,
-    id,
-    name: id,
-    type: "chat",
-    capabilities: { tools: true },
-    variants: variants.map((variant) => ({ id: variant })),
-    enabled: true,
-    ...extra,
-  };
-}
-
 export const CATALOG: readonly ModelInfoLike[] = [
   chat("anthropic", "claude-opus-5-5"),
-  chat("anthropic", "claude-opus-5-5-fast", LADDER, {
+  chat("anthropic", "claude-opus-5-5-fast", MODEL_EFFORTS, {
     modelID: "claude-opus-5-5",
     body: { speed: "fast" },
   }),
@@ -483,21 +459,3 @@ export const finished = (
     ...(error ? { error } : {}),
   },
 ];
-
-export function workerRecord(
-  runID: string,
-  extra: Partial<WorkerRecord> & Pick<WorkerRecord, "id">,
-): WorkerRecord {
-  return {
-    runID,
-    parentID: "ses_parent",
-    agent: "general",
-    description: "worker",
-    placement: "here",
-    linked: true,
-    state: "running",
-    created: 1,
-    updated: 1,
-    ...extra,
-  };
-}

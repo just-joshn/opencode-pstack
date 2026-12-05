@@ -11,7 +11,6 @@ import {
   type AutomationRecord,
   type RunHooks,
   type RunInput,
-  type WorkerRecord,
 } from "../../plugins/pstack/src/run-state.ts";
 import {
   type HarnessSession,
@@ -19,26 +18,7 @@ import {
   toolContext,
   toolHarness,
 } from "./recording-context.ts";
-import { MemoryStorage } from "./fakes.ts";
-
-const workerRecord = (
-  runID: string,
-  id: string,
-  parentID: string,
-  extra: Partial<WorkerRecord> = {},
-): WorkerRecord => ({
-  id,
-  runID,
-  parentID,
-  agent: "general",
-  description: "worker",
-  placement: "here",
-  linked: true,
-  state: "running",
-  created: 1,
-  updated: 1,
-  ...extra,
-});
+import { MemoryStorage, workerRecord } from "./fakes.ts";
 
 const automationRecord = (
   id: string,
@@ -281,7 +261,9 @@ await test("the owner updates only the fields it names, and lookups by run ID fa
 
 await test("a recorded worker updates its own record and its receipts stay unique", async () => {
   const { call, runID, store } = await setup();
-  await store.putWorker(workerRecord(runID, "ses_worker", "ses_owner"));
+  await store.putWorker(
+    workerRecord(runID, { id: "ses_worker", parentID: "ses_owner" }),
+  );
 
   const first = await call("ses_worker", {
     action: "update",
@@ -323,7 +305,7 @@ await test("a mirrored run belongs to no session, so even its recorded owner is 
     "Session ses_owner is neither the owner nor a recorded worker of run run_remote.",
   );
   await store.putWorker(
-    workerRecord("run_remote", "ses_stranger", "ses_owner"),
+    workerRecord("run_remote", { id: "ses_stranger", parentID: "ses_owner" }),
   );
   const result = await call("ses_stranger", {
     action: "update",
@@ -387,12 +369,11 @@ await test("a remote worker's update is written to its own session metadata, mer
 });
 
 await test("status lists workers, automations and verdicts with their state", async () => {
-  const unreachableDescendant = workerRecord(
-    "run_x",
-    "ses_descendant",
-    "ses_worker",
-    { description: "nested" },
-  );
+  const unreachableDescendant = workerRecord("run_x", {
+    id: "ses_descendant",
+    parentID: "ses_worker",
+    description: "nested",
+  });
   let audits = 0;
   const { call, runID, store } = await setup({
     hooks: {
@@ -406,7 +387,9 @@ await test("status lists workers, automations and verdicts with their state", as
     },
   });
   await store.putWorker(
-    workerRecord(runID, "ses_w1", "ses_owner", {
+    workerRecord(runID, {
+      id: "ses_w1",
+      parentID: "ses_owner",
       description: "build",
       state: "failed",
       reason: "oops",
@@ -477,7 +460,9 @@ await test("status of an empty run says none for every section, and a worker's v
   ]);
 
   calls.length = 0;
-  await store.putWorker(workerRecord(runID, "ses_worker", "ses_owner"));
+  await store.putWorker(
+    workerRecord(runID, { id: "ses_worker", parentID: "ses_owner" }),
+  );
   const worker = await call("ses_worker", { action: "status" });
   expect(worker.content).toContain('- ses_worker general "worker" running');
   expect(calls).toEqual([]);
@@ -485,7 +470,9 @@ await test("status of an empty run says none for every section, and a worker's v
 
 await test("only the owner arms the idle continuation, and only on an active run", async () => {
   const { call, runID, store } = await setup();
-  await store.putWorker(workerRecord(runID, "ses_worker", "ses_owner"));
+  await store.putWorker(
+    workerRecord(runID, { id: "ses_worker", parentID: "ses_owner" }),
+  );
 
   expect(
     await rejection(call("ses_worker", { action: "wake", idle: true })),
@@ -509,7 +496,9 @@ await test("only the owner arms the idle continuation, and only on an active run
 
 await test("schedule needs an active owner run, a trigger and a purpose, then hands over to the scheduling hook", async () => {
   const { call, runID, scheduled, store } = await setup();
-  await store.putWorker(workerRecord(runID, "ses_worker", "ses_owner"));
+  await store.putWorker(
+    workerRecord(runID, { id: "ses_worker", parentID: "ses_owner" }),
+  );
   const trigger = { type: "at", at: "in 5 minutes" } as const;
 
   expect(
@@ -554,7 +543,9 @@ await test("schedule needs an active owner run, a trigger and a purpose, then ha
 
 await test("automation records and disarms wakes for the owner only, and a closed run takes no new wake", async () => {
   const { call, calls, runID, store } = await setup();
-  await store.putWorker(workerRecord(runID, "ses_worker", "ses_owner"));
+  await store.putWorker(
+    workerRecord(runID, { id: "ses_worker", parentID: "ses_owner" }),
+  );
 
   expect(
     await rejection(
@@ -606,8 +597,12 @@ await test("automation records and disarms wakes for the owner only, and a close
 
 await test("verdicts need every field, an independent verifier that is a recorded worker, and the owner", async () => {
   const { call, runID, store } = await setup();
-  await store.putWorker(workerRecord(runID, "ses_verifier", "ses_owner"));
-  await store.putWorker(workerRecord(runID, "ses_worker", "ses_owner"));
+  await store.putWorker(
+    workerRecord(runID, { id: "ses_verifier", parentID: "ses_owner" }),
+  );
+  await store.putWorker(
+    workerRecord(runID, { id: "ses_worker", parentID: "ses_owner" }),
+  );
   const fields = {
     patch: "0123456789abcdef0123",
     head: "deadbeef",
@@ -753,7 +748,9 @@ await test("closing without a paused or completed hook falls back to the held ho
 
 await test("closing needs the owner, the evidence for complete and block, and rejects a run that is already finished", async () => {
   const { call, runID, store } = await setup();
-  await store.putWorker(workerRecord(runID, "ses_worker", "ses_owner"));
+  await store.putWorker(
+    workerRecord(runID, { id: "ses_worker", parentID: "ses_owner" }),
+  );
 
   expect(await rejection(call("ses_worker", { action: "stop" }))).toBe(
     "Only the run's owner session can stop it.",
@@ -838,7 +835,9 @@ await test("a run that changed between reading and closing is not overwritten", 
 
 await test("resume reactivates a paused or blocked run, but a held run waits for the operator", async () => {
   const { call, runID, store, calls } = await setup();
-  await store.putWorker(workerRecord(runID, "ses_worker", "ses_owner"));
+  await store.putWorker(
+    workerRecord(runID, { id: "ses_worker", parentID: "ses_owner" }),
+  );
 
   expect(await rejection(call("ses_worker", { action: "resume" }))).toBe(
     "Only the run's owner session resumes it.",
@@ -893,7 +892,9 @@ await test("resume does not overwrite a run that changed while it was being read
 
 await test("release asks the operator, then moves a held run to paused", async () => {
   const { call, runID, store, permissionCalls, calls } = await setup();
-  await store.putWorker(workerRecord(runID, "ses_worker", "ses_owner"));
+  await store.putWorker(
+    workerRecord(runID, { id: "ses_worker", parentID: "ses_owner" }),
+  );
 
   expect(await rejection(call("ses_worker", { action: "release" }))).toBe(
     "Only the run's owner session releases it.",

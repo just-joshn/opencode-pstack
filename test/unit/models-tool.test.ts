@@ -30,27 +30,8 @@ import {
   writeRoleFile,
 } from "../../plugins/pstack/src/models.ts";
 import type { Ctx } from "../../plugins/pstack/src/run-state.ts";
+import { MODEL_EFFORTS as LADDER, modelInfo as info } from "./fakes.ts";
 import { asRecord, errorMessage, io, must, stub } from "./strict.ts";
-
-const LADDER = ["low", "medium", "high", "xhigh"];
-
-function info(
-  providerID: string,
-  id: string,
-  variants: readonly string[],
-  extra: Partial<ModelInfoLike> = {},
-): ModelInfoLike {
-  return {
-    providerID,
-    id,
-    name: id,
-    type: "chat",
-    capabilities: { tools: true },
-    variants: variants.map((variant) => ({ id: variant })),
-    enabled: true,
-    ...extra,
-  };
-}
 
 const temporary = async () =>
   realpath(await mkdtemp(path.join(tmpdir(), "oc-pstack-models-tool-")));
