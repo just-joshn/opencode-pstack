@@ -544,10 +544,10 @@ export class RunStore {
     let current: string | undefined = sessionID;
     for (let depth = 0; current !== undefined && depth < 16; depth++) {
       const mode = await this.getMode(current);
-      if (typeof mode?.runID === "string" && mode.runID !== "") {
-        const run = await this.getRun(mode.runID);
-        if (run) return run;
-      }
+      const modeRun = nonEmptyString(mode?.runID)
+        ? await this.getRun(mode.runID)
+        : undefined;
+      if (modeRun) return modeRun;
       const worker = await this.workerForSession(current);
       if (worker) return this.getRun(worker.runID);
       const session: Session | undefined = await getSessionIfFound(
@@ -555,10 +555,11 @@ export class RunStore {
         current,
       );
       const marker = session?.metadata?.["pstack"];
-      if (isRecord(marker) && typeof marker["runID"] === "string") {
-        const run = await this.getRun(marker["runID"]);
-        if (run) return run;
-      }
+      const markedRun =
+        isRecord(marker) && typeof marker["runID"] === "string"
+          ? await this.getRun(marker["runID"])
+          : undefined;
+      if (markedRun) return markedRun;
       current = session?.parentID ?? undefined;
     }
     return undefined;
@@ -854,13 +855,22 @@ export interface RunHooks {
   readonly forget: (sessionID?: string) => void;
 }
 
-const CLOSING_STATUS = {
-  pause: "paused",
-  block: "blocked",
-  complete: "complete",
-  stop: "stopped",
-  hold: "held",
-} as const satisfies Record<string, RunStatus>;
+const CLOSING_ACTIONS = {
+  pause: { status: "paused" },
+  block: {
+    status: "blocked",
+    missingReason: "block needs the dead end in reason.",
+  },
+  complete: {
+    status: "complete",
+    missingReason: "complete needs the predicate evidence in reason.",
+  },
+  stop: { status: "stopped" },
+  hold: { status: "held" },
+} as const satisfies Record<
+  string,
+  { status: RunStatus; missingReason?: string }
+>;
 
 const OWNER_ONLY = {
   wake: "Only the run's owner session arms or disarms its continuation.",
@@ -879,11 +889,6 @@ const OWNER_ONLY = {
   Exclude<RunInput["action"], "start" | "update" | "status">,
   string
 >;
-
-const REQUIRED_REASON = {
-  complete: "complete needs the predicate evidence in reason.",
-  block: "block needs the dead end in reason.",
-};
 
 const RUN_FIELDS = [
   "goal",
@@ -1287,21 +1292,6 @@ export function registerRunTool(ctx: Ctx, store: RunStore, hooks: RunHooks) {
       }
       case "verdict":
         return recordVerdict(store, run, input, context.sessionID);
-      case "pause":
-      case "block":
-      case "complete":
-      case "stop":
-      case "hold": {
-        if (
-          (action === "complete" || action === "block") &&
-          !nonEmptyString(input.reason)
-        )
-          throw new Error(REQUIRED_REASON[action]);
-        const status = CLOSING_STATUS[action];
-        if (!OPEN_STATUSES.has(run.status) && status !== run.status)
-          throw new Error(`Run ${run.id} is already ${run.status}.`);
-        return close(run, status, input.reason, context);
-      }
       case "resume": {
         if (run.status === "held")
           throw new Error(
@@ -1361,7 +1351,20 @@ export function registerRunTool(ctx: Ctx, store: RunStore, hooks: RunHooks) {
           content: describeRun(next),
         };
       }
+      case "pause":
+      case "block":
+      case "complete":
+      case "stop":
+      case "hold":
+        break;
     }
+    const closing = CLOSING_ACTIONS[action];
+    if ("missingReason" in closing && !nonEmptyString(input.reason))
+      throw new Error(closing.missingReason);
+    const { status } = closing;
+    if (!OPEN_STATUSES.has(run.status) && status !== run.status)
+      throw new Error(`Run ${run.id} is already ${run.status}.`);
+    return close(run, status, input.reason, context);
   };
 
   return ctx.tool.transform((editor) => {

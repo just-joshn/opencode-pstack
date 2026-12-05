@@ -268,9 +268,11 @@ function parseRoleJSON(text: string, file: string): RoleFile {
       continue;
     }
     const values = jsonRoleValues(role, value);
-    if (values === undefined)
+    if (values === undefined) {
       tally.invalid.push(`Invalid model value for ${role}`);
-    else tally.roles[role] = values;
+      continue;
+    }
+    tally.roles[role] = values;
   }
   const { defaults, budget } = config;
   return assembleRoleFile(
@@ -510,8 +512,8 @@ export function vendorOf(model: {
       .toLowerCase()
       .replace(/^.*\//, "")
       .replace(STRIP_MODEL_PREFIX, "");
-    for (const [pattern, vendor] of VENDORS)
-      if (pattern.test(name)) return vendor;
+    const match = VENDORS.find(([pattern]) => pattern.test(name));
+    if (match) return match[1];
   }
   return (
     (model.canonical === undefined

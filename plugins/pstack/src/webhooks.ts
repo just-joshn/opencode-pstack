@@ -785,20 +785,21 @@ async function main() {
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (chunk: string) => {
     buffer += chunk;
-    let newline = buffer.indexOf("\n");
-    while (newline !== -1) {
+    for (
+      let newline = buffer.indexOf("\n");
+      newline !== -1;
+      newline = buffer.indexOf("\n")
+    ) {
       const line = buffer.slice(0, newline).trim();
       buffer = buffer.slice(newline + 1);
-      if (line !== "") {
-        try {
-          const value: unknown = JSON.parse(line);
-          if (isRecord(value) && value["jsonrpc"] === "2.0")
-            server.handle(value).catch(report);
-        } catch {
-          process.stderr.write("pstack-webhooks: ignored an unparsable line\n");
-        }
+      if (line === "") continue;
+      try {
+        const value: unknown = JSON.parse(line);
+        if (isRecord(value) && value["jsonrpc"] === "2.0")
+          server.handle(value).catch(report);
+      } catch {
+        process.stderr.write("pstack-webhooks: ignored an unparsable line\n");
       }
-      newline = buffer.indexOf("\n");
     }
   });
   process.stdin.on("end", () => {

@@ -100,14 +100,13 @@ export class Continuation {
       return;
     const ticks =
       this.timerTicks.get(sessionID) ?? new Map<string, TimerTick>();
-    if (!ticks.has(messageID)) {
-      ticks.set(messageID, {
-        automationID: wake.automationID,
-        overlap: this.hasTimerTick(sessionID, wake.automationID),
-        delivered: false,
-      });
-      this.timerTicks.set(sessionID, ticks);
-    }
+    if (ticks.has(messageID)) return;
+    ticks.set(messageID, {
+      automationID: wake.automationID,
+      overlap: this.hasTimerTick(sessionID, wake.automationID),
+      delivered: false,
+    });
+    this.timerTicks.set(sessionID, ticks);
   }
 
   wakeDelivered(sessionID: string, messageID: string) {
@@ -635,15 +634,16 @@ export class Continuation {
         continue;
       }
       const automations = await this.store.listAutomations(run.id);
-      for (const automation of automations)
-        if (automation.deletePending)
-          await this.disarmOne(
-            run,
-            automation.id,
-            automation.reason ?? "disarmed",
-          ).catch((error: unknown) => {
-            console.warn("pstack: wake cleanup failed", error);
-          });
+      for (const automation of automations.filter(
+        (entry) => entry.deletePending,
+      ))
+        await this.disarmOne(
+          run,
+          automation.id,
+          automation.reason ?? "disarmed",
+        ).catch((error: unknown) => {
+          console.warn("pstack: wake cleanup failed", error);
+        });
       const recorded = automations.filter(
         (automation) => automation.state === "armed",
       );

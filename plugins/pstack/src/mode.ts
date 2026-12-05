@@ -127,16 +127,15 @@ export class ModeController {
     if (!nonEmptyString(mode?.runID)) return mode;
     const previous = await this.deps.store.getRun(mode.runID);
     if (previous?.stopCleanupPending) await this.deps.onRunClosed(previous);
-    if (previous && OPEN_STATUSES.has(previous.status)) {
-      const closed = await this.deps.store.updateRun(previous.id, (run) => ({
-        ...run,
-        status: "stopped",
-        stopCleanupPending: true,
-        reason: "superseded by a new /poteto-mode run",
-        wake: { ...run.wake, idle: false },
-      }));
-      if (closed) await this.deps.onRunClosed(closed);
-    }
+    if (!previous || !OPEN_STATUSES.has(previous.status)) return mode;
+    const closed = await this.deps.store.updateRun(previous.id, (run) => ({
+      ...run,
+      status: "stopped",
+      stopCleanupPending: true,
+      reason: "superseded by a new /poteto-mode run",
+      wake: { ...run.wake, idle: false },
+    }));
+    if (closed) await this.deps.onRunClosed(closed);
     return mode;
   }
 

@@ -147,22 +147,22 @@ export function occurrences(haystack: string, needle: string) {
 }
 
 export function place(source: string, layout: readonly LayoutRule[]) {
-  for (const rule of layout) {
-    const directory = rule.source.endsWith("/");
-    if (directory ? !source.startsWith(rule.source) : source !== rule.source)
-      continue;
-    if (rule.exclude !== undefined) return { excluded: rule.exclude } as const;
-    if (rule.destination === undefined)
-      throw new Error(
-        `Layout rule ${rule.source} has neither destination nor exclude`,
-      );
-    return {
-      destination: directory
-        ? rule.destination + source.slice(rule.source.length)
-        : rule.destination,
-    } as const;
-  }
-  throw new Error(`No layout rule places ${source}`);
+  const rule = layout.find((candidate) =>
+    candidate.source.endsWith("/")
+      ? source.startsWith(candidate.source)
+      : source === candidate.source,
+  );
+  if (rule === undefined) throw new Error(`No layout rule places ${source}`);
+  if (rule.exclude !== undefined) return { excluded: rule.exclude } as const;
+  if (rule.destination === undefined)
+    throw new Error(
+      `Layout rule ${rule.source} has neither destination nor exclude`,
+    );
+  return {
+    destination: rule.source.endsWith("/")
+      ? rule.destination + source.slice(rule.source.length)
+      : rule.destination,
+  } as const;
 }
 
 function decode(bytes: Uint8Array, source: string) {
@@ -226,16 +226,16 @@ export function scan(
       token,
       regex: new RegExp(token.pattern, `g${token.flags ?? ""}`),
     }));
+  const containsToken = (value: string) =>
+    compiled.some(({ regex }) =>
+      new RegExp(regex.source, regex.flags).test(value),
+    );
   if (allows.some((allow) => "everything" in allow)) {
     if (allows.length > 1)
       problems.push(
         `${destination}: a file-wide allow entry must be the file's only allow entry`,
       );
-    if (
-      !compiled.some(({ regex }) =>
-        new RegExp(regex.source, regex.flags).test(text),
-      )
-    )
+    if (!containsToken(text))
       problems.push(
         `${destination}: file-wide allow entry covers a file with no tracked token`,
       );
@@ -250,11 +250,7 @@ export function scan(
       problems.push(
         `${destination}: allow entry ${JSON.stringify(match)} expected ${String(allow.count)}, found ${String(found)}`,
       );
-    if (
-      !compiled.some(({ regex }) =>
-        new RegExp(regex.source, regex.flags).test(match),
-      )
-    )
+    if (!containsToken(match))
       problems.push(
         `${destination}: allow entry ${JSON.stringify(match)} contains no tracked token`,
       );
@@ -618,13 +614,7 @@ async function fetchPinned(revisions: Revisions) {
 
 const lstatIfExists = (file: string) =>
   lstat(file).catch((error: unknown) => {
-    if (
-      typeof error !== "object" ||
-      error === null ||
-      !("code" in error) ||
-      error.code !== "ENOENT"
-    )
-      throw error;
+    if (!(isRecord(error) && error["code"] === "ENOENT")) throw error;
   });
 
 interface GitState {

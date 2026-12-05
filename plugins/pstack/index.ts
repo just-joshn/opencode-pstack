@@ -334,44 +334,49 @@ async function setup(ctx: Plugin.Context) {
       signal: controller.signal,
     })) {
       try {
-        if (event.type === "model.updated") {
-          await refreshAgentModel();
-          continue;
-        }
-        if (event.type === "session.inbox.enqueued") {
-          const { sessionID, inboxID, item } = event.data;
-          if (item.type === "user")
-            continuation.wakeEnqueued(
-              sessionID,
-              inboxID,
-              item.payload.metadata,
-            );
-          continue;
-        }
-        if (
-          event.type === "session.inbox.delivered" ||
-          event.type === "session.inbox.cancelled"
-        ) {
-          const { sessionID, inboxID } = event.data;
-          if (event.type === "session.inbox.delivered")
-            continuation.wakeDelivered(sessionID, inboxID);
-          else continuation.wakeCancelled(sessionID, inboxID);
-          continue;
-        }
-        if (
-          event.type === "session.execution.succeeded" ||
-          event.type === "session.execution.failed" ||
-          event.type === "session.execution.interrupted"
-        )
-          continuation.sessionSettled(event.data.sessionID);
-        await workers.onEvent(event);
-        if (event.type === "session.deleted") {
-          try {
-            await continuation.sessionDeleted(event.data.sessionID);
-          } finally {
-            authorization.forget(event.data.sessionID);
+        switch (event.type) {
+          case "model.updated":
+            await refreshAgentModel();
+            continue;
+          case "session.inbox.enqueued": {
+            const { sessionID, inboxID, item } = event.data;
+            if (item.type === "user")
+              continuation.wakeEnqueued(
+                sessionID,
+                inboxID,
+                item.payload.metadata,
+              );
+            continue;
           }
+          case "session.inbox.delivered":
+            continuation.wakeDelivered(
+              event.data.sessionID,
+              event.data.inboxID,
+            );
+            continue;
+          case "session.inbox.cancelled":
+            continuation.wakeCancelled(
+              event.data.sessionID,
+              event.data.inboxID,
+            );
+            continue;
+          case "session.execution.succeeded":
+          case "session.execution.failed":
+          case "session.execution.interrupted":
+            continuation.sessionSettled(event.data.sessionID);
+            break;
+          case "session.execution.started":
+            break;
+          case "session.deleted":
+            await workers.onEvent(event);
+            try {
+              await continuation.sessionDeleted(event.data.sessionID);
+            } finally {
+              authorization.forget(event.data.sessionID);
+            }
+            continue;
         }
+        await workers.onEvent(event);
       } catch (error) {
         console.warn("pstack: event handling failed", event.type, error);
       }
