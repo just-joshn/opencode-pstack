@@ -15,7 +15,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
-import { renderRoleFile } from "../../plugins/pstack/src/models.ts";
+import { renderRoleFile } from "../../plugins/pstack/src/model-roles/models.ts";
 import {
   at,
   call,

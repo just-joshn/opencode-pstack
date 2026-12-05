@@ -26,9 +26,13 @@ import {
   resolveRole,
   ROLES,
   vendorOf,
-} from "./models.ts";
+} from "./model-roles/models.ts";
 import { PACKAGE_ROOT } from "./resources.ts";
-import { type RoleAgents, VARIANT_BASES, variantID } from "./role-agents.ts";
+import {
+  type RoleAgents,
+  VARIANT_BASES,
+  variantID,
+} from "./model-roles/role-agents.ts";
 import { PstackRpc, release } from "./rpc.ts";
 import {
   boot,

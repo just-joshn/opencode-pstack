@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { formatRef } from "../../plugins/pstack/src/models.ts";
+import { formatRef } from "../../plugins/pstack/src/model-roles/models.ts";
 import {
   at,
   pstackStatus,

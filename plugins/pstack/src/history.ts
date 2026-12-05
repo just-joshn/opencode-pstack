@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { canonicalPath } from "./models.ts";
+import { canonicalPath } from "./model-roles/models.ts";
 import { type Ctx, getSessionIfFound, type RunStore } from "./run-state.ts";
 import { isBusy, type Workers } from "./workers.ts";
 

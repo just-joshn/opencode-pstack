@@ -21,7 +21,7 @@ import {
   ROLES,
   resolveRole,
 } from "./models.ts";
-import type { Ctx } from "./run-state.ts";
+import type { Ctx } from "../run-state.ts";
 
 export const VARIANT_BASES = ["poteto-agent", "general"] as const;
 

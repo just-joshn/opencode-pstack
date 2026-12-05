@@ -12,7 +12,7 @@
  * Permission rules and this hook are not a sandbox. Real trust boundaries need external isolation.
  */
 import path from "node:path";
-import { canonicalPath } from "./models.ts";
+import { canonicalPath } from "./model-roles/models.ts";
 import {
   type Ctx,
   getSessionIfFound,

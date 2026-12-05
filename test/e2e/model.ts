@@ -6,7 +6,7 @@ import {
   formatRef,
   type ModelRef,
   parseValue,
-} from "../../plugins/pstack/src/models.ts";
+} from "../../plugins/pstack/src/model-roles/models.ts";
 import { at, type Server } from "../integration/harness.ts";
 import { testOpenAICredential } from "./openai.ts";
 

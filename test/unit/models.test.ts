@@ -34,7 +34,7 @@ import {
   validateRoles,
   vendorOf,
   writeRoleFile,
-} from "../../plugins/pstack/src/models.ts";
+} from "../../plugins/pstack/src/model-roles/models.ts";
 
 const LADDER = ["low", "medium", "high", "xhigh", "max"];
 

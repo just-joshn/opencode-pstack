@@ -12,7 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import type { ToolContext } from "@opencode/plugin/promise/tool";
 import { Schema } from "effect";
-import { type Ctx, isRecord } from "./run-state.ts";
+import { type Ctx, isRecord } from "../run-state.ts";
 
 export const ROLES = [
   "feature, refactoring",
