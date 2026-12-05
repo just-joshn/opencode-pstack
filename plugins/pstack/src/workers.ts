@@ -37,6 +37,7 @@ import {
   getSessionIfFound,
   isRecord,
   isWorkerRecord,
+  nonEmptyString as filled,
   OPEN_STATUSES,
   reportedProgress,
   type RunRecord,
@@ -50,6 +51,20 @@ import {
 const exec = promisify(execFile);
 const PLACEMENT_TIMEOUT_MS = 15_000;
 const PLACEMENT_RETRY_MS = 200;
+
+function withText<Key extends string>(key: Key, value: unknown) {
+  const result: Partial<Record<Key, string>> = {};
+  if (filled(value)) result[key] = value;
+  return result;
+}
+
+const isGone = (worker: Pick<WorkerRecord, "state">) =>
+  worker.state === "removed" || worker.state === "lost";
+
+const isInFlight = (worker: Pick<WorkerRecord, "state">) =>
+  worker.state === "running" ||
+  worker.state === "pending" ||
+  worker.state === "placed";
 
 function rpcFailures(value: unknown): string[] {
   const failures = isRecord(value) ? value["failures"] : undefined;
@@ -254,6 +269,28 @@ async function git(cwd: string, args: readonly string[], signal: AbortSignal) {
 const canonical = async (directory: string) =>
   realpath(directory).catch(() => path.resolve(directory));
 
+function isInside(root: string, directory: string) {
+  const relative = path.relative(root, directory);
+  return (
+    relative !== "" &&
+    relative !== ".." &&
+    !relative.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relative)
+  );
+}
+
+const commitOf = (cwd: string, ref: string, signal: AbortSignal) =>
+  git(
+    cwd,
+    ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`],
+    signal,
+  ).catch(() => {
+    signal.throwIfAborted();
+    throw new Error(
+      `${ref} does not resolve to a commit in ${cwd}. Fetch it first.`,
+    );
+  });
+
 const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 const FULL_SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 
@@ -290,7 +327,7 @@ const DURATION_MS: Readonly<Record<string, number>> = {
 };
 
 function deadline(stuckAfter: string | undefined, now: number) {
-  if (typeof stuckAfter !== "string" || stuckAfter === "") return {};
+  if (!filled(stuckAfter)) return {};
   const match = /^(\d+(?:\.\d+)?)\s+(second|minute|hour|day)s?$/i.exec(
     stuckAfter.trim(),
   );
@@ -307,6 +344,51 @@ function deadline(stuckAfter: string | undefined, now: number) {
   return { stuckAfter, deadline: now + delta };
 }
 
+function assertPlacement(input: SpawnInput) {
+  const placements = [
+    input.host,
+    input.directory,
+    input.worktree === true ? "worktree" : undefined,
+  ].filter(Boolean);
+  if (placements.length > 1)
+    throw new Error("Choose one placement: host, directory, or worktree.");
+  if (filled(input.sessionID) && placements.length > 0)
+    throw new Error(
+      "A follow-up reaches the child where it already runs. Omit host, directory and worktree with sessionID.",
+    );
+}
+
+function withSpawnDefaults(input: SpawnInput) {
+  const readOnly =
+    input.role === "arena cross-judge pool" || input.readOnly === true;
+  return {
+    ...input,
+    readOnly,
+    worktree:
+      input.worktree === true ||
+      (!readOnly && !filled(input.host) && !filled(input.directory)),
+  };
+}
+
+function workerStart(
+  input: SpawnInput,
+  ids: {
+    readonly id: string;
+    readonly runID: string;
+    readonly parentID: string;
+  },
+) {
+  return {
+    id: ids.id,
+    runID: ids.runID,
+    parentID: ids.parentID,
+    agent: input.agent,
+    description: input.description,
+    ...(input.role ? { role: input.role } : {}),
+    ...(input.seat !== undefined ? { seat: input.seat } : {}),
+  };
+}
+
 function workerMarker(
   runID: string,
   parentID: string,
@@ -318,9 +400,7 @@ function workerMarker(
       runID,
       parentID,
       readOnly,
-      ...(typeof directory === "string" && directory !== ""
-        ? { directory }
-        : {}),
+      ...(filled(directory) ? { directory } : {}),
     },
   };
 }
@@ -359,6 +439,21 @@ async function qualifiedRef(
   return !found.includes(branch) && found.includes(tag) ? tag : branch;
 }
 
+async function validRemoteRef(
+  directory: string,
+  ref: string,
+  signal: AbortSignal,
+) {
+  const qualified = await qualifiedRef(directory, ref, signal);
+  await git(directory, ["check-ref-format", qualified], signal).catch(() => {
+    signal.throwIfAborted();
+    throw new Error(
+      "BLOCKED: The requested remote ref is not a valid Git ref.",
+    );
+  });
+  return qualified;
+}
+
 async function pushRepository(
   directory: string,
   ref: string,
@@ -379,14 +474,13 @@ async function pushRepository(
   if (configured === "" && branch !== undefined && branch !== "")
     configured = await config(`branch.${branch}.remote`);
   let remote: string | undefined = configured;
-  if (typeof remote !== "string" || remote === "") {
+  if (!filled(remote)) {
     const [onlyRemote, anotherRemote] = (
       await git(directory, ["remote"], signal)
     ).split("\n");
-    if (typeof anotherRemote !== "string" || anotherRemote === "")
-      remote = onlyRemote;
+    if (!filled(anotherRemote)) remote = onlyRemote;
   }
-  if (typeof remote !== "string" || remote === "" || remote === ".")
+  if (!filled(remote) || remote === ".")
     throw new Error(
       "BLOCKED: Configure a Git push remote for the requested ref before placing a remote worker.",
     );
@@ -465,17 +559,12 @@ const toRef = (
     ? {
         providerID: model.providerID,
         id: model.id,
-        ...(typeof model.variant === "string" && model.variant !== ""
-          ? { variant: model.variant }
-          : {}),
+        ...(filled(model.variant) ? { variant: model.variant } : {}),
       }
     : undefined;
 
 function recordedModel(worker: WorkerRecord): ModelRef | undefined {
-  const ref =
-    typeof worker.model === "string" && worker.model !== ""
-      ? parseValue(worker.model)
-      : undefined;
+  const ref = filled(worker.model) ? parseValue(worker.model) : undefined;
   return ref?.kind === "ref" ? ref : undefined;
 }
 
@@ -490,7 +579,7 @@ function assertModelNotExcluded(
 }
 
 function usesLegacyRoleAgent(agent: string | undefined, worker: WorkerRecord) {
-  if (typeof worker.role !== "string" || worker.role === "") return false;
+  if (!filled(worker.role)) return false;
   const role = worker.role.replaceAll(/[^a-z0-9-]+/g, "-");
   return agent === `pstack-${worker.agent}-${role}-${String(worker.seat ?? 1)}`;
 }
@@ -600,6 +689,40 @@ interface WorkerModel {
 const sameRef = (a: ModelRef | undefined, b: ModelRef | undefined) =>
   (a ? formatRef(a) : undefined) === (b ? formatRef(b) : undefined);
 
+type Catalog = ReturnType<typeof catalogFrom>;
+type HostClient = ReturnType<typeof OpenCode.make>;
+
+const catalogHas = (catalog: Catalog, model: ModelRef) =>
+  catalog.some(
+    (entry) =>
+      entry.providerID === model.providerID &&
+      entry.id === model.id &&
+      (!filled(model.variant) || entry.variants.includes(model.variant)),
+  );
+
+function assertDifferentVendor(
+  catalog: Catalog,
+  judge: ModelRef | undefined,
+  parent: ModelRef | undefined,
+) {
+  const vendor = (ref: ModelRef | undefined) =>
+    ref
+      ? (catalog.find(
+          (model) => model.providerID === ref.providerID && model.id === ref.id,
+        )?.vendor ?? vendorOf(ref))
+      : "unknown";
+  const judgeVendor = vendor(judge);
+  const ownerVendor = vendor(parent);
+  if (
+    judgeVendor === "unknown" ||
+    ownerVendor === "unknown" ||
+    judgeVendor === ownerVendor
+  )
+    throw new ResolveError(
+      "The judge must have a confirmed different model vendor from the parent. Try the next eligible seat or skip Phase C and disclose why.",
+    );
+}
+
 /**
  * Whether a role variant still matches its base's final definition apart from the model. Configuration is applied
  * after plugin transforms, so a user or project override of the base (its prompt or permissions) reaches the base but
@@ -679,41 +802,16 @@ export class Workers {
         ...(input.role ? { role: input.role } : {}),
         ...(input.seat !== undefined ? { seat: input.seat } : {}),
         ...(input.effort ? { effort: input.effort } : {}),
-        ...(typeof input.model === "string" && input.model !== ""
-          ? { model: input.model }
-          : {}),
+        ...(filled(input.model) ? { model: input.model } : {}),
         ...(rejected && rejected.size > 0 ? { rejected } : {}),
         roleFile,
         catalog,
         ...(parent ? { parent } : {}),
       });
-      if (input.role === "arena cross-judge pool") {
-        const vendor = (ref: ModelRef | undefined) =>
-          ref
-            ? (catalog.find(
-                (model) =>
-                  model.providerID === ref.providerID && model.id === ref.id,
-              )?.vendor ?? vendorOf(ref))
-            : "unknown";
-        const judge = vendor(resolved.ref);
-        const owner = vendor(parent);
-        if (judge === "unknown" || owner === "unknown" || judge === owner)
-          throw new ResolveError(
-            "The judge must have a confirmed different model vendor from the parent. Try the next eligible seat or skip Phase C and disclose why.",
-          );
-      }
+      if (input.role === "arena cross-judge pool")
+        assertDifferentVendor(catalog, resolved.ref, parent);
       const inheritedParent = resolved.source === "parent" ? parent : undefined;
-      if (
-        inheritedParent &&
-        !catalog.some(
-          (entry) =>
-            entry.providerID === inheritedParent.providerID &&
-            entry.id === inheritedParent.id &&
-            (typeof inheritedParent.variant !== "string" ||
-              inheritedParent.variant === "" ||
-              entry.variants.includes(inheritedParent.variant)),
-        )
-      )
+      if (inheritedParent && !catalogHas(catalog, inheritedParent))
         throw new ResolveError(
           `The parent's model ${formatRef(inheritedParent)} is not available at the worker's location.`,
         );
@@ -794,45 +892,66 @@ export class Workers {
   async spawn(input: SpawnInput, context: ToolContext) {
     context.signal.throwIfAborted();
     const caller = await this.ctx.session.get({ sessionID: context.sessionID });
-    if (typeof input.stuckAfter === "string" && input.stuckAfter !== "")
-      deadline(input.stuckAfter, Date.now());
+    if (filled(input.stuckAfter)) deadline(input.stuckAfter, Date.now());
     const scope = await workerBoundary(this.ctx, this.deps.store, caller);
     if (scope?.held === true)
       throw new Error("The worker is held; no workers can start or resume.");
-    let run = await this.deps.store.runForSession(this.ctx, caller.id);
-    const marker = workerScope(caller.metadata);
-    if (
-      !run &&
-      marker?.remote === true &&
-      typeof marker.runID === "string" &&
-      marker.runID !== ""
-    )
-      run = await this.deps.store.mirrorRun(
-        marker.runID,
-        marker.ownerID ?? marker.parentID,
-      );
-    if (
-      typeof input.run === "string" &&
-      input.run !== "" &&
-      input.run !== run?.id
-    )
+    const run = await this.owningRun(caller, input);
+    if (run.mirrored || workerScope(caller.metadata)?.depth !== undefined)
+      await this.assertDepth(caller.id);
+    const { owner, rejected } = await this.recordExclusions(run, input);
+    assertPlacement(input);
+    if (filled(input.sessionID))
+      return this.continueWorker(input.sessionID, {
+        input,
+        context,
+        caller,
+        owner,
+        rejected,
+      });
+    return this.startWorker(
+      withSpawnDefaults(input),
+      context,
+      caller,
+      owner,
+      rejected,
+    );
+  }
+
+  private async owningRun(caller: CallerSession, input: SpawnInput) {
+    const run = await this.callerRun(caller);
+    if (filled(input.run) && input.run !== run?.id)
       throw new Error(
-        typeof input.sessionID === "string" && input.sessionID !== ""
+        filled(input.sessionID)
           ? `Session ${input.sessionID} is not a worker of the current session.`
           : `Session ${caller.id} is not part of pstack run ${input.run}.`,
       );
     const fresh =
-      (typeof input.run !== "string" || input.run === "") &&
-      (typeof input.sessionID !== "string" || input.sessionID === "") &&
+      !filled(input.run) &&
+      !filled(input.sessionID) &&
       run?.sessionID === caller.id &&
       !OPEN_STATUSES.has(run.status);
-    let owner = !run || fresh ? await this.deps.ensureRun(caller.id) : run;
+    const owner = !run || fresh ? await this.deps.ensureRun(caller.id) : run;
     if (owner.status !== "active")
       throw new Error(
         `Run ${owner.id} is ${owner.status}; no workers can start or resume.`,
       );
-    if (owner.mirrored || marker?.depth !== undefined)
-      await this.assertDepth(caller.id);
+    return owner;
+  }
+
+  private async callerRun(caller: CallerSession) {
+    const run = await this.deps.store.runForSession(this.ctx, caller.id);
+    const marker = workerScope(caller.metadata);
+    if (!run && marker?.remote === true && filled(marker.runID))
+      return this.deps.store.mirrorRun(
+        marker.runID,
+        marker.ownerID ?? marker.parentID,
+      );
+    return run;
+  }
+
+  private async recordExclusions(run: RunRecord, input: SpawnInput) {
+    let owner = run;
     for (const excluded of input.exclude ?? [])
       owner =
         (await this.deps.store.recordRejectedModel(owner.id, excluded)) ??
@@ -841,133 +960,123 @@ export class Workers {
       ...(owner.rejectedModels ?? []),
       ...(input.exclude ?? []),
     ]);
-    const placements = [
-      input.host,
-      input.directory,
-      input.worktree === true ? "worktree" : undefined,
-    ].filter(Boolean);
-    if (placements.length > 1)
-      throw new Error("Choose one placement: host, directory, or worktree.");
-    if (
-      typeof input.sessionID === "string" &&
-      input.sessionID !== "" &&
-      placements.length > 0
-    )
+    return { owner, rejected };
+  }
+
+  private async continueWorker(
+    sessionID: string,
+    spawn: {
+      readonly input: SpawnInput;
+      readonly context: ToolContext;
+      readonly caller: CallerSession;
+      readonly owner: RunRecord;
+      readonly rejected: ReadonlySet<string>;
+    },
+  ) {
+    const { input, context, caller, owner, rejected } = spawn;
+    const existing = await this.deps.store.getWorker(owner.id, sessionID);
+    if (existing?.parentID !== caller.id)
       throw new Error(
-        "A follow-up reaches the child where it already runs. Omit host, directory and worktree with sessionID.",
+        `Session ${sessionID} is not a worker of the current session.`,
       );
-    const existing =
-      typeof input.sessionID === "string" && input.sessionID !== ""
-        ? await this.deps.store.getWorker(owner.id, input.sessionID)
-        : undefined;
-    if (typeof input.sessionID === "string" && input.sessionID !== "") {
-      if (existing?.parentID !== caller.id)
-        throw new Error(
-          `Session ${input.sessionID} is not a worker of the current session.`,
-        );
-      if (!existing.linked)
-        return this.followUpUnlinked(existing, input, owner, context, rejected);
-    }
-    if (existing) {
-      if (existing.state === "lost" || existing.state === "removed")
-        throw new Error(
-          `Worker ${existing.id} is ${existing.state}. Start a fresh one.`,
-        );
-      await this.setState(existing, "running");
-      try {
-        const child = await this.ctx.session.get(
-          { sessionID: existing.id },
-          { signal: context.signal },
-        );
-        const legacy = usesLegacyRoleAgent(child.agent, existing);
-        const agent = legacy ? existing.agent : (child.agent ?? existing.agent);
-        let effective = toRef(child.model);
-        if (!effective && rejected.size > 0) {
-          const agentModel =
-            typeof existing.directory === "string" && existing.directory !== ""
-              ? toRef(
-                  (
-                    await this.deps.location(
-                      existing.directory,
-                      agent,
-                      context.signal,
-                    )
-                  ).agent.model,
-                )
-              : toRef(
-                  (
-                    await this.ctx.agent.get(
-                      { agentID: agent },
-                      { signal: context.signal },
-                    )
-                  ).data.model,
-                );
-          effective =
-            agentModel ?? toRef(caller.model) ?? recordedModel(existing);
-        }
-        assertModelNotExcluded(effective, rejected);
-        const model = await this.recordEffectiveModel(existing, effective);
-        if (legacy || agent !== existing.agent)
-          await this.assertSubagent(context, existing.agent);
-        await this.assertActive(owner, caller.id, context.signal);
-        // Switch before calling subagent so the native tool sees the same agent and retains the child's model.
-        if (legacy)
-          await this.ctx.session.switchAgent(
-            { sessionID: existing.id, agent },
-            { signal: context.signal },
-          );
-        const result = await callTool(context, "subagent", {
-          agent,
-          description: input.description,
-          prompt: input.prompt,
-          sessionID: existing.id,
-        });
-        return {
-          content: contentText(result.content),
-          metadata: {
-            ...result.metadata,
-            runID: owner.id,
-            model: model ?? null,
-          },
-        };
-      } catch (error) {
-        await this.setState(existing, existing.state);
-        throw error;
-      }
-    }
-    const readOnly =
-      input.role === "arena cross-judge pool" || input.readOnly === true;
-    const configured = {
-      ...input,
-      readOnly,
-      worktree:
-        input.worktree === true ||
-        (!readOnly &&
-          (typeof input.host !== "string" || input.host === "") &&
-          (typeof input.directory !== "string" || input.directory === "")),
-    };
-    if (typeof configured.host === "string" && configured.host !== "")
-      return this.spawnOnHost(configured, context, caller, owner, rejected);
-    if (
-      (typeof configured.directory === "string" &&
-        configured.directory !== "") ||
-      configured.worktree
-    )
-      return this.spawnPlaced(configured, context, caller, owner, rejected);
+    if (!existing.linked)
+      return this.followUpUnlinked(existing, input, owner, context, rejected);
+    return this.resumeLinked(existing, input, owner, caller, context, rejected);
+  }
+
+  private async startWorker(
+    input: SpawnInput,
+    context: ToolContext,
+    caller: CallerSession,
+    owner: RunRecord,
+    rejected: ReadonlySet<string>,
+  ) {
+    if (filled(input.host))
+      return this.spawnOnHost(input, context, caller, owner, rejected);
+    if (filled(input.directory) || input.worktree === true)
+      return this.spawnPlaced(input, context, caller, owner, rejected);
     const resolved = await this.resolve(
-      configured,
+      input,
       toRef(caller.model),
       undefined,
       rejected,
     );
-    return this.spawnHere(
-      configured,
-      context,
-      caller,
-      owner,
-      resolved,
-      rejected,
+    return this.spawnHere(input, context, caller, owner, resolved, rejected);
+  }
+
+  private async agentModelAt(
+    directory: string | undefined,
+    agent: string,
+    signal: AbortSignal,
+  ) {
+    if (filled(directory))
+      return toRef(
+        (await this.deps.location(directory, agent, signal)).agent.model,
+      );
+    return toRef(
+      (await this.ctx.agent.get({ agentID: agent }, { signal })).data.model,
     );
+  }
+
+  private async resumeLinked(
+    existing: WorkerRecord,
+    input: SpawnInput,
+    owner: RunRecord,
+    caller: CallerSession,
+    context: ToolContext,
+    rejected: ReadonlySet<string>,
+  ) {
+    if (isGone(existing))
+      throw new Error(
+        `Worker ${existing.id} is ${existing.state}. Start a fresh one.`,
+      );
+    await this.setState(existing, "running");
+    try {
+      const child = await this.ctx.session.get(
+        { sessionID: existing.id },
+        { signal: context.signal },
+      );
+      const legacy = usesLegacyRoleAgent(child.agent, existing);
+      const agent = legacy ? existing.agent : (child.agent ?? existing.agent);
+      let effective = toRef(child.model);
+      if (!effective && rejected.size > 0)
+        effective =
+          (await this.agentModelAt(
+            existing.directory,
+            agent,
+            context.signal,
+          )) ??
+          toRef(caller.model) ??
+          recordedModel(existing);
+      assertModelNotExcluded(effective, rejected);
+      const model = await this.recordEffectiveModel(existing, effective);
+      if (legacy || agent !== existing.agent)
+        await this.assertSubagent(context, existing.agent);
+      await this.assertActive(owner, caller.id, context.signal);
+      // Switch before calling subagent so the native tool sees the same agent and retains the child's model.
+      if (legacy)
+        await this.ctx.session.switchAgent(
+          { sessionID: existing.id, agent },
+          { signal: context.signal },
+        );
+      const result = await callTool(context, "subagent", {
+        agent,
+        description: input.description,
+        prompt: input.prompt,
+        sessionID: existing.id,
+      });
+      return {
+        content: contentText(result.content),
+        metadata: {
+          ...result.metadata,
+          runID: owner.id,
+          model: model ?? null,
+        },
+      };
+    } catch (error) {
+      await this.setState(existing, existing.state);
+      throw error;
+    }
   }
 
   private async spawnHere(
@@ -996,13 +1105,11 @@ export class Workers {
     const childID = newSessionID();
     const now = Date.now();
     const record: WorkerRecord = {
-      id: childID,
-      runID: run.id,
-      parentID: caller.id,
-      agent: input.agent,
-      description: input.description,
-      ...(input.role ? { role: input.role } : {}),
-      ...(input.seat !== undefined ? { seat: input.seat } : {}),
+      ...workerStart(input, {
+        id: childID,
+        runID: run.id,
+        parentID: caller.id,
+      }),
       notes: resolved.notes,
       ...(effectiveModel ? { model: formatRef(effectiveModel) } : {}),
       ...(input.readOnly === true ? { readOnly: true } : {}),
@@ -1038,14 +1145,7 @@ export class Workers {
         sessionID: childID,
       });
     } catch (error) {
-      await this.ctx.session
-        .remove({ sessionID: childID })
-        .catch(() => undefined);
-      await this.setState(
-        record,
-        "removed",
-        "the native subagent could not start",
-      );
+      await this.abandon(record, "the native subagent could not start");
       throw error;
     }
     const effective = await this.readBack(childID, agentModel, resolved.notes);
@@ -1061,24 +1161,19 @@ export class Workers {
     const diagnostic =
       round?.state === "failed"
         ? await this.recordRejection(
-            typeof effective === "string" && effective !== ""
-              ? { ...record, model: effective }
-              : record,
+            filled(effective) ? { ...record, model: effective } : record,
             round.error,
           )
         : undefined;
     await this.deps.store.updateWorker(run.id, childID, (current) => ({
       ...current,
-      ...(typeof effective === "string" && effective !== ""
-        ? { model: effective }
-        : {}),
+      ...(filled(effective) ? { model: effective } : {}),
       ...(current.state === "running" && round ? { state: round.state } : {}),
-      ...(typeof diagnostic === "string" && diagnostic !== ""
+      ...(filled(diagnostic)
         ? { notes: [...(current.notes ?? []), diagnostic] }
         : {}),
     }));
-    if (typeof diagnostic === "string" && diagnostic !== "")
-      resolved.notes.push(diagnostic);
+    if (filled(diagnostic)) resolved.notes.push(diagnostic);
     return {
       metadata: { ...result.metadata, runID: run.id, model: effective ?? null },
       content: [
@@ -1098,10 +1193,8 @@ export class Workers {
   ) {
     return [
       `pstack run: ${run.id}`,
-      `Model: ${effective ?? "the agent's configured model, else the parent's"}${typeof resolved.value === "string" && resolved.value !== "" ? ` (from ${resolved.source}: ${resolved.value})` : ""}`,
-      ...(typeof placement === "string" && placement !== ""
-        ? [`Placement: ${placement}`]
-        : []),
+      `Model: ${effective ?? "the agent's configured model, else the parent's"}${filled(resolved.value) ? ` (from ${resolved.source}: ${resolved.value})` : ""}`,
+      ...(filled(placement) ? [`Placement: ${placement}`] : []),
       ...resolved.notes.map((note) => `Note: ${note}`),
     ].join("\n");
   }
@@ -1151,18 +1244,14 @@ export class Workers {
     return this.deps.store.updateWorker(worker.runID, worker.id, (current) => ({
       ...current,
       state,
-      ...(typeof reason === "string" && reason !== "" ? { reason } : {}),
+      ...(filled(reason) ? { reason } : {}),
     }));
   }
 
   private async depthOf(sessionID: string) {
     let depth = 0;
     let current = await this.ctx.session.get({ sessionID });
-    while (
-      typeof current.parentID === "string" &&
-      current.parentID !== "" &&
-      depth < 64
-    ) {
+    while (filled(current.parentID) && depth < 64) {
       depth++;
       current = await this.ctx.session.get({ sessionID: current.parentID });
     }
@@ -1210,55 +1299,8 @@ export class Workers {
     },
     signal: AbortSignal,
   ): Promise<Checkout> {
-    const sanitizedAllowed =
-      input.role === "arena runners" ||
-      input.role === "interrogate reviewers" ||
-      input.model !== undefined;
-    if (
-      typeof input.directory === "string" &&
-      input.directory !== "" &&
-      sanitizedAllowed &&
-      (typeof input.ref !== "string" || input.ref === "") &&
-      (typeof input.sha !== "string" || input.sha === "")
-    ) {
-      const directory = await realpath(
-        path.resolve(caller.location.directory, input.directory),
-      );
-      const insideGit = await git(
-        directory,
-        ["rev-parse", "--show-toplevel"],
-        signal,
-      ).then(
-        () => true,
-        () => {
-          signal.throwIfAborted();
-          return false;
-        },
-      );
-      if (!insideGit) {
-        const temporaryRoots = await Promise.all(
-          [tmpdir(), "/tmp"].map(canonical),
-        );
-        const isTemporary = temporaryRoots.some((root) => {
-          const relative = path.relative(root, directory);
-          return (
-            relative !== "" &&
-            relative !== ".." &&
-            !relative.startsWith(`..${path.sep}`) &&
-            !path.isAbsolute(relative)
-          );
-        });
-        if (
-          !isTemporary ||
-          directory === caller.location.directory ||
-          !(await stat(directory)).isDirectory()
-        )
-          throw new Error(
-            "Choose a separate sanitized output directory under the system temporary directory, outside any Git checkout.",
-          );
-        return { directory, created: false };
-      }
-    }
+    const sanitized = await this.sanitizedOutput(input, caller, signal);
+    if (sanitized) return sanitized;
     const parent = await git(
       caller.location.directory,
       ["rev-parse", "--show-toplevel"],
@@ -1267,124 +1309,160 @@ export class Workers {
       signal.throwIfAborted();
       return undefined;
     });
-    if (typeof parent !== "string" || parent === "")
+    if (!filled(parent))
       throw new Error(
         "A writable worker needs a Git checkout, or an explicitly prepared sanitized output directory for Arena or Eval.",
       );
     const parentRoot = await canonical(parent);
-    let directory: string;
-    let created = false;
-    let targetSha: string | undefined;
-    if (typeof input.directory === "string" && input.directory !== "") {
-      directory = await canonical(
-        await git(
-          path.resolve(caller.location.directory, input.directory),
-          ["rev-parse", "--show-toplevel"],
-          signal,
-        ),
-      );
-      if (directory === parentRoot)
-        throw new Error(
-          "The prepared directory is the caller's own checkout. Choose an independent worktree.",
-        );
-      const [common, parentCommon] = await Promise.all([
-        git(
-          directory,
-          ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-          signal,
-        ),
-        git(
-          caller.location.directory,
-          ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-          signal,
-        ),
-      ]);
-      if ((await canonical(common)) !== (await canonical(parentCommon)))
-        throw new Error(`${directory} is not a checkout of this repository.`);
-    } else {
-      signal.throwIfAborted();
-      targetSha =
-        typeof input.ref === "string" && input.ref !== ""
-          ? await git(
-              parentRoot,
-              [
-                "rev-parse",
-                "--verify",
-                "--end-of-options",
-                `${input.ref}^{commit}`,
-              ],
-              signal,
-            ).catch(() => {
-              signal.throwIfAborted();
-              throw new Error(
-                `${String(input.ref)} does not resolve to a commit in ${parentRoot}. Fetch it first.`,
-              );
-            })
-          : undefined;
-      // Not cancellable: an interrupted create could leave a worktree whose directory pstack never learns. The next
-      // signal-aware step stops placement, and the catch below removes the worktree.
-      const worktree = await this.ctx.worktree.create({
-        projectID: caller.projectID,
-        from: parentRoot,
-        ...(typeof targetSha === "string" && targetSha !== ""
-          ? { branch: targetSha }
-          : {}),
-        ...(typeof input.name === "string" && input.name !== ""
-          ? { name: input.name }
-          : {}),
-      });
-      directory = await canonical(worktree.directory);
-      created = true;
-    }
-    try {
-      if (typeof input.ref === "string" && input.ref !== "") {
-        const sha =
-          targetSha ??
-          (await git(
-            directory,
-            [
-              "rev-parse",
-              "--verify",
-              "--end-of-options",
-              `${input.ref}^{commit}`,
-            ],
+    const place = filled(input.directory)
+      ? {
+          directory: await this.preparedCheckout(
+            input.directory,
+            caller,
+            parentRoot,
             signal,
-          ).catch(() => {
-            signal.throwIfAborted();
-            throw new Error(
-              `${String(input.ref)} does not resolve to a commit in ${directory}. Fetch it first.`,
-            );
-          }));
-        const head = await git(directory, ["rev-parse", "HEAD"], signal);
-        if (head !== sha) {
-          if (!created)
-            throw new Error(
-              `${directory} is at ${head}, not ${input.ref} (${sha}).`,
-            );
-          await git(
-            directory,
-            ["checkout", "--quiet", "--detach", sha],
-            signal,
-          );
+          ),
+          created: false,
+          targetSha: undefined,
         }
-      }
-      const sha = await git(directory, ["rev-parse", "HEAD"], signal);
-      if (
-        typeof input.sha === "string" &&
-        input.sha !== "" &&
-        input.sha !== sha
-      )
-        throw new Error(`${directory} is at ${sha}, expected ${input.sha}.`);
-      let branch = await git(directory, ["branch", "--show-current"], signal);
-      if (created && !branch && input.readOnly !== true) {
-        branch = `pstack/${newSessionID().slice(4)}`;
-        await git(directory, ["switch", "--quiet", "-c", branch], signal);
-      }
-      return { directory, sha, branch, created };
+      : await this.createdCheckout(input, caller, parentRoot, signal);
+    try {
+      return await this.verifiedCheckout(input, place, signal);
     } catch (error) {
-      await this.removeWorktree(caller.projectID, { directory, created });
+      await this.removeWorktree(caller.projectID, place);
       throw error;
     }
+  }
+
+  private async sanitizedOutput(
+    input: SpawnInput,
+    caller: { readonly location: { readonly directory: string } },
+    signal: AbortSignal,
+  ): Promise<Checkout | undefined> {
+    const sanitizedAllowed =
+      input.role === "arena runners" ||
+      input.role === "interrogate reviewers" ||
+      input.model !== undefined;
+    if (
+      !filled(input.directory) ||
+      !sanitizedAllowed ||
+      filled(input.ref) ||
+      filled(input.sha)
+    )
+      return undefined;
+    const directory = await realpath(
+      path.resolve(caller.location.directory, input.directory),
+    );
+    const insideGit = await git(
+      directory,
+      ["rev-parse", "--show-toplevel"],
+      signal,
+    ).then(
+      () => true,
+      () => {
+        signal.throwIfAborted();
+        return false;
+      },
+    );
+    if (insideGit) return undefined;
+    const temporaryRoots = await Promise.all([tmpdir(), "/tmp"].map(canonical));
+    if (
+      !temporaryRoots.some((root) => isInside(root, directory)) ||
+      directory === caller.location.directory ||
+      !(await stat(directory)).isDirectory()
+    )
+      throw new Error(
+        "Choose a separate sanitized output directory under the system temporary directory, outside any Git checkout.",
+      );
+    return { directory, created: false };
+  }
+
+  private async preparedCheckout(
+    requested: string,
+    caller: { readonly location: { readonly directory: string } },
+    parentRoot: string,
+    signal: AbortSignal,
+  ) {
+    const directory = await canonical(
+      await git(
+        path.resolve(caller.location.directory, requested),
+        ["rev-parse", "--show-toplevel"],
+        signal,
+      ),
+    );
+    if (directory === parentRoot)
+      throw new Error(
+        "The prepared directory is the caller's own checkout. Choose an independent worktree.",
+      );
+    const commonDir = (cwd: string) =>
+      git(
+        cwd,
+        ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        signal,
+      );
+    const [common, parentCommon] = await Promise.all([
+      commonDir(directory),
+      commonDir(caller.location.directory),
+    ]);
+    if ((await canonical(common)) !== (await canonical(parentCommon)))
+      throw new Error(`${directory} is not a checkout of this repository.`);
+    return directory;
+  }
+
+  private async createdCheckout(
+    input: SpawnInput,
+    caller: { readonly projectID: string },
+    parentRoot: string,
+    signal: AbortSignal,
+  ) {
+    signal.throwIfAborted();
+    const targetSha = filled(input.ref)
+      ? await commitOf(parentRoot, input.ref, signal)
+      : undefined;
+    // Keep waiting for the OpenCode reply so checkout can remove the worktree on cancellation.
+    const worktree = await this.ctx.worktree.create({
+      projectID: caller.projectID,
+      from: parentRoot,
+      ...withText("branch", targetSha),
+      ...withText("name", input.name),
+    });
+    return {
+      directory: await canonical(worktree.directory),
+      created: true,
+      targetSha,
+    };
+  }
+
+  private async verifiedCheckout(
+    input: SpawnInput,
+    place: {
+      readonly directory: string;
+      readonly created: boolean;
+      readonly targetSha: string | undefined;
+    },
+    signal: AbortSignal,
+  ): Promise<Checkout> {
+    const { directory, created, targetSha } = place;
+    if (filled(input.ref)) {
+      const sha = targetSha ?? (await commitOf(directory, input.ref, signal));
+      const head = await git(directory, ["rev-parse", "HEAD"], signal);
+      if (head !== sha) {
+        if (!created)
+          throw new Error(
+            `${directory} is at ${head}, not ${input.ref} (${sha}).`,
+          );
+        await git(directory, ["checkout", "--quiet", "--detach", sha], signal);
+      }
+    }
+    const sha = await git(directory, ["rev-parse", "HEAD"], signal);
+    if (filled(input.sha) && input.sha !== sha)
+      throw new Error(`${directory} is at ${sha}, expected ${input.sha}.`);
+    let branch = await git(directory, ["branch", "--show-current"], signal);
+    if (created && !branch && input.readOnly !== true) {
+      branch = `pstack/${newSessionID().slice(4)}`;
+      await git(directory, ["switch", "--quiet", "-c", branch], signal);
+    }
+    return { directory, sha, branch, created };
   }
 
   /**
@@ -1455,17 +1533,7 @@ export class Workers {
     const inherited = choice.model ?? (agent.model ? undefined : parent);
     const model = inherited ?? toRef(agent.model);
     assertModelNotExcluded(model, rejected);
-    if (
-      model &&
-      !catalogFrom(models.data).some(
-        (entry) =>
-          entry.providerID === model.providerID &&
-          entry.id === model.id &&
-          (typeof model.variant !== "string" ||
-            model.variant === "" ||
-            entry.variants.includes(model.variant)),
-      )
-    )
+    if (model && !catalogHas(catalogFrom(models.data), model))
       throw new Error(
         `Model ${formatRef(model)} is not available at the worker's location: ${directory}.`,
       );
@@ -1487,16 +1555,9 @@ export class Workers {
     await this.assertSubagent(context, input.agent);
     const { signal } = context;
     const place = await this.checkout(input, caller, signal);
-    if (typeof place.sha !== "string" || place.sha === "") {
-      await this.ctx.permission.assert({
-        sessionID: context.sessionID,
-        agent: context.agent,
-        source: { type: "tool", messageID: context.messageID, id: context.id },
-        action: "external_directory",
-        resources: [`${place.directory}/*`],
-        save: [`${place.directory}/*`],
-      });
-    }
+    const { sha } = place;
+    if (!filled(sha))
+      await this.assertExternalDirectory(context, place.directory);
     const choice = await this.placedModel(
       input,
       place.directory,
@@ -1507,10 +1568,8 @@ export class Workers {
       await this.removeWorktree(caller.projectID, place);
       throw error;
     });
-    const { resolved, model, agent, agentModel } = choice;
-    const effectiveModel = model ?? agentModel;
     const permissions = workerPermissions(caller, input.readOnly ?? false);
-    if (typeof place.sha !== "string" || place.sha === "")
+    if (!filled(sha))
       return this.spawnIndependent(
         input,
         caller,
@@ -1520,28 +1579,50 @@ export class Workers {
         permissions,
         signal,
       );
-    const childID = newSessionID();
+    return this.spawnLinked(input, context, caller, run, choice, {
+      place: { ...place, sha },
+      permissions,
+    });
+  }
+
+  private assertExternalDirectory(context: ToolContext, directory: string) {
+    return this.ctx.permission.assert({
+      sessionID: context.sessionID,
+      agent: context.agent,
+      source: { type: "tool", messageID: context.messageID, id: context.id },
+      action: "external_directory",
+      resources: [`${directory}/*`],
+      save: [`${directory}/*`],
+    });
+  }
+
+  private async spawnLinked(
+    input: SpawnInput,
+    context: ToolContext,
+    caller: CallerSession,
+    run: RunRecord,
+    choice: WorkerModel,
+    placement: {
+      readonly place: Checkout & { readonly sha: string };
+      readonly permissions: readonly PermissionRule[];
+    },
+  ) {
+    const { place, permissions } = placement;
+    const { signal } = context;
+    const { resolved, model, agent, agentModel } = choice;
+    const effectiveModel = model ?? agentModel;
+    const child = { runID: run.id, id: newSessionID() };
     const now = Date.now();
     // Pending until the brief: the move runs a control-only round of its own, which is not the worker's work.
     await this.deps.store.putWorker({
-      id: childID,
-      runID: run.id,
-      parentID: caller.id,
-      agent: input.agent,
-      description: input.description,
-      ...(input.role ? { role: input.role } : {}),
-      ...(input.seat !== undefined ? { seat: input.seat } : {}),
+      ...workerStart(input, { ...child, parentID: caller.id }),
       notes: resolved.notes,
       placement: input.worktree === true ? "worktree" : "directory",
       ...(effectiveModel ? { model: formatRef(effectiveModel) } : {}),
       linked: true,
       directory: place.directory,
-      ...(typeof place.branch === "string" && place.branch !== ""
-        ? { branch: place.branch }
-        : {}),
-      ...(typeof input.ref === "string" && input.ref !== ""
-        ? { ref: input.ref }
-        : {}),
+      ...withText("branch", place.branch),
+      ...withText("ref", input.ref),
       sha: place.sha,
       ...(input.readOnly === true ? { readOnly: true } : {}),
       createdWorktree: place.created,
@@ -1551,18 +1632,12 @@ export class Workers {
       created: now,
       updated: now,
     });
-    const abandon = async (reason: string) => {
-      await this.ctx.session
-        .remove({ sessionID: childID })
-        .catch(() => undefined);
-      await this.setState({ runID: run.id, id: childID }, "removed", reason);
-    };
     let placed: boolean;
     try {
       signal.throwIfAborted();
       await this.ctx.session.create(
         {
-          id: childID,
+          id: child.id,
           parentID: caller.id,
           title: input.description,
           agent,
@@ -1577,9 +1652,10 @@ export class Workers {
         },
         { signal },
       );
-      placed = await this.moveAndConfirm(childID, place.directory, signal);
+      placed = await this.moveAndConfirm(child.id, place.directory, signal);
     } catch (error) {
-      await abandon(
+      await this.abandon(
+        child,
         signal.aborted
           ? "the caller cancelled placement"
           : "OpenCode refused the placement",
@@ -1593,7 +1669,10 @@ export class Workers {
     if (!placed) {
       // The move was admitted but not applied in time. The child is removed before it ever runs a brief, so a late move
       // cannot start a second copy, and the work goes to a session created at the target instead.
-      await abandon("its move into the checkout was not confirmed in time");
+      await this.abandon(
+        child,
+        "its move into the checkout was not confirmed in time",
+      );
       try {
         return await this.spawnIndependent(
           input,
@@ -1609,7 +1688,7 @@ export class Workers {
         throw error;
       }
     }
-    await this.setState({ runID: run.id, id: childID }, "running");
+    await this.setState(child, "running");
     let result;
     try {
       await this.assertActive(run, caller.id, signal);
@@ -1617,19 +1696,19 @@ export class Workers {
         agent,
         description: input.description,
         prompt: kickoff(input.prompt),
-        sessionID: childID,
+        sessionID: child.id,
       });
     } catch (error) {
-      await abandon("the native subagent tool refused the brief");
+      await this.abandon(child, "the native subagent tool refused the brief");
       await this.removeWorktree(caller.projectID, place);
       throw error;
     }
-    const effective = await this.readBack(childID, agentModel, resolved.notes);
-    if (typeof effective === "string" && effective !== "")
-      await this.deps.store.updateWorker(run.id, childID, (worker) => ({
-        ...worker,
-        model: effective,
-      }));
+    const effective = await this.confirmModel(
+      run,
+      child.id,
+      agentModel,
+      resolved.notes,
+    );
     return {
       metadata: {
         ...result.metadata,
@@ -1653,6 +1732,31 @@ export class Workers {
     };
   }
 
+  private async abandon(
+    worker: Pick<WorkerRecord, "runID" | "id">,
+    reason: string,
+  ) {
+    await this.ctx.session
+      .remove({ sessionID: worker.id })
+      .catch(() => undefined);
+    await this.setState(worker, "removed", reason);
+  }
+
+  private async confirmModel(
+    run: RunRecord,
+    sessionID: string,
+    agentModel: ModelRef | undefined,
+    notes: string[],
+  ) {
+    const effective = await this.readBack(sessionID, agentModel, notes);
+    if (filled(effective))
+      await this.deps.store.updateWorker(run.id, sessionID, (worker) => ({
+        ...worker,
+        model: effective,
+      }));
+    return effective;
+  }
+
   private async spawnIndependent(
     input: SpawnInput,
     caller: CallerSession,
@@ -1664,35 +1768,23 @@ export class Workers {
   ) {
     await this.assertDepth(caller.id);
     signal.throwIfAborted();
-    const reason =
-      typeof place.sha === "string" && place.sha !== ""
-        ? "its linked move could not be confirmed"
-        : "it has a separate temporary output directory";
+    const reason = filled(place.sha)
+      ? "its linked move could not be confirmed"
+      : "it has a separate temporary output directory";
     const effectiveModel = model ?? agentModel;
-    const sessionID = newSessionID();
+    const child = { runID: run.id, id: newSessionID() };
+    const sessionID = child.id;
     const now = Date.now();
     await this.deps.store.putWorker({
-      id: sessionID,
-      runID: run.id,
-      parentID: caller.id,
-      agent: input.agent,
-      description: input.description,
-      ...(input.role ? { role: input.role } : {}),
-      ...(input.seat !== undefined ? { seat: input.seat } : {}),
+      ...workerStart(input, { ...child, parentID: caller.id }),
       notes: [...resolved.notes, reason],
       placement: "independent",
       ...(effectiveModel ? { model: formatRef(effectiveModel) } : {}),
       linked: false,
       directory: place.directory,
-      ...(typeof place.branch === "string" && place.branch !== ""
-        ? { branch: place.branch }
-        : {}),
-      ...(typeof input.ref === "string" && input.ref !== ""
-        ? { ref: input.ref }
-        : {}),
-      ...(typeof place.sha === "string" && place.sha !== ""
-        ? { sha: place.sha }
-        : {}),
+      ...withText("branch", place.branch),
+      ...withText("ref", input.ref),
+      ...withText("sha", place.sha),
       ...(input.readOnly === true ? { readOnly: true } : {}),
       createdWorktree: place.created,
       boot: boot(),
@@ -1732,36 +1824,25 @@ export class Workers {
           `OpenCode placed it at ${session.location.directory}, not ${place.directory}`,
         );
       // Running before the prompt, so the relay sees every event of its round.
-      await this.setState({ runID: run.id, id: sessionID }, "running");
+      await this.setState(child, "running");
       await this.assertActive(run, caller.id, signal);
       await this.ctx.session.prompt(
         { sessionID, text: kickoff(input.prompt) },
         { signal },
       );
     } catch (error) {
-      await this.ctx.session.remove({ sessionID }).catch(() => undefined);
-      await this.setState(
-        { runID: run.id, id: sessionID },
-        "removed",
-        "the independent session could not start",
-      );
+      await this.abandon(child, "the independent session could not start");
       throw new Error(
         `The worker could not start at ${place.directory}: ${errorText(error)}. Nothing was started.`,
-        {
-          cause: error,
-        },
+        { cause: error },
       );
     }
-    const effective = await this.readBack(
+    const effective = await this.confirmModel(
+      run,
       sessionID,
       agentModel,
       resolved.notes,
     );
-    if (typeof effective === "string" && effective !== "")
-      await this.deps.store.updateWorker(run.id, sessionID, (worker) => ({
-        ...worker,
-        model: effective,
-      }));
     return {
       metadata: {
         sessionID,
@@ -1770,12 +1851,8 @@ export class Workers {
         directory: place.directory,
         model: effective ?? null,
         independent: true,
-        ...(typeof place.sha === "string" && place.sha !== ""
-          ? { sha: place.sha }
-          : {}),
-        ...(typeof place.branch === "string" && place.branch !== ""
-          ? { branch: place.branch }
-          : {}),
+        ...withText("sha", place.sha),
+        ...withText("branch", place.branch),
       },
       content: [
         `The worker is running in an independent session (sessionID: ${sessionID}) at ${place.directory}, because ${reason}.`,
@@ -1785,7 +1862,7 @@ export class Workers {
           run,
           resolved,
           effective,
-          typeof place.sha === "string" && place.sha !== ""
+          filled(place.sha)
             ? `${place.directory} at ${place.sha}`
             : place.directory,
         ),
@@ -1800,7 +1877,7 @@ export class Workers {
     context: ToolContext,
     rejected: ReadonlySet<string>,
   ) {
-    if (worker.state === "removed" || worker.state === "lost")
+    if (isGone(worker))
       throw new Error(
         `Worker ${worker.id} is ${worker.state}. Start a fresh one.`,
       );
@@ -1809,98 +1886,9 @@ export class Workers {
     // started: a cancelled request could still be admitted, while the catch would restore the earlier state.
     await this.setState(worker, "running");
     try {
-      if (worker.host) {
-        const client = this.remoteClient(worker);
-        const session = await client.session.get(
-          { sessionID: worker.id },
-          { signal: context.signal },
-        );
-        let effective = toRef(session.model);
-        if (!effective && rejected.size > 0) {
-          const id = usesLegacyRoleAgent(session.agent, worker)
-            ? worker.agent
-            : (session.agent ?? worker.agent);
-          const agent = await client.agent.get(
-            { agentID: id, ...this.remoteLocation(worker) },
-            { signal: context.signal },
-          );
-          effective = toRef(agent.data.model) ?? recordedModel(worker);
-        }
-        assertModelNotExcluded(effective, rejected);
-        await this.recordEffectiveModel(worker, effective);
-        await this.watchRemote(worker, context.signal);
-        await this.assertActive(run, context.sessionID, context.signal);
-        const resumed = rpcFailures(
-          await client
-            .rpc(PstackRpc)
-            .controlWorker(
-              { sessionID: worker.id, runID: worker.runID, action: "resume" },
-              this.remoteLocation(worker),
-            ),
-        );
-        // A hold can arrive while the remote control call was in flight. Restore it before admitting any new brief.
-        try {
-          await this.assertActive(run, context.sessionID, context.signal);
-        } catch (error) {
-          try {
-            const failures = await this.haltWorker(worker, "");
-            if (failures.length > 0)
-              throw new Error(failures.join("; "), { cause: error });
-          } catch (holdError) {
-            throw appendCleanupError(error, holdError);
-          }
-          throw error;
-        }
-        if (resumed.length > 0)
-          throw new Error(
-            `Could not resume descendants of ${worker.id}: ${resumed.join("; ")}`,
-          );
-        if (usesLegacyRoleAgent(session.agent, worker))
-          await client.session.switchAgent(
-            { sessionID: worker.id, agent: worker.agent },
-            { signal: context.signal },
-          );
-        await client.session.prompt({
-          sessionID: worker.id,
-          text: input.prompt,
-        });
-      } else {
-        const session = await this.ctx.session.get(
-          { sessionID: worker.id },
-          { signal: context.signal },
-        );
-        let effective = toRef(session.model);
-        if (!effective && rejected.size > 0) {
-          const agent = session.agent ?? worker.agent;
-          const agentModel =
-            typeof worker.directory === "string" && worker.directory !== ""
-              ? toRef(
-                  (
-                    await this.deps.location(
-                      worker.directory,
-                      agent,
-                      context.signal,
-                    )
-                  ).agent.model,
-                )
-              : toRef(
-                  (
-                    await this.ctx.agent.get(
-                      { agentID: agent },
-                      { signal: context.signal },
-                    )
-                  ).data.model,
-                );
-          effective = agentModel ?? recordedModel(worker);
-        }
-        assertModelNotExcluded(effective, rejected);
-        await this.recordEffectiveModel(worker, effective);
-        await this.assertActive(run, context.sessionID, context.signal);
-        await this.ctx.session.prompt({
-          sessionID: worker.id,
-          text: input.prompt,
-        });
-      }
+      if (worker.host)
+        await this.followUpRemote(worker, input, run, context, rejected);
+      else await this.followUpLocal(worker, input, run, context, rejected);
     } catch (error) {
       await this.setState(worker, worker.state);
       throw error;
@@ -1915,11 +1903,124 @@ export class Workers {
     };
   }
 
+  private async followUpRemote(
+    worker: WorkerRecord,
+    input: SpawnInput,
+    run: RunRecord,
+    context: ToolContext,
+    rejected: ReadonlySet<string>,
+  ) {
+    const client = this.remoteClient(worker);
+    const session = await client.session.get(
+      { sessionID: worker.id },
+      { signal: context.signal },
+    );
+    let effective = toRef(session.model);
+    if (!effective && rejected.size > 0) {
+      const id = usesLegacyRoleAgent(session.agent, worker)
+        ? worker.agent
+        : (session.agent ?? worker.agent);
+      const agent = await client.agent.get(
+        { agentID: id, ...this.remoteLocation(worker) },
+        { signal: context.signal },
+      );
+      effective = toRef(agent.data.model) ?? recordedModel(worker);
+    }
+    assertModelNotExcluded(effective, rejected);
+    await this.recordEffectiveModel(worker, effective);
+    await this.watchRemote(worker, context.signal);
+    await this.assertActive(run, context.sessionID, context.signal);
+    const resumed = rpcFailures(
+      await client
+        .rpc(PstackRpc)
+        .controlWorker(
+          { sessionID: worker.id, runID: worker.runID, action: "resume" },
+          this.remoteLocation(worker),
+        ),
+    );
+    await this.assertActiveOrRestoreHold(worker, run, context);
+    if (resumed.length > 0)
+      throw new Error(
+        `Could not resume descendants of ${worker.id}: ${resumed.join("; ")}`,
+      );
+    if (usesLegacyRoleAgent(session.agent, worker))
+      await client.session.switchAgent(
+        { sessionID: worker.id, agent: worker.agent },
+        { signal: context.signal },
+      );
+    await client.session.prompt({
+      sessionID: worker.id,
+      text: input.prompt,
+    });
+  }
+
+  private async assertActiveOrRestoreHold(
+    worker: WorkerRecord,
+    run: RunRecord,
+    context: ToolContext,
+  ) {
+    try {
+      await this.assertActive(run, context.sessionID, context.signal);
+    } catch (error) {
+      try {
+        const failures = await this.haltWorker(worker, "");
+        if (failures.length > 0)
+          throw new Error(failures.join("; "), { cause: error });
+      } catch (holdError) {
+        throw appendCleanupError(error, holdError);
+      }
+      throw error;
+    }
+  }
+
+  private async followUpLocal(
+    worker: WorkerRecord,
+    input: SpawnInput,
+    run: RunRecord,
+    context: ToolContext,
+    rejected: ReadonlySet<string>,
+  ) {
+    const session = await this.ctx.session.get(
+      { sessionID: worker.id },
+      { signal: context.signal },
+    );
+    let effective = toRef(session.model);
+    if (!effective && rejected.size > 0)
+      effective =
+        (await this.agentModelAt(
+          worker.directory,
+          session.agent ?? worker.agent,
+          context.signal,
+        )) ?? recordedModel(worker);
+    assertModelNotExcluded(effective, rejected);
+    await this.recordEffectiveModel(worker, effective);
+    await this.assertActive(run, context.sessionID, context.signal);
+    await this.ctx.session.prompt({
+      sessionID: worker.id,
+      text: input.prompt,
+    });
+  }
+
   private client(host: HostOption) {
     return OpenCode.make({
       baseUrl: host.url,
       ...(host.headers ? { headers: host.headers } : {}),
     });
+  }
+
+  private selectHost(input: SpawnInput) {
+    const { hosts } = this.deps.options;
+    const host =
+      input.host === "auto"
+        ? hosts[0]
+        : hosts.find((entry) => entry.name === input.host);
+    if (!host)
+      throw new Error(
+        hosts.length === 0
+          ? "BLOCKED: No remote OpenCode host is configured for this required placement."
+          : `BLOCKED: No host named ${String(input.host)}. Configured: ${hosts.map((entry) => entry.name).join(", ")}.`,
+      );
+    return host;
   }
 
   private async spawnOnHost(
@@ -1930,43 +2031,18 @@ export class Workers {
     rejected?: ReadonlySet<string>,
   ) {
     const { signal } = context;
-    const host =
-      input.host === "auto"
-        ? this.deps.options.hosts[0]
-        : this.deps.options.hosts.find((entry) => entry.name === input.host);
-    if (!host)
-      throw new Error(
-        this.deps.options.hosts.length === 0
-          ? "BLOCKED: No remote OpenCode host is configured for this required placement."
-          : `BLOCKED: No host named ${String(input.host)}. Configured: ${this.deps.options.hosts.map((entry) => entry.name).join(", ")}.`,
-      );
+    const host = this.selectHost(input);
     await this.assertSubagent(context, input.agent);
     await this.assertDepth(caller.id);
-    if (
-      typeof input.ref !== "string" ||
-      input.ref === "" ||
-      typeof input.sha !== "string" ||
-      input.sha === "" ||
-      !FULL_SHA.test(input.sha)
-    )
+    if (!filled(input.ref) || !filled(input.sha) || !FULL_SHA.test(input.sha))
       throw new Error(
         "BLOCKED: A remote worker needs a pushed ref and the full expected commit SHA.",
       );
-    const ref = await qualifiedRef(
+    const ref = await validRemoteRef(
       caller.location.directory,
       input.ref,
       signal,
     );
-    await git(
-      caller.location.directory,
-      ["check-ref-format", ref],
-      signal,
-    ).catch(() => {
-      signal.throwIfAborted();
-      throw new Error(
-        "BLOCKED: The requested remote ref is not a valid Git ref.",
-      );
-    });
     const repository = await pushRepository(
       caller.location.directory,
       ref,
@@ -1999,23 +2075,18 @@ export class Workers {
         projectID: location.project.id,
         from: location.directory,
         branch: input.sha,
-        ...(typeof input.name === "string" && input.name !== ""
-          ? { name: input.name }
-          : {}),
+        ...withText("name", input.name),
       });
       place = { projectID: location.project.id, directory };
       releaseFetchedRef = undefined;
       await cleanup();
-      const options = { location: { directory } };
       const now = Date.now();
       await this.deps.store.putWorker({
-        id: sessionID,
-        runID: run.id,
-        parentID: caller.id,
-        agent: input.agent,
-        description: input.description,
-        ...(input.role ? { role: input.role } : {}),
-        ...(input.seat !== undefined ? { seat: input.seat } : {}),
+        ...workerStart(input, {
+          id: sessionID,
+          runID: run.id,
+          parentID: caller.id,
+        }),
         ...(input.readOnly === true ? { readOnly: true } : {}),
         placement: "host",
         linked: false,
@@ -2063,52 +2134,24 @@ export class Workers {
       if (head !== input.sha)
         throw new Error(`the worker's HEAD is ${head}, expected ${input.sha}`);
       const workerRules = await this.hostIdentity(client, directory, signal);
-      const models = this.hostModels(client, directory, signal);
-      const [agent, resolved, available] = await Promise.all([
-        client.agent.get({ agentID: input.agent, ...options }, { signal }),
-        this.resolve(input, toRef(caller.model), models, rejected),
-        models,
-      ]);
-      if (agent.data.mode === "primary")
-        throw new Error(`${input.agent} cannot run as a subagent`);
-      const model =
-        resolved.ref ?? toRef(agent.data.model) ?? toRef(caller.model);
-      assertModelNotExcluded(model, rejected);
-      if (
-        !model ||
-        !catalogFrom(available.data).some(
-          (entry) =>
-            entry.providerID === model.providerID &&
-            entry.id === model.id &&
-            (typeof model.variant !== "string" ||
-              model.variant === "" ||
-              entry.variants.includes(model.variant)),
-        )
-      )
-        throw new Error(
-          "no confirmed worker model and variant at the host location",
-        );
+      const { resolved, model } = await this.hostWorkerModel(
+        client,
+        directory,
+        { input, caller, rejected },
+        signal,
+      );
       await client.session.switchAgent(
         { sessionID, agent: input.agent },
         { signal },
       );
       await client.session.switchModel({ sessionID, model }, { signal });
       // Running and watched before the prompt, so no event of the brief's round goes unseen.
-      let branch = await this.remoteShell(
+      const branch = await this.remoteBranch(
         client,
         sessionID,
-        "git branch --show-current",
+        input.readOnly === true,
         signal,
       );
-      if (!branch && input.readOnly !== true) {
-        branch = `pstack/${sessionID.slice(4)}`;
-        await this.remoteShell(
-          client,
-          sessionID,
-          `git switch --quiet -c ${quote(branch)}`,
-          signal,
-        );
-      }
       const session = await client.session.get({ sessionID }, { signal });
       if (
         session.location.directory !== directory ||
@@ -2164,28 +2207,102 @@ export class Workers {
         ].join("\n"),
       };
     } catch (error) {
-      let failure = error;
-      const keep = (cleanupError: unknown) => {
-        failure = appendCleanupError(failure, cleanupError);
-      };
-      await releaseFetchedRef?.().catch(keep);
-      this.remote.get(sessionID)?.controller.abort();
-      await client.session
-        .remove({ sessionID })
-        .catch(ignoreSessionNotFound)
-        .catch(keep);
-      if (place)
-        await client.worktree.remove({ ...place, force: false }).catch(keep);
-      await this.setState(
-        { runID: run.id, id: sessionID },
-        "removed",
-        "the host could not start it",
-      );
-      throw new Error(
-        `BLOCKED: Host ${host.name} could not start the worker: ${errorText(failure)}`,
-        { cause: error },
+      return this.discardHostSpawn(
+        { client, host, runID: run.id, sessionID, place, releaseFetchedRef },
+        error,
       );
     }
+  }
+
+  private async hostWorkerModel(
+    client: HostClient,
+    directory: string,
+    request: {
+      readonly input: SpawnInput;
+      readonly caller: CallerSession;
+      readonly rejected: ReadonlySet<string> | undefined;
+    },
+    signal: AbortSignal,
+  ) {
+    const { input, caller, rejected } = request;
+    const models = this.hostModels(client, directory, signal);
+    const [agent, resolved, available] = await Promise.all([
+      client.agent.get(
+        { agentID: input.agent, location: { directory } },
+        { signal },
+      ),
+      this.resolve(input, toRef(caller.model), models, rejected),
+      models,
+    ]);
+    if (agent.data.mode === "primary")
+      throw new Error(`${input.agent} cannot run as a subagent`);
+    const model =
+      resolved.ref ?? toRef(agent.data.model) ?? toRef(caller.model);
+    assertModelNotExcluded(model, rejected);
+    if (!model || !catalogHas(catalogFrom(available.data), model))
+      throw new Error(
+        "no confirmed worker model and variant at the host location",
+      );
+    return { resolved, model };
+  }
+
+  private async remoteBranch(
+    client: HostClient,
+    sessionID: string,
+    readOnly: boolean,
+    signal: AbortSignal,
+  ) {
+    let branch = await this.remoteShell(
+      client,
+      sessionID,
+      "git branch --show-current",
+      signal,
+    );
+    if (!branch && !readOnly) {
+      branch = `pstack/${sessionID.slice(4)}`;
+      await this.remoteShell(
+        client,
+        sessionID,
+        `git switch --quiet -c ${quote(branch)}`,
+        signal,
+      );
+    }
+    return branch;
+  }
+
+  private async discardHostSpawn(
+    start: {
+      readonly client: HostClient;
+      readonly host: HostOption;
+      readonly runID: string;
+      readonly sessionID: string;
+      readonly place: { projectID: string; directory: string } | undefined;
+      readonly releaseFetchedRef: (() => Promise<void>) | undefined;
+    },
+    error: unknown,
+  ): Promise<never> {
+    const { client, host, runID, sessionID, place, releaseFetchedRef } = start;
+    let failure = error;
+    const keep = (cleanupError: unknown) => {
+      failure = appendCleanupError(failure, cleanupError);
+    };
+    await releaseFetchedRef?.().catch(keep);
+    this.remote.get(sessionID)?.controller.abort();
+    await client.session
+      .remove({ sessionID })
+      .catch(ignoreSessionNotFound)
+      .catch(keep);
+    if (place)
+      await client.worktree.remove({ ...place, force: false }).catch(keep);
+    await this.setState(
+      { runID, id: sessionID },
+      "removed",
+      "the host could not start it",
+    );
+    throw new Error(
+      `BLOCKED: Host ${host.name} could not start the worker: ${errorText(failure)}`,
+      { cause: error },
+    );
   }
 
   private async assertActive(
@@ -2313,13 +2430,9 @@ export class Workers {
         .map((line) => /^([^\t]+)\t(.+) \(fetch\)$/.exec(line))
         .find((entry) => {
           const pathPart = entry?.[2];
-          return (
-            typeof pathPart === "string" &&
-            pathPart !== "" &&
-            repositoryKey(pathPart) === expected
-          );
+          return filled(pathPart) && repositoryKey(pathPart) === expected;
         })?.[1];
-      if (typeof remote !== "string" || remote === "")
+      if (!filled(remote))
         throw new Error(
           "the host checkout has no fetch remote matching the caller's push repository",
         );
@@ -2382,7 +2495,7 @@ export class Workers {
   }
 
   private remoteLocation(worker: WorkerRecord) {
-    if (typeof worker.directory !== "string" || worker.directory === "")
+    if (!filled(worker.directory))
       throw new Error(`Remote worker ${worker.id} has no recorded location.`);
     return { location: { directory: worker.directory } };
   }
@@ -2416,30 +2529,20 @@ export class Workers {
         if (!worker.host) queue.push(worker.id);
       };
       for (const worker of records) {
-        if (
-          worker.parentID === parent &&
-          worker.state !== "removed" &&
-          worker.state !== "lost"
-        )
-          add(worker);
+        if (worker.parentID === parent && !isGone(worker)) add(worker);
       }
       let cursor: string | undefined;
       do {
         const page = await this.ctx.session.list({
           parentID: parent,
           limit: 100,
-          ...(typeof cursor === "string" && cursor !== "" ? { cursor } : {}),
+          ...(filled(cursor) ? { cursor } : {}),
         });
         for (const session of page.data) {
           if (session.parentID !== parent || session.time.created < created)
             continue;
           const scope = workerScope(session.metadata);
-          if (
-            typeof scope?.runID === "string" &&
-            scope.runID !== "" &&
-            scope.runID !== runID
-          )
-            continue;
+          if (filled(scope?.runID) && scope.runID !== runID) continue;
           add({
             id: session.id,
             runID,
@@ -2455,7 +2558,7 @@ export class Workers {
           });
         }
         cursor = page.cursor.next ?? undefined;
-      } while (typeof cursor === "string" && cursor !== "");
+      } while (filled(cursor));
     }
     return [...selected.values()];
   }
@@ -2559,9 +2662,7 @@ export class Workers {
     runID: string,
   ) {
     const remote = workers.flatMap((worker) =>
-      worker.host && worker.state !== "removed" && worker.state !== "lost"
-        ? [{ worker, host: worker.host }]
-        : [],
+      worker.host && !isGone(worker) ? [{ worker, host: worker.host }] : [],
     );
     const results = await Promise.allSettled(
       remote.map(async ({ worker, host }) => {
@@ -2626,16 +2727,12 @@ export class Workers {
   }
 
   async interruptRunning(run: RunRecord) {
-    const isRunning = (worker: WorkerRecord) =>
-      worker.state === "running" ||
-      worker.state === "pending" ||
-      worker.state === "placed";
     const targets = (
       await this.localTree(run.sessionID, run.id, run.created)
     ).filter((worker) =>
       run.status === "complete"
-        ? Boolean(worker.host) || isRunning(worker)
-        : isRunning(worker),
+        ? Boolean(worker.host) || isInFlight(worker)
+        : isInFlight(worker),
     );
     const results = await Promise.allSettled(
       targets.map(async (worker): Promise<readonly string[]> => {
@@ -2802,8 +2899,7 @@ export class Workers {
             worker.runID,
             worker.id,
           );
-          if (!latest || latest.state === "removed" || latest.state === "lost")
-            break;
+          if (!latest || isGone(latest)) break;
           try {
             await listen();
           } catch (error) {
@@ -2845,8 +2941,7 @@ export class Workers {
     if (
       worker.state === "pending" ||
       worker.state === "placed" ||
-      worker.state === "removed" ||
-      worker.state === "lost"
+      isGone(worker)
     )
       return;
     if (event.type === "session.execution.started") {
@@ -2903,7 +2998,7 @@ export class Workers {
     await this.deps.store.updateWorker(worker.runID, worker.id, (current) => ({
       ...current,
       ...(current.state === "running" ? { state } : {}),
-      ...(typeof diagnostic === "string" && diagnostic !== ""
+      ...(filled(diagnostic)
         ? { notes: [...(current.notes ?? []), diagnostic] }
         : {}),
     }));
@@ -2932,28 +3027,11 @@ export class Workers {
     transcriptFailure?: string,
   ) {
     const round = finishedRound(messages);
-    const settled = event && SETTLED_STATES[event.type];
-    const origin = round
-      ? { key: round.id, created: round.created, state: round.state }
-      : event && settled
-        ? { key: event.id, created: event.created, state: settled }
-        : undefined;
+    const origin = relayOrigin(round, event);
     if (origin === undefined || origin.key === "") return;
     const { key, state } = origin;
     const current = await this.deps.store.getWorker(worker.runID, worker.id);
-    if (
-      !current ||
-      current.relayed?.includes(key) === true ||
-      current.state === "removed" ||
-      current.state === "lost"
-    )
-      return;
-    if (
-      round &&
-      current.relayedThrough !== undefined &&
-      round.created <= current.relayedThrough
-    )
-      return;
+    if (!current || alreadyRelayed(current, key, round)) return;
     const error = event?.data.error ?? round?.error;
     const rejectionFailure =
       state === "failed"
@@ -2963,14 +3041,6 @@ export class Workers {
       (note) => note !== undefined,
     );
     const reply = round ? round.reply : lastReply(messages);
-    const failure =
-      typeof error?.message === "string" && error.message !== ""
-        ? `\n(The round ended with an error: ${error.message})`
-        : "";
-    const report =
-      typeof transcriptFailure === "string" && transcriptFailure !== ""
-        ? "(The worker transcript is unavailable.)"
-        : reply || "(The worker ended without a reply.)";
     await this.ctx.session.synthetic({
       sessionID: current.parentID,
       id: relayMessageID(
@@ -2979,7 +3049,7 @@ export class Workers {
       ),
       text: [
         `<pstack-worker-result session="${current.id}"${current.host ? ` host="${current.host.name}"` : ""} state="${state}">`,
-        `${report}${failure}`,
+        relayedReport(transcriptFailure, reply, error),
         ...diagnostics,
         "</pstack-worker-result>",
       ].join("\n"),
@@ -3019,10 +3089,8 @@ export class Workers {
           .catch(ignoreSessionNotFound);
         if (
           worker.createdWorktree === true &&
-          typeof worker.directory === "string" &&
-          worker.directory !== "" &&
-          typeof worker.projectID === "string" &&
-          worker.projectID !== ""
+          filled(worker.directory) &&
+          filled(worker.projectID)
         )
           await client.worktree.remove({
             projectID: worker.projectID,
@@ -3030,11 +3098,7 @@ export class Workers {
             force: false,
           });
       } else {
-        if (
-          worker.createdWorktree === true &&
-          typeof worker.directory === "string" &&
-          worker.directory !== ""
-        ) {
+        if (worker.createdWorktree === true && filled(worker.directory)) {
           const owner = await getSessionIfFound(this.ctx, run.sessionID);
           if (owner)
             await this.removeWorktree(owner.projectID, {
@@ -3070,12 +3134,7 @@ export class Workers {
             await this.removeInterruptedSpawn(run, worker);
           continue;
         }
-        if (
-          worker.state !== "running" &&
-          worker.state !== "pending" &&
-          worker.state !== "placed"
-        )
-          continue;
+        if (!isInFlight(worker)) continue;
         let session;
         try {
           session = await getSessionIfFound(this.ctx, worker.id);
@@ -3145,12 +3204,7 @@ export function isModelRejection(error: WorkerSessionError) {
     error.type === "UnsupportedModelError"
   )
     return true;
-  if (
-    typeof error.code === "string" &&
-    error.code !== "" &&
-    MODEL_REJECTION_CODES.has(error.code)
-  )
-    return true;
+  if (filled(error.code) && MODEL_REJECTION_CODES.has(error.code)) return true;
   const body = error.response?.body.trimStart();
   if (
     error.type !== "provider.invalid-request" ||
@@ -3212,6 +3266,46 @@ export interface TranscriptMessage {
   readonly content?: unknown;
 }
 
+function relayOrigin(
+  round: ReturnType<typeof finishedRound>,
+  event: WorkerSessionEvent | undefined,
+) {
+  if (round)
+    return { key: round.id, created: round.created, state: round.state };
+  const settled = event && SETTLED_STATES[event.type];
+  return event && settled
+    ? { key: event.id, created: event.created, state: settled }
+    : undefined;
+}
+
+function alreadyRelayed(
+  worker: WorkerRecord,
+  key: string,
+  round: ReturnType<typeof finishedRound>,
+) {
+  return (
+    worker.relayed?.includes(key) === true ||
+    isGone(worker) ||
+    (round !== undefined &&
+      worker.relayedThrough !== undefined &&
+      round.created <= worker.relayedThrough)
+  );
+}
+
+function relayedReport(
+  transcriptFailure: string | undefined,
+  reply: string,
+  error: WorkerSessionError | undefined,
+) {
+  const failure = filled(error?.message)
+    ? `\n(The round ended with an error: ${error.message})`
+    : "";
+  const report = filled(transcriptFailure)
+    ? "(The worker transcript is unavailable.)"
+    : reply || "(The worker ended without a reply.)";
+  return `${report}${failure}`;
+}
+
 const ROUND_STARTS = new Set(["user", "synthetic", "skill"]);
 
 export function finishedRound(messages: readonly TranscriptMessage[]) {
@@ -3224,7 +3318,7 @@ export function finishedRound(messages: readonly TranscriptMessage[]) {
   if (end === -1) return undefined;
   const idle = after[end];
   if (idle === undefined) return undefined;
-  if (typeof idle.id !== "string" || idle.id === "") return undefined;
+  if (!filled(idle.id)) return undefined;
   const state: WorkerState =
     idle.outcome === "failed"
       ? "failed"

@@ -16,6 +16,7 @@ import {
 import {
   type Ctx,
   isRecord,
+  nonEmptyString,
   OPEN_STATUSES,
   type RunRecord,
   type RunStore,
@@ -123,7 +124,7 @@ export class ModeController {
 
   private async supersede(sessionID: string) {
     const mode = await this.deps.store.getMode(sessionID);
-    if (typeof mode?.runID !== "string" || mode.runID === "") return mode;
+    if (!nonEmptyString(mode?.runID)) return mode;
     const previous = await this.deps.store.getRun(mode.runID);
     if (previous?.stopCleanupPending) await this.deps.onRunClosed(previous);
     if (previous && OPEN_STATUSES.has(previous.status)) {
@@ -190,9 +191,7 @@ export class ModeController {
     await this.putModeEntry(sessionID);
     await this.deps.store.putMode(sessionID, {
       mode: "persistent",
-      ...(typeof mode?.runID === "string" && mode.runID !== ""
-        ? { runID: mode.runID }
-        : {}),
+      ...(nonEmptyString(mode?.runID) && { runID: mode.runID }),
     });
     await this.ensureModelsEntry(sessionID);
     if (rest !== "" || hasAttachments(input.prompt))
@@ -211,10 +210,9 @@ export class ModeController {
       key: MODELS_ENTRY,
     });
     await this.deps.store.clearModelsEntry(sessionID);
-    const run =
-      typeof mode?.runID === "string" && mode.runID !== ""
-        ? await this.deps.store.getRun(mode.runID)
-        : undefined;
+    const run = nonEmptyString(mode?.runID)
+      ? await this.deps.store.getRun(mode.runID)
+      : undefined;
     await this.deps.store.putMode(sessionID, {
       mode: null,
       ...(run ? { runID: run.id } : {}),
@@ -279,10 +277,9 @@ export class ModeController {
           const mode = await this.deps.store.getMode(sessionID);
           if (!mode) return;
           if (mode.mode === null) {
-            const run =
-              typeof mode.runID === "string" && mode.runID !== ""
-                ? await this.deps.store.getRun(mode.runID)
-                : undefined;
+            const run = nonEmptyString(mode.runID)
+              ? await this.deps.store.getRun(mode.runID)
+              : undefined;
             if (!run || !OPEN_STATUSES.has(run.status)) return;
           }
         }
@@ -331,12 +328,7 @@ export class ModeController {
    */
   async contextHook(event: SessionContext) {
     const mode = await this.deps.store.getMode(event.sessionID);
-    if (
-      mode?.mode !== "one-shot" ||
-      typeof mode.runID !== "string" ||
-      mode.runID === ""
-    )
-      return;
+    if (mode?.mode !== "one-shot" || !nonEmptyString(mode.runID)) return;
     const run = await this.deps.store.getRun(mode.runID);
     if (!run || !OPEN_STATUSES.has(run.status)) return;
     const attached = event.messages.some((message) => {
@@ -370,10 +362,9 @@ export class ModeController {
   async forkHook(sessionID: string) {
     const session = await this.ctx.session.get({ sessionID });
     const source = session.fork?.sessionID ?? session.parentID;
-    const sourceMode =
-      typeof source === "string" && source !== ""
-        ? await this.deps.store.getMode(source)
-        : undefined;
+    const sourceMode = nonEmptyString(source)
+      ? await this.deps.store.getMode(source)
+      : undefined;
     if (sourceMode?.mode === "persistent") {
       await this.putModeEntry(sessionID);
       await this.deps.store.putMode(sessionID, { mode: "persistent" });

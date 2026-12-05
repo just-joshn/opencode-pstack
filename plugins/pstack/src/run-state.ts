@@ -108,6 +108,10 @@ const isOneOf = <T extends string>(
   value: unknown,
 ): value is T => values.some((item) => item === value);
 
+export function nonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value !== "";
+}
+
 export interface WorkerRecord {
   readonly id: string;
   readonly runID: string;
@@ -858,6 +862,29 @@ const CLOSING_STATUS = {
   hold: "held",
 } as const satisfies Record<string, RunStatus>;
 
+const OWNER_ONLY = {
+  wake: "Only the run's owner session arms or disarms its continuation.",
+  schedule: "Only the active run's owner can schedule a wake.",
+  automation: "Only the run's owner can record or disarm a wake.",
+  verdict:
+    "The run's owner records independent verdicts from the workers' evidence.",
+  pause: "Only the run's owner session can pause it.",
+  block: "Only the run's owner session can block it.",
+  complete: "Only the run's owner session can complete it.",
+  stop: "Only the run's owner session can stop it.",
+  hold: "Only the run's owner session can hold it.",
+  resume: "Only the run's owner session resumes it.",
+  release: "Only the run's owner session releases it.",
+} satisfies Record<
+  Exclude<RunInput["action"], "start" | "update" | "status">,
+  string
+>;
+
+const REQUIRED_REASON = {
+  complete: "complete needs the predicate evidence in reason.",
+  block: "block needs the dead end in reason.",
+};
+
 const RUN_FIELDS = [
   "goal",
   "playbook",
@@ -901,12 +928,151 @@ function pick<K extends string>(
 
 export function describeRun(run: RunRecord) {
   return [
-    `Run ${run.id} (${run.status}${typeof run.reason === "string" && run.reason !== "" ? `: ${run.reason}` : ""}), owned by session ${run.sessionID}`,
+    `Run ${run.id} (${run.status}${nonEmptyString(run.reason) ? `: ${run.reason}` : ""}), owned by session ${run.sessionID}`,
     ...RUN_FIELDS.flatMap((field) =>
       (run[field] ?? "") !== "" ? [`${field}: ${String(run[field])}`] : [],
     ),
-    `idle continuation: ${run.wake.idle ? "armed" : "off"}, round ${String(run.wake.round)}${typeof run.wake.quiet === "string" && run.wake.quiet !== "" ? ` (quiet: ${run.wake.quiet})` : ""}`,
+    `idle continuation: ${run.wake.idle ? "armed" : "off"}, round ${String(run.wake.round)}${nonEmptyString(run.wake.quiet) ? ` (quiet: ${run.wake.quiet})` : ""}`,
   ].join("\n");
+}
+
+function describeWorker(entry: WorkerRecord) {
+  const details: [prefix: string, value: string | undefined][] = [
+    [", ", entry.model],
+    [", role ", entry.role],
+    [", ", entry.directory],
+    [", branch ", entry.branch],
+    [" at ", entry.sha],
+    [
+      ", deadline ",
+      typeof entry.deadline === "number"
+        ? new Date(entry.deadline).toISOString()
+        : undefined,
+    ],
+    [", phase ", entry.phase],
+    [", checkpoint ", entry.checkpoint],
+    [", trail ", entry.trail],
+  ];
+  return [
+    `- ${entry.id} ${entry.agent} "${entry.description}" ${entry.state}`,
+    nonEmptyString(entry.reason) ? ` (${entry.reason})` : "",
+    `, ${entry.placement}`,
+    entry.host ? ` on ${entry.host.name}` : "",
+    `, parent ${entry.parentID}`,
+    ...details.map(([prefix, value]) =>
+      nonEmptyString(value) ? `${prefix}${value}` : "",
+    ),
+    `, updated ${new Date(entry.updated).toISOString()}`,
+  ].join("");
+}
+
+async function runStatus(
+  store: RunStore,
+  hooks: RunHooks,
+  run: RunRecord,
+  owner: boolean,
+) {
+  const audit = owner
+    ? await hooks.auditWorkers(run)
+    : { descendants: [], unreachable: [] };
+  const [workers, automations, verdicts] = await Promise.all([
+    store.listWorkers(run.id),
+    store.listAutomations(run.id),
+    store.listVerdicts(run.id),
+  ]);
+  const allWorkers = [...workers, ...audit.descendants];
+  const lines = [
+    describeRun(run),
+    `workers: ${allWorkers.length === 0 ? "none" : ""}`,
+    ...allWorkers.map(describeWorker),
+    ...allWorkers.flatMap((entry) =>
+      (entry.receipts ?? []).map(
+        (receipt) => `  ${entry.id} reported receipt: ${receipt}`,
+      ),
+    ),
+    ...(audit.unreachable.length > 0
+      ? [
+          `Worker records not confirmed on their hosts: ${audit.unreachable.join(", ")}`,
+        ]
+      : []),
+    `automations: ${automations.length === 0 ? "none" : ""}`,
+    ...automations.map(
+      (entry) =>
+        `- ${entry.id} ${entry.state}: ${entry.purpose}${nonEmptyString(entry.reason) ? ` (${entry.reason})` : ""}`,
+    ),
+    `verdicts: ${verdicts.length === 0 ? "none" : ""}`,
+    ...verdicts.map(
+      (entry) =>
+        `- ${entry.result} for patch ${entry.patch} at ${entry.head} by ${entry.verifier}: ${entry.evidence}`,
+    ),
+  ];
+  return { content: lines.join("\n"), metadata: { runID: run.id } };
+}
+
+async function requireRunWorker(
+  store: RunStore,
+  run: RunRecord,
+  sessionID: string,
+) {
+  const worker = await store.workerForSession(sessionID);
+  if (worker?.runID !== run.id)
+    throw new Error(
+      `Session ${sessionID} is neither the owner nor a recorded worker of run ${run.id}.`,
+    );
+  return worker;
+}
+
+function appendReceipt(
+  receipts: readonly string[] | undefined,
+  receipt: string | undefined,
+) {
+  return [
+    ...new Set([
+      ...(receipts ?? []),
+      ...(receipt === undefined ? [] : [receipt]),
+    ]),
+  ];
+}
+
+async function recordVerdict(
+  store: RunStore,
+  run: RunRecord,
+  input: RunInput,
+  sessionID: string,
+) {
+  const { patch, head, verifier, result, evidence } = input;
+  if (
+    !nonEmptyString(patch) ||
+    !nonEmptyString(head) ||
+    !nonEmptyString(verifier) ||
+    !result ||
+    !nonEmptyString(evidence)
+  )
+    throw new Error(
+      "verdict needs patch, head, verifier, result and evidence.",
+    );
+  if (verifier === sessionID)
+    throw new Error(
+      "A session cannot record itself as an independent verifier.",
+    );
+  if (!(await store.listWorkers(run.id)).some((entry) => entry.id === verifier))
+    throw new Error(
+      `${verifier} is not a recorded worker of this run. Check the verifier's evidence before recording a verdict.`,
+    );
+  const id = `${patch.slice(0, 16)}-${Date.now().toString(36)}`;
+  await store.putVerdict(run.id, {
+    id,
+    patch,
+    head,
+    verifier,
+    result,
+    evidence,
+    sessionID,
+    created: Date.now(),
+  });
+  return {
+    content: `Recorded ${result} for patch ${patch} at ${head} from ${verifier} in run ${run.id}.`,
+  };
 }
 
 export function registerRunTool(ctx: Ctx, store: RunStore, hooks: RunHooks) {
@@ -938,7 +1104,7 @@ export function registerRunTool(ctx: Ctx, store: RunStore, hooks: RunHooks) {
       (current) => ({
         ...current,
         status,
-        ...(typeof reason === "string" && reason !== "" ? { reason } : {}),
+        ...(nonEmptyString(reason) && { reason }),
         wake: { ...current.wake, idle: false },
       }),
       run,
@@ -971,160 +1137,111 @@ export function registerRunTool(ctx: Ctx, store: RunStore, hooks: RunHooks) {
     };
   };
 
-  const execute = async (input: RunInput, context: ToolContext) => {
-    await assert(context, input.action);
-    if (input.action === "start") {
-      return store.withModeChange(context.sessionID, async () => {
-        const session = await ctx.session.get({ sessionID: context.sessionID });
-        const current = await store.runForSession(ctx, context.sessionID);
-        if (
-          (current && current.sessionID !== context.sessionID) ||
-          (await workerBoundary(ctx, store, session))
-        )
-          throw new Error(
-            "The parent owns this run. Update the recorded worker instead of starting another run.",
-          );
-        if (current && OPEN_STATUSES.has(current.status))
-          throw new Error(
-            `Run ${current.id} is still ${current.status} in this session. Complete, stop or pause it, or update it.`,
-          );
-        const run = await store.createRun(
-          context.sessionID,
-          pick(input, ["goal", "playbook", "predicate", "scope", "phase"]),
+  const start = (input: RunInput, context: ToolContext) =>
+    store.withModeChange(context.sessionID, async () => {
+      const session = await ctx.session.get({ sessionID: context.sessionID });
+      const current = await store.runForSession(ctx, context.sessionID);
+      if (
+        (current && current.sessionID !== context.sessionID) ||
+        (await workerBoundary(ctx, store, session))
+      )
+        throw new Error(
+          "The parent owns this run. Update the recorded worker instead of starting another run.",
         );
-        const mode = await store.getMode(context.sessionID);
-        await store.putMode(context.sessionID, {
-          mode: mode?.mode === "persistent" ? "persistent" : null,
-          runID: run.id,
-        });
-        await hooks.opened(run);
-        hooks.forget(context.sessionID);
-        return { content: describeRun(run), metadata: { runID: run.id } };
+      if (current && OPEN_STATUSES.has(current.status))
+        throw new Error(
+          `Run ${current.id} is still ${current.status} in this session. Complete, stop or pause it, or update it.`,
+        );
+      const run = await store.createRun(
+        context.sessionID,
+        pick(input, ["goal", "playbook", "predicate", "scope", "phase"]),
+      );
+      const mode = await store.getMode(context.sessionID);
+      await store.putMode(context.sessionID, {
+        mode: mode?.mode === "persistent" ? "persistent" : null,
+        runID: run.id,
       });
+      await hooks.opened(run);
+      hooks.forget(context.sessionID);
+      return { content: describeRun(run), metadata: { runID: run.id } };
+    });
+
+  const updateRemote = async (input: RunInput, sessionID: string) => {
+    const session = await ctx.session.get({ sessionID });
+    const scope = workerScope(session.metadata);
+    if (
+      scope?.remote !== true ||
+      !nonEmptyString(scope.runID) ||
+      (input.run !== undefined && scope.runID !== input.run)
+    )
+      return undefined;
+    const progress = reportedProgress(session.metadata);
+    const receipt = nonEmptyString(input.receipt) ? input.receipt : undefined;
+    const update = {
+      ...progress,
+      ...pick(input, WORKER_FIELDS),
+      receipts: appendReceipt(progress.receipts, receipt),
+    };
+    await ctx.session.update({
+      sessionID: session.id,
+      metadata: { ...session.metadata, "pstack-progress": update },
+    });
+    return {
+      content: `Recorded for remote worker ${session.id} in run ${scope.runID}: ${JSON.stringify(update)}`,
+    };
+  };
+
+  const execute = async (input: RunInput, context: ToolContext) => {
+    const { action } = input;
+    await assert(context, action);
+    if (action === "start") return start(input, context);
+    if (action === "update") {
+      const remote = await updateRemote(input, context.sessionID);
+      if (remote) return remote;
     }
 
-    const session =
-      input.action === "update"
-        ? await ctx.session.get({ sessionID: context.sessionID })
-        : undefined;
-    const scope = workerScope(session?.metadata);
-    if (
-      session &&
-      scope?.remote === true &&
-      typeof scope.runID === "string" &&
-      scope.runID !== "" &&
-      (input.run === undefined || scope.runID === input.run)
-    ) {
-      const progress = reportedProgress(session.metadata);
-      const receipts = [
-        ...new Set([
-          ...(progress.receipts ?? []),
-          ...(typeof input.receipt === "string" && input.receipt !== ""
-            ? [input.receipt]
-            : []),
-        ]),
-      ];
-      const update = { ...progress, ...pick(input, WORKER_FIELDS), receipts };
-      await ctx.session.update({
-        sessionID: session.id,
-        metadata: { ...session.metadata, "pstack-progress": update },
-      });
-      return {
-        content: `Recorded for remote worker ${session.id} in run ${scope.runID}: ${JSON.stringify(update)}`,
-      };
-    }
+    const runID = nonEmptyString(input.run) ? input.run : undefined;
     const run =
-      typeof input.run === "string" && input.run !== ""
-        ? await store.getRun(input.run)
-        : await store.runForSession(ctx, context.sessionID);
+      runID === undefined
+        ? await store.runForSession(ctx, context.sessionID)
+        : await store.getRun(runID);
     if (!run)
       throw new Error(
-        typeof input.run === "string" && input.run !== ""
-          ? `No pstack run ${input.run}.`
-          : "No pstack run in this session. Start one with action start.",
+        runID === undefined
+          ? "No pstack run in this session. Start one with action start."
+          : `No pstack run ${runID}.`,
       );
-    const owner = !run.mirrored && run.sessionID === context.sessionID;
-    const worker = owner
-      ? undefined
-      : await store.workerForSession(context.sessionID);
-    if (!owner && worker?.runID !== run.id)
-      throw new Error(
-        `Session ${context.sessionID} is neither the owner nor a recorded worker of run ${run.id}.`,
-      );
+    const worker =
+      !run.mirrored && run.sessionID === context.sessionID
+        ? undefined
+        : await requireRunWorker(store, run, context.sessionID);
+    if (worker && action !== "update" && action !== "status")
+      throw new Error(OWNER_ONLY[action]);
 
-    switch (input.action) {
+    switch (action) {
       case "update": {
-        if (owner) {
+        if (!worker) {
           const next = await store.updateRun(run.id, (current) => ({
             ...current,
             ...pick(input, RUN_FIELDS),
           }));
           return { content: describeRun(next ?? run) };
         }
-        if (worker?.runID !== run.id)
-          throw new Error(
-            `Session ${context.sessionID} is neither the owner nor a recorded worker of run ${run.id}.`,
-          );
+        const receipt = input.receipt;
         const next = await store.updateWorker(run.id, worker.id, (current) => ({
           ...current,
           ...pick(input, WORKER_FIELDS),
-          ...(typeof input.receipt === "string" && input.receipt !== ""
-            ? {
-                receipts: [
-                  ...new Set([...(current.receipts ?? []), input.receipt]),
-                ],
-              }
-            : {}),
+          ...(nonEmptyString(receipt) && {
+            receipts: appendReceipt(current.receipts, receipt),
+          }),
         }));
         return {
           content: `Recorded for worker ${worker.id} in run ${run.id}: ${JSON.stringify(pick(next ?? worker, WORKER_FIELDS))}`,
         };
       }
-      case "status": {
-        const audit = owner
-          ? await hooks.auditWorkers(run)
-          : { descendants: [], unreachable: [] };
-        const [workers, automations, verdicts] = await Promise.all([
-          store.listWorkers(run.id),
-          store.listAutomations(run.id),
-          store.listVerdicts(run.id),
-        ]);
-        const allWorkers = [...workers, ...audit.descendants];
-        const lines = [
-          describeRun(run),
-          `workers: ${allWorkers.length === 0 ? "none" : ""}`,
-          ...allWorkers.map(
-            (entry) =>
-              `- ${entry.id} ${entry.agent} "${entry.description}" ${entry.state}${typeof entry.reason === "string" && entry.reason !== "" ? ` (${entry.reason})` : ""}, ${entry.placement}${entry.host ? ` on ${entry.host.name}` : ""}, parent ${entry.parentID}${typeof entry.model === "string" && entry.model !== "" ? `, ${entry.model}` : ""}${typeof entry.role === "string" && entry.role !== "" ? `, role ${entry.role}` : ""}${typeof entry.directory === "string" && entry.directory !== "" ? `, ${entry.directory}` : ""}${typeof entry.branch === "string" && entry.branch !== "" ? `, branch ${entry.branch}` : ""}${typeof entry.sha === "string" && entry.sha !== "" ? ` at ${entry.sha}` : ""}${typeof entry.deadline === "number" ? `, deadline ${new Date(entry.deadline).toISOString()}` : ""}${typeof entry.phase === "string" && entry.phase !== "" ? `, phase ${entry.phase}` : ""}${typeof entry.checkpoint === "string" && entry.checkpoint !== "" ? `, checkpoint ${entry.checkpoint}` : ""}${typeof entry.trail === "string" && entry.trail !== "" ? `, trail ${entry.trail}` : ""}, updated ${new Date(entry.updated).toISOString()}`,
-          ),
-          ...allWorkers.flatMap((entry) =>
-            (entry.receipts ?? []).map(
-              (receipt) => `  ${entry.id} reported receipt: ${receipt}`,
-            ),
-          ),
-          ...(audit.unreachable.length > 0
-            ? [
-                `Worker records not confirmed on their hosts: ${audit.unreachable.join(", ")}`,
-              ]
-            : []),
-          `automations: ${automations.length === 0 ? "none" : ""}`,
-          ...automations.map(
-            (entry) =>
-              `- ${entry.id} ${entry.state}: ${entry.purpose}${typeof entry.reason === "string" && entry.reason !== "" ? ` (${entry.reason})` : ""}`,
-          ),
-          `verdicts: ${verdicts.length === 0 ? "none" : ""}`,
-          ...verdicts.map(
-            (entry) =>
-              `- ${entry.result} for patch ${entry.patch} at ${entry.head} by ${entry.verifier}: ${entry.evidence}`,
-          ),
-        ];
-        return { content: lines.join("\n"), metadata: { runID: run.id } };
-      }
+      case "status":
+        return runStatus(store, hooks, run, worker === undefined);
       case "wake": {
-        if (!owner)
-          throw new Error(
-            "Only the run's owner session arms or disarms its continuation.",
-          );
         const { idle } = input;
         if (idle === undefined)
           throw new Error("wake needs idle: true or false.");
@@ -1139,16 +1256,13 @@ export function registerRunTool(ctx: Ctx, store: RunStore, hooks: RunHooks) {
         return { content: describeRun(next ?? run) };
       }
       case "schedule": {
-        if (!owner || run.status !== "active")
-          throw new Error("Only the active run's owner can schedule a wake.");
+        if (run.status !== "active") throw new Error(OWNER_ONLY.schedule);
         if (!input.trigger || (input.purpose?.trim() ?? "") === "")
           throw new Error("schedule needs a trigger and a purpose.");
         return hooks.schedule(run, input, context);
       }
       case "automation": {
-        if (!owner)
-          throw new Error("Only the run's owner can record or disarm a wake.");
-        if (typeof input.automation !== "string" || input.automation === "")
+        if (!nonEmptyString(input.automation))
           throw new Error("automation needs the automation ID.");
         if (input.disarm === true) {
           await hooks.disarmAutomation(
@@ -1171,76 +1285,24 @@ export function registerRunTool(ctx: Ctx, store: RunStore, hooks: RunHooks) {
           content: `Recorded ${input.automation} for run ${run.id}. It is deleted when the run pauses, stops, holds or completes.`,
         };
       }
-      case "verdict": {
-        if (!owner)
-          throw new Error(
-            "The run's owner records independent verdicts from the workers' evidence.",
-          );
-        if (
-          typeof input.patch !== "string" ||
-          input.patch === "" ||
-          typeof input.head !== "string" ||
-          input.head === "" ||
-          typeof input.verifier !== "string" ||
-          input.verifier === "" ||
-          !input.result ||
-          typeof input.evidence !== "string" ||
-          input.evidence === ""
-        )
-          throw new Error(
-            "verdict needs patch, head, verifier, result and evidence.",
-          );
-        if (input.verifier === context.sessionID)
-          throw new Error(
-            "A session cannot record itself as an independent verifier.",
-          );
-        const verifier = (await store.listWorkers(run.id)).find(
-          (entry) => entry.id === input.verifier,
-        );
-        if (!verifier)
-          throw new Error(
-            `${input.verifier} is not a recorded worker of this run. Check the verifier's evidence before recording a verdict.`,
-          );
-        const id = `${input.patch.slice(0, 16)}-${Date.now().toString(36)}`;
-        await store.putVerdict(run.id, {
-          id,
-          patch: input.patch,
-          head: input.head,
-          verifier: input.verifier,
-          result: input.result,
-          evidence: input.evidence,
-          sessionID: context.sessionID,
-          created: Date.now(),
-        });
-        return {
-          content: `Recorded ${input.result} for patch ${input.patch} at ${input.head} from ${verifier.id} in run ${run.id}.`,
-        };
-      }
+      case "verdict":
+        return recordVerdict(store, run, input, context.sessionID);
       case "pause":
       case "block":
       case "complete":
       case "stop":
       case "hold": {
-        if (!owner)
-          throw new Error(
-            `Only the run's owner session can ${input.action} it.`,
-          );
         if (
-          (input.action === "complete" || input.action === "block") &&
-          (typeof input.reason !== "string" || input.reason === "")
+          (action === "complete" || action === "block") &&
+          !nonEmptyString(input.reason)
         )
-          throw new Error(
-            input.action === "complete"
-              ? "complete needs the predicate evidence in reason."
-              : "block needs the dead end in reason.",
-          );
-        const status = CLOSING_STATUS[input.action];
+          throw new Error(REQUIRED_REASON[action]);
+        const status = CLOSING_STATUS[action];
         if (!OPEN_STATUSES.has(run.status) && status !== run.status)
           throw new Error(`Run ${run.id} is already ${run.status}.`);
         return close(run, status, input.reason, context);
       }
       case "resume": {
-        if (!owner) throw new Error("Only the run's owner session resumes it.");
         if (run.status === "held")
           throw new Error(
             `Run ${run.id} is held. The operator releases it first.`,
@@ -1267,8 +1329,6 @@ export function registerRunTool(ctx: Ctx, store: RunStore, hooks: RunHooks) {
         return { content: describeRun(next) };
       }
       case "release": {
-        if (!owner)
-          throw new Error("Only the run's owner session releases it.");
         if (run.status !== "held")
           throw new Error(`Run ${run.id} is ${run.status}, not held.`);
         await ctx.permission.assert({

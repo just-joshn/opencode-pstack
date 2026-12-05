@@ -12,6 +12,7 @@ import {
   errorText,
   getSessionIfFound,
   isRecord,
+  nonEmptyString,
   OPEN_STATUSES,
   type RunInput,
   type RunRecord,
@@ -27,6 +28,39 @@ interface TimerTick {
   readonly automationID: string;
   readonly overlap: boolean;
   delivered: boolean;
+}
+
+function wakeMarker(metadata: Record<string, unknown> | undefined) {
+  const wake = metadata?.["pstack-wake"];
+  if (!isRecord(wake)) return undefined;
+  return {
+    runID: wake["runID"],
+    automationID: wake["automationID"],
+    timerMessageID: wake["timerMessageID"],
+  };
+}
+
+function queuedWake(metadata: Record<string, unknown> | undefined) {
+  const wake = wakeMarker(metadata);
+  if (wake) {
+    const { runID, automationID, timerMessageID } = wake;
+    if (typeof runID !== "string") return undefined;
+    return {
+      runID,
+      automationID: typeof automationID === "string" ? automationID : undefined,
+      messageID:
+        typeof timerMessageID === "string" ? timerMessageID : undefined,
+    };
+  }
+
+  if (
+    metadata?.["source"] !== "pstack" ||
+    typeof metadata["round"] !== "number"
+  )
+    return undefined;
+  const runID = metadata["runID"];
+  if (typeof runID !== "string") return undefined;
+  return { runID, automationID: undefined, messageID: undefined };
 }
 
 function rejectionReasons(results: readonly PromiseSettledResult<unknown>[]) {
@@ -58,19 +92,18 @@ export class Continuation {
     messageID: string,
     metadata?: Record<string, unknown>,
   ) {
-    const wake = metadata?.["pstack-wake"];
+    const wake = wakeMarker(metadata);
     if (
-      !isRecord(wake) ||
-      wake["timerMessageID"] !== messageID ||
-      typeof wake["automationID"] !== "string"
+      wake?.timerMessageID !== messageID ||
+      typeof wake.automationID !== "string"
     )
       return;
     const ticks =
       this.timerTicks.get(sessionID) ?? new Map<string, TimerTick>();
     if (!ticks.has(messageID)) {
       ticks.set(messageID, {
-        automationID: wake["automationID"],
-        overlap: this.hasTimerTick(sessionID, wake["automationID"]),
+        automationID: wake.automationID,
+        overlap: this.hasTimerTick(sessionID, wake.automationID),
         delivered: false,
       });
       this.timerTicks.set(sessionID, ticks);
@@ -106,10 +139,9 @@ export class Continuation {
 
   async idle(sessionID: string, background: readonly IdleWork[]) {
     const mode = await this.store.getMode(sessionID);
-    const run =
-      typeof mode?.runID === "string" && mode.runID !== ""
-        ? await this.store.getRun(mode.runID)
-        : undefined;
+    const run = nonEmptyString(mode?.runID)
+      ? await this.store.getRun(mode.runID)
+      : undefined;
     if (
       run?.sessionID !== sessionID ||
       run.status !== "active" ||
@@ -254,6 +286,7 @@ export class Continuation {
     run: RunRecord,
     recorded: readonly AutomationRecord[],
     native: readonly { id: string; status: string }[],
+    reason = "it ended or was deleted",
   ) {
     const live = new Set(
       native
@@ -265,7 +298,7 @@ export class Continuation {
         await this.store.putAutomation(run.id, {
           ...entry,
           state: "disarmed",
-          reason: "it ended or was deleted",
+          reason,
           updated: Date.now(),
         });
     }
@@ -307,16 +340,14 @@ export class Continuation {
             to: { session: run.sessionID },
             prompt: `pstack wake ${run.id}\n${input.wakePrompt ?? ""}`,
           },
-          ...(typeof input.expires === "string" && input.expires !== ""
-            ? { expires: input.expires }
-            : {}),
+          ...(nonEmptyString(input.expires) && { expires: input.expires }),
         }),
       );
       const automationID =
         isRecord(created.output) && typeof created.output["id"] === "string"
           ? created.output["id"]
           : undefined;
-      if (typeof automationID !== "string" || automationID === "")
+      if (!nonEmptyString(automationID))
         throw new Error(
           "OpenCode did not return an automation ID; do not claim the wake was armed.",
         );
@@ -350,7 +381,7 @@ export class Continuation {
     const wake = /^pstack wake (run_[a-z0-9]+)\n/.exec(event.prompt.text);
     const wakeRunID = wake?.[1];
     const run =
-      typeof wakeRunID === "string" && wakeRunID !== ""
+      wakeRunID !== undefined
         ? await this.store.getRun(wakeRunID)
         : await this.automationRun(event.sessionID, automation["id"]);
     if (!wake && !run) return;
@@ -410,6 +441,18 @@ export class Continuation {
     );
   }
 
+  private isOverlappingTick(
+    sessionID: string,
+    { automationID, messageID }: NonNullable<ReturnType<typeof queuedWake>>,
+  ) {
+    if (messageID === undefined) return false;
+    return (
+      this.timerTicks.get(sessionID)?.get(messageID)?.overlap === true ||
+      (automationID !== undefined &&
+        this.hasTimerTick(sessionID, automationID, messageID))
+    );
+  }
+
   /**
    * A hold can arrive after OpenCode has queued a wake but before its model turn. The context hook also runs for each
    * tool-driven step of a round, so a round that has started keeps its steps even if it closed its own run.
@@ -426,36 +469,11 @@ export class Continuation {
     ) {
       const message = event.messages[index];
       if (message?.role !== "user") continue;
-      const metadata = message.metadata;
-      const wake = metadata?.["pstack-wake"];
-      const marker = isRecord(wake) ? wake : undefined;
-      const idle =
-        metadata?.["source"] === "pstack" &&
-        typeof metadata["round"] === "number";
-      const runID = marker
-        ? marker["runID"]
-        : idle
-          ? metadata["runID"]
-          : undefined;
-      if (typeof runID !== "string") continue;
-      const automationID =
-        typeof marker?.["automationID"] === "string"
-          ? marker["automationID"]
-          : undefined;
-      const messageID =
-        typeof marker?.["timerMessageID"] === "string"
-          ? marker["timerMessageID"]
-          : undefined;
-      const tick =
-        messageID === undefined
-          ? undefined
-          : this.timerTicks.get(event.sessionID)?.get(messageID);
-      const overlap =
-        tick?.overlap === true ||
-        (messageID !== undefined &&
-          automationID !== undefined &&
-          this.hasTimerTick(event.sessionID, automationID, messageID));
-      const run = await this.store.getRun(runID);
+      const wake = queuedWake(message.metadata);
+      if (!wake) continue;
+      const { automationID } = wake;
+      const overlap = this.isOverlappingTick(event.sessionID, wake);
+      const run = await this.store.getRun(wake.runID);
       const active =
         !overlap &&
         run !== undefined &&
@@ -640,19 +658,7 @@ export class Continuation {
         .list({ sessionID: run.sessionID })
         .catch(() => undefined);
       if (!listed) continue;
-      const existing = new Set(
-        listed
-          .filter((automation) => automation.status !== "done")
-          .map((automation) => automation.id),
-      );
-      for (const automation of recorded)
-        if (!existing.has(automation.id))
-          await this.store.putAutomation(run.id, {
-            ...automation,
-            state: "disarmed",
-            reason: "it no longer exists",
-            updated: Date.now(),
-          });
+      await this.reconcileMissing(run, recorded, listed, "it no longer exists");
     }
     return this.store.allRuns();
   }
@@ -662,21 +668,17 @@ export function continuationText(run: RunRecord) {
   return [
     `<pstack-continuation run="${run.id}" round="${String(run.wake.round)}">`,
     "This pstack run is still active, and its done predicate is not recorded as met.",
-    ...(typeof run.goal === "string" && run.goal !== ""
-      ? [`Goal: ${run.goal}`]
-      : []),
-    ...(typeof run.playbook === "string" && run.playbook !== ""
+    ...(nonEmptyString(run.goal) ? [`Goal: ${run.goal}`] : []),
+    ...(nonEmptyString(run.playbook)
       ? [
           `Playbook: ${run.playbook}`,
           "Re-read the playbook and verify its gates before acting.",
         ]
       : []),
-    ...(typeof run.predicate === "string" && run.predicate !== ""
+    ...(nonEmptyString(run.predicate)
       ? [`Done predicate: ${run.predicate}`]
       : []),
-    ...(typeof run.phase === "string" && run.phase !== ""
-      ? [`Phase: ${run.phase}`]
-      : []),
+    ...(nonEmptyString(run.phase) ? [`Phase: ${run.phase}`] : []),
     "Check that the predicate still needs work. Take the next atomic step the playbook calls for, verify it against the predicate, and append its row to the decision trail.",
     "When the predicate holds on the real artifact, record that with pstack_run (complete, with the evidence). At a genuine dead end, record it with pstack_run (block, with the reason). A plateau is not a stop: pivot past it, and never relax the predicate.",
     "</pstack-continuation>",

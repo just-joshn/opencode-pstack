@@ -40,21 +40,27 @@ export function parseFrontmatter(text: string): {
 }
 
 // OpenCode 2.4.3 also accepts compatibility boolean spellings in either skill field.
+const SKILL_BOOLEANS: ReadonlyMap<unknown, boolean> = new Map<unknown, boolean>(
+  [
+    [true, true],
+    [1, true],
+    ["true", true],
+    ["yes", true],
+    ["on", true],
+    ["1", true],
+    [false, false],
+    [0, false],
+    ["false", false],
+    ["no", false],
+    ["off", false],
+    ["0", false],
+  ],
+);
+
 function skillBoolean(value: unknown) {
-  if (typeof value === "boolean") return value;
   const normalized =
     typeof value === "string" ? value.trim().toLowerCase() : value;
-  if (
-    normalized === 1 ||
-    ["true", "yes", "on", "1"].some((item) => item === normalized)
-  )
-    return true;
-  if (
-    normalized === 0 ||
-    ["false", "no", "off", "0"].some((item) => item === normalized)
-  )
-    return false;
-  return undefined;
+  return SKILL_BOOLEANS.get(normalized);
 }
 
 export async function loadSkills(root = PACKAGE_ROOT): Promise<Skill.Info[]> {

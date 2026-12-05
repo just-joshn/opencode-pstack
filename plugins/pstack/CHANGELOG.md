@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.2 - 2026-12-05
+
+### Development
+
+- Simplify worker placement and cleanup, run actions, session history, model selection, and wake handling without changing tool behavior.
+- Separate vendoring checks from file writes and share validation between manifest readers. Regenerating the vendored files produces the same output.
+
 ## 0.3.1 - 2026-12-04
 
 ### Fixed
