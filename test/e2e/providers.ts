@@ -4,7 +4,7 @@ import {
   catalogFrom,
   formatRef,
   type ModelRef,
-} from "../../plugins/pstack/src/models.ts";
+} from "../../plugins/pstack/src/model-roles/models.ts";
 import { at, startServer } from "../integration/harness.ts";
 import {
   listed,

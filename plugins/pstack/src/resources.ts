@@ -13,7 +13,7 @@ import { Model, Skill } from "@opencode/plugin";
 import { ConfigAgent } from "@opencode/schema/config/agent";
 import { Schema } from "effect";
 import { parse } from "yaml";
-import { formatRef, type ModelRef } from "./models.ts";
+import { formatRef, type ModelRef } from "./model-roles/models.ts";
 import { type Ctx, isRecord } from "./run-state.ts";
 
 export const PACKAGE_ROOT = path.resolve(

@@ -9,7 +9,7 @@ import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Effect } from "effect";
-import type { RoleAgents } from "../../plugins/pstack/src/role-agents.ts";
+import type { RoleAgents } from "../../plugins/pstack/src/model-roles/role-agents.ts";
 import {
   commitAll,
   CATALOG,

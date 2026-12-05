@@ -4,12 +4,12 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { AbsolutePath, Model, Provider } from "@opencode/schema";
-import { parseRoleFile } from "../../plugins/pstack/src/models.ts";
+import { parseRoleFile } from "../../plugins/pstack/src/model-roles/models.ts";
 import {
   computeVariants,
   RoleAgents,
   variantID,
-} from "../../plugins/pstack/src/role-agents.ts";
+} from "../../plugins/pstack/src/model-roles/role-agents.ts";
 import type { Ctx } from "../../plugins/pstack/src/run-state.ts";
 import { fakeCtx } from "./fakes.ts";
 

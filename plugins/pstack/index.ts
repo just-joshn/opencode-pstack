@@ -11,7 +11,7 @@ import {
   registerModelsTool,
   requireTodo,
   resolveRole,
-} from "./src/models.ts";
+} from "./src/model-roles/models.ts";
 import {
   type CommandSpec,
   type CommandInput,
@@ -25,7 +25,7 @@ import {
   registerSkills,
   skillCommand,
 } from "./src/resources.ts";
-import { RoleAgents } from "./src/role-agents.ts";
+import { RoleAgents } from "./src/model-roles/role-agents.ts";
 import { PstackRpc, release } from "./src/rpc.ts";
 import {
   getSessionIfFound,

@@ -5,7 +5,7 @@ import type {
   SessionContext,
   SessionPrompt,
 } from "@opencode/plugin/promise/session";
-import { requireTodo } from "./models.ts";
+import { requireTodo } from "./model-roles/models.ts";
 import {
   assertSkill,
   type CommandInput,

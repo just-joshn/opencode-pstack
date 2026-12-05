@@ -4,7 +4,10 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import manifest from "../../plugins/pstack/package.json" with { type: "json" };
 import revisions from "../../upstream/revisions.json" with { type: "json" };
-import { DEFAULTS, DEFAULTS_VERSION } from "../../plugins/pstack/src/models.ts";
+import {
+  DEFAULTS,
+  DEFAULTS_VERSION,
+} from "../../plugins/pstack/src/model-roles/models.ts";
 import { PACKAGE_ROOT as PLUGIN, REPO_ROOT } from "../paths.ts";
 
 const UPSTREAM = path.join(REPO_ROOT, "upstream", "snapshot", "pstack");

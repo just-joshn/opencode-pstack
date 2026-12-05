@@ -26,7 +26,7 @@ import {
   roleFilePath,
   ROLES,
   writeRoleFile,
-} from "../../plugins/pstack/src/models.ts";
+} from "../../plugins/pstack/src/model-roles/models.ts";
 import {
   PACKAGE_ROOT,
   REPO_ROOT,

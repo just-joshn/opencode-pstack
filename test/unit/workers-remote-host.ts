@@ -1,7 +1,7 @@
 import { mock } from "node:test";
 import { OpenCode } from "@opencode/client";
 import { release } from "../../plugins/pstack/src/rpc.ts";
-import type { ModelInfoLike } from "../../plugins/pstack/src/models.ts";
+import type { ModelInfoLike } from "../../plugins/pstack/src/model-roles/models.ts";
 import { io } from "./strict.ts";
 
 interface RemoteMessage {

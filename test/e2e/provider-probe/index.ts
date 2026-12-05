@@ -1,6 +1,6 @@
 import { appendFile } from "node:fs/promises";
 import { Plugin } from "@opencode/plugin";
-import { formatRef } from "../../../plugins/pstack/src/models.ts";
+import { formatRef } from "../../../plugins/pstack/src/model-roles/models.ts";
 
 export type ProviderWire =
   | {

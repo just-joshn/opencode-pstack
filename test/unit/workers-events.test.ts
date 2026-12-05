@@ -8,7 +8,7 @@ import {
 import { expect } from "expect";
 import { Effect } from "effect";
 import { PstackRpc } from "../../plugins/pstack/src/rpc.ts";
-import type { RoleAgents } from "../../plugins/pstack/src/role-agents.ts";
+import type { RoleAgents } from "../../plugins/pstack/src/model-roles/role-agents.ts";
 import type { Ctx, WorkerRecord } from "../../plugins/pstack/src/run-state.ts";
 import {
   finishedRound,

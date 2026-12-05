@@ -28,7 +28,7 @@ import {
   roleFilePath,
   validateRoles,
   writeRoleFile,
-} from "../../plugins/pstack/src/models.ts";
+} from "../../plugins/pstack/src/model-roles/models.ts";
 import type { Ctx } from "../../plugins/pstack/src/run-state.ts";
 import { asRecord, errorMessage, io, must, stub } from "./strict.ts";
 

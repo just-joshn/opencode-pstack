@@ -38,13 +38,14 @@ for options and remote host configuration.
 
 ## Layout
 
-| Path                      | Contents                                                                                  |
-| ------------------------- | ----------------------------------------------------------------------------------------- |
-| `plugins/pstack/`         | The plugin package: `index.ts`, `src/`, `skills/`, `agents/`, `commands/`, `automations/` |
-| `upstream/`               | The pinned snapshot, file layout and substitution rules for the vendored files            |
-| `scripts/vendor.ts`       | Rebuilds the vendored files from `upstream/`                                              |
-| `scripts/derive-rules.ts` | Turns direct edits of vendored files into substitution rules                              |
-| `test/`                   | Unit, integration and live end-to-end tests                                               |
+| Path                                                                | Contents                                                                                  |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `plugins/pstack/`                                                   | The plugin package: `index.ts`, `src/`, `skills/`, `agents/`, `commands/`, `automations/` |
+| [`plugins/pstack/src/model-roles/`](plugins/pstack/src/model-roles) | Model-role selection (`models.ts`) and agent registration (`role-agents.ts`)              |
+| `upstream/`                                                         | The pinned snapshot, file layout and substitution rules for the vendored files            |
+| `scripts/vendor.ts`                                                 | Rebuilds the vendored files from `upstream/`                                              |
+| `scripts/derive-rules.ts`                                           | Turns direct edits of vendored files into substitution rules                              |
+| `test/`                                                             | Unit, integration and live end-to-end tests                                               |
 
 ## Checks
 
