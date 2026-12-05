@@ -21,27 +21,13 @@ import {
   RunStore,
   type RunStatus,
 } from "../../plugins/pstack/src/run-state.ts";
+import { decide, setupWorkerRun } from "./authorization-fixtures.ts";
 import { fakeCtx, MemoryStorage } from "./fakes.ts";
 
 async function setup(status: RunStatus = "active") {
   const storage = new MemoryStorage();
   const store = new RunStore(storage);
-  const run = await store.createRun("ses_owner");
-  await store.putMode("ses_owner", { mode: "one-shot", runID: run.id });
-  if (status !== "active")
-    await store.updateRun(run.id, (current) => ({ ...current, status }));
-  await store.putWorker({
-    id: "ses_worker",
-    runID: run.id,
-    parentID: "ses_owner",
-    agent: "general",
-    description: "w",
-    placement: "here",
-    linked: true,
-    state: "running",
-    created: 1,
-    updated: 1,
-  });
+  const run = await setupWorkerRun(store, status);
   const { ctx } = fakeCtx({
     storage,
     sessions: [
@@ -52,22 +38,6 @@ async function setup(status: RunStatus = "active") {
     ],
   });
   return { authorization: new Authorization(ctx, store), store, run };
-}
-
-async function decide(
-  authorization: Authorization,
-  sessionID: string,
-  action: string,
-  effect: PermissionEvaluation["effect"] = "allow",
-) {
-  const event: PermissionEvaluation = {
-    sessionID,
-    action,
-    resources: ["*"],
-    effect,
-  };
-  await authorization.evaluate(event);
-  return { effect: event.effect, message: event.message };
 }
 
 await test("a release always asks the operator, whatever the rules say, and a worker cannot ask for one", async () => {

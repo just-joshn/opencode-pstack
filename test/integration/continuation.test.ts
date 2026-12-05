@@ -12,6 +12,7 @@ import { Goal } from "@opencode/schema/goal";
 import {
   at,
   call,
+  enablePersistentMode,
   eventually,
   promptAndWait,
   pstackStatus,
@@ -20,6 +21,7 @@ import {
   settle,
   startServer,
   toolCalls,
+  waitForPersistentModeEntries,
 } from "./harness.ts";
 import { currentTurn, textOf } from "./scripted-model.ts";
 
@@ -536,20 +538,8 @@ await describe("continuation", async () => {
     { timeout: 120_000 },
     async () => {
       const persistent = await newSession("restart mode");
-      await server.client.session.command({
-        sessionID: persistent.id,
-        name: "poteto-mode",
-        text: "--on",
-      });
-      await eventually(async () =>
-        (
-          await server.client.experimental.session.instructions.entry.list({
-            sessionID: persistent.id,
-          })
-        ).length === 2
-          ? true
-          : undefined,
-      );
+      await enablePersistentMode(server, persistent.id);
+      await waitForPersistentModeEntries(server, persistent.id);
       await server.client.experimental.session.instructions.entry.put({
         sessionID: persistent.id,
         key: "pstack-mode",

@@ -7,7 +7,6 @@ import {
 import { expect } from "expect";
 import path from "node:path";
 import { PACKAGE_ROOT } from "../../plugins/pstack/src/resources.ts";
-import type { HostOption } from "../../plugins/pstack/src/workers.ts";
 import {
   type Fixture,
   fixture,
@@ -18,8 +17,12 @@ import {
   type WorldOptions,
 } from "./workers-world.ts";
 import {
+  addFixtureRemote,
+  BOX,
   type HostScript,
+  PARENT_MODEL,
   remoteHost,
+  remoteWorkerWorld,
   useRemoteHosts,
 } from "./workers-remote-host.ts";
 import {
@@ -33,29 +36,10 @@ import {
 let fx: Fixture;
 let sha: string;
 
-const PARENT = {
-  providerID: "anthropic",
-  id: "claude-opus-5-5",
-  variant: "high",
-};
-
-const BOX: HostOption = {
-  name: "box",
-  url: "https://box.invalid",
-  directory: "/srv/host",
-};
-
 await describe("remote host workers", async () => {
   beforeAll(async () => {
     fx = await fixture();
-    await git(
-      fx.project,
-      "remote",
-      "add",
-      "origin",
-      "https://example.invalid/org/repo.git",
-    );
-    sha = await git(fx.project, "rev-parse", "HEAD");
+    sha = await addFixtureRemote(fx);
   });
   afterAll(async () => {
     await fx.dispose();
@@ -65,31 +49,14 @@ await describe("remote host workers", async () => {
     script: Partial<HostScript> = {},
     options: WorldOptions = {},
   ) {
-    const host = remoteHost({ sha, ...script });
-    const w = world(fx, {
-      hosts: [BOX],
-      parentModel: {
-        providerID: "anthropic",
-        id: "claude-opus-5-5",
-        variant: "high",
-      },
-      ...options,
-    });
-    const spy = useRemoteHosts({ [BOX.url]: host });
-    const workers = w.workers({ watchTimeout: 500 });
+    const t = remoteWorkerWorld(fx, { sha, ...script }, options, 500);
     return {
-      w,
-      host,
-      workers,
+      ...t,
       spawn: (extra: Record<string, unknown> = {}) =>
-        workers.spawn(
+        t.workers.spawn(
           spawnInput({ host: "box", ref: "main", sha, ...extra }),
-          w.context,
+          t.w.context,
         ),
-      done: () => {
-        workers.dispose();
-        spy.mock.restore();
-      },
     };
   }
 
@@ -305,7 +272,7 @@ await describe("remote host workers", async () => {
     const w = world(fx, {
       hosts: [BOX],
       project: repo,
-      parentModel: PARENT,
+      parentModel: PARENT_MODEL,
     });
     const spy = useRemoteHosts({ [BOX.url]: host });
     const workers = w.workers({ watchTimeout: 500 });
@@ -376,7 +343,7 @@ await describe("remote host workers", async () => {
       const w = world(fx, {
         hosts: [BOX],
         project: repo,
-        parentModel: PARENT,
+        parentModel: PARENT_MODEL,
       });
       const spy = useRemoteHosts({ [BOX.url]: host });
       const workers = w.workers({ watchTimeout: 500 });
@@ -405,7 +372,7 @@ await describe("remote host workers", async () => {
     const w = world(fx, {
       hosts: [BOX],
       project: repo,
-      parentModel: PARENT,
+      parentModel: PARENT_MODEL,
     });
     const spy = useRemoteHosts({ [BOX.url]: mismatch });
     try {

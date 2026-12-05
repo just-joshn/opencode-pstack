@@ -1,30 +1,7 @@
 import { test } from "node:test";
 import { expect } from "expect";
-import {
-  keys,
-  RunStore,
-  type WorkerRecord,
-} from "../../plugins/pstack/src/run-state.ts";
-import { fakeCtx, MemoryStorage } from "./fakes.ts";
-
-const worker = (
-  runID: string,
-  id: string,
-  parentID: string,
-  extra: Partial<WorkerRecord> = {},
-): WorkerRecord => ({
-  id,
-  runID,
-  parentID,
-  agent: "general",
-  description: "worker",
-  placement: "here",
-  linked: true,
-  state: "running",
-  created: 1,
-  updated: 1,
-  ...extra,
-});
+import { keys, RunStore } from "../../plugins/pstack/src/run-state.ts";
+import { fakeCtx, MemoryStorage, workerRecord } from "./fakes.ts";
 
 await test("a decision made on stale run state is dropped instead of overwriting the newer state", async () => {
   const store = new RunStore(new MemoryStorage());
@@ -52,7 +29,9 @@ await test("a session's run is found through its mode, its worker record, its me
   const store = new RunStore(storage);
   const run = await store.createRun("ses_owner");
   await store.putMode("ses_owner", { mode: "one-shot", runID: run.id });
-  await store.putWorker(worker(run.id, "ses_worker", "ses_owner"));
+  await store.putWorker(
+    workerRecord(run.id, { id: "ses_worker", parentID: "ses_owner" }),
+  );
   const { ctx } = fakeCtx({
     storage,
     sessions: [
@@ -141,7 +120,10 @@ await test("scans page through every record, and deleting a run removes all of i
   const other = await store.createRun("ses_other");
   for (let index = 0; index < 450; index++)
     await store.putWorker(
-      worker(run.id, `ses_w${String(index).padStart(4, "0")}`, "ses_owner"),
+      workerRecord(run.id, {
+        id: `ses_w${String(index).padStart(4, "0")}`,
+        parentID: "ses_owner",
+      }),
     );
   await store.putVerdict(run.id, {
     id: "v1",
@@ -185,7 +167,9 @@ await test("worker lookup finds workers written by another RunStore instance wit
   const run = await storeA.createRun("ses_owner");
 
   expect(await storeB.workerForSession("ses_missing")).toBeUndefined();
-  await storeA.putWorker(worker(run.id, "ses_cross", "ses_owner"));
+  await storeA.putWorker(
+    workerRecord(run.id, { id: "ses_cross", parentID: "ses_owner" }),
+  );
   expect((await storeB.workerForSession("ses_cross"))?.runID).toBe(run.id);
 
   const scansBeforeHit = scans;
@@ -201,7 +185,9 @@ await test("concurrent worker lookups do not return false negatives when scans o
   const storage = new MemoryStorage();
   const storeA = new RunStore(storage);
   const run = await storeA.createRun("ses_owner");
-  await storeA.putWorker(worker(run.id, "ses_existing", "ses_owner"));
+  await storeA.putWorker(
+    workerRecord(run.id, { id: "ses_existing", parentID: "ses_owner" }),
+  );
 
   let scans = 0;
   let releaseFirstScan!: () => void;
@@ -228,7 +214,9 @@ await test("concurrent worker lookups do not return false negatives when scans o
   await waitFirstScanStarted;
 
   const lookupExistingConcurrent = storeB.workerForSession("ses_existing");
-  await storeA.putWorker(worker(run.id, "ses_written_mid_scan", "ses_owner"));
+  await storeA.putWorker(
+    workerRecord(run.id, { id: "ses_written_mid_scan", parentID: "ses_owner" }),
+  );
   const lookupMidScanWrite = storeB.workerForSession("ses_written_mid_scan");
 
   releaseFirstScan();
@@ -252,13 +240,15 @@ await test("a stored worker with an unknown placement or state is skipped instea
   const storage = new MemoryStorage();
   const store = new RunStore(storage);
   const run = await store.createRun("ses_owner");
-  await store.putWorker(worker(run.id, "ses_good", "ses_owner"));
+  await store.putWorker(
+    workerRecord(run.id, { id: "ses_good", parentID: "ses_owner" }),
+  );
   await storage.set(keys.worker(run.id, "ses_cloud"), {
-    ...worker(run.id, "ses_cloud", "ses_owner"),
+    ...workerRecord(run.id, { id: "ses_cloud", parentID: "ses_owner" }),
     placement: "cloud",
   });
   await storage.set(keys.worker(run.id, "ses_paused"), {
-    ...worker(run.id, "ses_paused", "ses_owner"),
+    ...workerRecord(run.id, { id: "ses_paused", parentID: "ses_owner" }),
     state: "paused",
   });
   expect(await store.getWorker(run.id, "ses_cloud")).toBeUndefined();

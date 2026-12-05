@@ -11,14 +11,17 @@ import { pathToFileURL } from "node:url";
 import {
   at,
   call,
+  enablePersistentMode,
   eventually,
   PACKAGE_ROOT,
+  promptAndReadToolCalls,
   promptAndWait,
   pstackStatus,
   settle,
   type Server,
   startServer,
   toolCalls,
+  waitForPersistentModeEntries,
 } from "./harness.ts";
 import { textOf } from "./scripted-model.ts";
 
@@ -172,12 +175,12 @@ await describe("plugin", async () => {
         agents: [],
         commands: [],
       });
-      await promptAndWait(
+      const [detect] = await promptAndReadToolCalls(
         server,
         session.id,
-        call("pstack_models", { action: "detect" }),
+        "pstack_models",
+        { action: "detect" },
       );
-      const [detect] = await toolCalls(server, session.id, "pstack_models");
       expect(detect?.state.status).toBe("completed");
       expect(detect?.state.content?.[0]?.text).toContain(
         "Skills whose active definition comes from another source: why",
@@ -312,11 +315,7 @@ await describe("plugin", async () => {
     async () => {
       const directory = path.join(server.project, "overrides");
       const session = await server.client.session.create(at(server, directory));
-      await server.client.session.command({
-        sessionID: session.id,
-        name: "poteto-mode",
-        text: "--on",
-      });
+      await enablePersistentMode(server, session.id);
       await promptAndWait(server, session.id, "REPLY under the project mode");
       const messages = await server.client.session.context({
         sessionID: session.id,
@@ -426,15 +425,8 @@ await describe("plugin", async () => {
         title: "other",
       });
 
-      await server.client.session.command({
-        sessionID: session.id,
-        name: "poteto-mode",
-        text: "--on",
-      });
-      const on = await eventually(async () => {
-        const list = await entries(session.id);
-        return list.length === 2 ? list : undefined;
-      });
+      await enablePersistentMode(server, session.id);
+      const on = await waitForPersistentModeEntries(server, session.id);
       const mode = entryText(on, "pstack-mode");
       expect(mode).toContain("load the `poteto-mode` skill by ID");
       expect(mode).not.toContain("## Non-negotiables");

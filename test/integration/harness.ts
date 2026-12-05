@@ -451,6 +451,27 @@ export const at = (server: Server, directory = server.project) => ({
   location: { directory },
 });
 
+export function enablePersistentMode(server: Server, sessionID: string) {
+  return server.client.session.command({
+    sessionID,
+    name: "poteto-mode",
+    text: "--on",
+  });
+}
+
+export function waitForPersistentModeEntries(
+  server: Server,
+  sessionID: string,
+) {
+  return eventually(async () => {
+    const entries =
+      await server.client.experimental.session.instructions.entry.list({
+        sessionID,
+      });
+    return entries.length === 2 ? entries : undefined;
+  });
+}
+
 export async function promptAndWait(
   server: Server,
   sessionID: string,
@@ -509,6 +530,16 @@ export async function toolCalls(
         )
       : [],
   );
+}
+
+export async function promptAndReadToolCalls(
+  server: Server,
+  sessionID: string,
+  tool: string,
+  input: unknown,
+) {
+  await promptAndWait(server, sessionID, call(tool, input));
+  return toolCalls(server, sessionID, tool);
 }
 
 export const resultText = (part: ToolPart) =>

@@ -9,6 +9,7 @@ import {
   RunStore,
   type RunStatus,
 } from "../../plugins/pstack/src/run-state.ts";
+import { decide, setupWorkerRun } from "./authorization-fixtures.ts";
 import { type HarnessSession, toolHarness } from "./recording-context.ts";
 
 async function setup(
@@ -26,25 +27,7 @@ async function setup(
     ],
   });
   const store = new RunStore(harness.storage);
-  const run = await store.createRun("ses_owner");
-  await store.putMode("ses_owner", { mode: "one-shot", runID: run.id });
-  if (options.status && options.status !== "active")
-    await store.updateRun(run.id, (current) => ({
-      ...current,
-      status: options.status ?? "active",
-    }));
-  await store.putWorker({
-    id: "ses_worker",
-    runID: run.id,
-    parentID: "ses_owner",
-    agent: "general",
-    description: "w",
-    placement: "here",
-    linked: true,
-    state: "running",
-    created: 1,
-    updated: 1,
-  });
+  const run = await setupWorkerRun(store, options.status);
   const authorization = new Authorization(harness.ctx, store);
   return {
     ...harness,
@@ -52,22 +35,6 @@ async function setup(
     run,
     authorization,
   };
-}
-
-async function decide(
-  authorization: Authorization,
-  sessionID: string,
-  action: string,
-  effect: PermissionEvaluation["effect"] = "allow",
-) {
-  const event: PermissionEvaluation = {
-    sessionID,
-    action,
-    resources: ["*"],
-    effect,
-  };
-  await authorization.evaluate(event);
-  return { effect: event.effect, message: event.message };
 }
 
 await test("a read-only judge may only read, wherever it sits in the session tree", async () => {
