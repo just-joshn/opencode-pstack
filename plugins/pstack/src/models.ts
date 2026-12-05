@@ -12,7 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import type { ToolContext } from "@opencode/plugin/promise/tool";
 import { Schema } from "effect";
-import { type Ctx, isRecord } from "./run-state.ts";
+import { type Ctx, isRecord, nonEmptyString } from "./run-state.ts";
 
 export const ROLES = [
   "feature, refactoring",
@@ -84,12 +84,24 @@ export interface ModelRef {
   readonly variant?: string;
 }
 
+const valueField = (value: string | undefined) =>
+  nonEmptyString(value) ? { value } : {};
+
+const refOf = (
+  model: Pick<ModelRef, "providerID" | "id">,
+  variant: string | undefined,
+): ModelRef => ({
+  providerID: model.providerID,
+  id: model.id,
+  ...(variant === undefined ? {} : { variant }),
+});
+
 export const formatRef = (
   ref: Pick<ModelRef, "providerID" | "id"> & {
     readonly variant?: string | undefined;
   },
 ) =>
-  `${ref.providerID}/${ref.id}${typeof ref.variant === "string" && ref.variant !== "" ? `#${ref.variant}` : ""}`;
+  `${ref.providerID}/${ref.id}${nonEmptyString(ref.variant) ? `#${ref.variant}` : ""}`;
 
 /** OpenCode reads an unset variant back as `default` in some placements. */
 export function isRejectedRef(
@@ -122,14 +134,11 @@ export interface RoleFile {
  * `XDG_CONFIG_HOME` or `~/.config`. OpenCode 2.4.3 uses a relative value as given, from the working directory.
  */
 export function configDirectory(env: NodeJS.ProcessEnv = process.env) {
-  if (
-    typeof env["OPENCODE_CONFIG_DIR"] === "string" &&
-    env["OPENCODE_CONFIG_DIR"] !== ""
-  )
-    return path.resolve(env["OPENCODE_CONFIG_DIR"]);
+  const explicit = env["OPENCODE_CONFIG_DIR"];
+  if (nonEmptyString(explicit)) return path.resolve(explicit);
   const configHome = env["XDG_CONFIG_HOME"];
   return path.resolve(
-    typeof configHome === "string" && configHome !== ""
+    nonEmptyString(configHome)
       ? configHome
       : path.join(os.homedir(), ".config"),
     "opencode",
@@ -146,6 +155,65 @@ const isRole = (value: string): value is Role =>
 const revisionOf = (text: string) =>
   createHash("sha256").update(text).digest("hex").slice(0, 12);
 
+interface Tally {
+  readonly roles: Partial<Record<Role, readonly string[]>>;
+  readonly retired: string[];
+  readonly invalid: string[];
+}
+
+const wrongCount = (role: Role, count: number) =>
+  !PANEL_ROLES.has(role) && count !== 1;
+
+const splitEntries = (value: string | readonly string[]) =>
+  (typeof value === "string" ? value.split(",") : value)
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+
+const assembleRoleFile = (
+  file: string,
+  exists: boolean,
+  text: string,
+  meta: { defaults: number | undefined; budget: string | undefined },
+  tally: Tally,
+): RoleFile => ({
+  path: file,
+  exists,
+  ...(meta.defaults === undefined ? {} : { defaults: meta.defaults }),
+  ...(meta.budget === undefined ? {} : { budget: meta.budget }),
+  ...tally,
+  revision: exists ? revisionOf(text) : "",
+});
+
+const firstGroup = (pattern: RegExp, line: string) => pattern.exec(line)?.[1];
+
+const DEFAULTS_COMMENT = /^#\s*defaults:\s*(\d+)\s*$/;
+const BUDGET_COMMENT = /^#\s*budget:\s*([a-z]+)/;
+
+function bodyLines(text: string) {
+  const lines = text.split(/\r?\n/);
+  if (lines[0]?.trim() !== "---") return lines;
+  const end = lines.findIndex(
+    (line, index) => index > 0 && line.trim() === "---",
+  );
+  return end === -1 ? lines : lines.slice(end + 1);
+}
+
+function readRoleLine(line: string, tally: Tally) {
+  const colon = line.indexOf(":");
+  if (colon === -1) {
+    tally.invalid.push(line);
+    return;
+  }
+  const role = line.slice(0, colon).trim();
+  if (!isRole(role)) {
+    tally.retired.push(line);
+    return;
+  }
+  const values = splitEntries(line.slice(colon + 1));
+  if (values.length === 0) tally.invalid.push(line);
+  else tally.roles[role] = values;
+}
+
 export function parseRoleFile(
   text: string,
   file: string,
@@ -153,66 +221,39 @@ export function parseRoleFile(
 ): RoleFile {
   if (path.extname(file) === ".json" && exists)
     return parseRoleJSON(text, file);
-  const roles: Partial<Record<Role, readonly string[]>> = {};
-  const retired: string[] = [];
-  const invalid: string[] = [];
+  const tally: Tally = { roles: {}, retired: [], invalid: [] };
   let defaults: number | undefined;
   let budget: string | undefined;
-  const lines = text.split(/\r?\n/);
-  let start = 0;
-  if (lines[0]?.trim() === "---") {
-    const end = lines.findIndex(
-      (line, index) => index > 0 && line.trim() === "---",
-    );
-    if (end !== -1) start = end + 1;
-  }
-  for (const raw of lines.slice(start)) {
+  for (const raw of bodyLines(text)) {
     const line = raw.trim();
     if (line === "") continue;
-    if (line.startsWith("#")) {
-      const defaultsMatch = /^#\s*defaults:\s*(\d+)\s*$/.exec(line);
-      if (defaultsMatch) defaults = Number(defaultsMatch[1]);
-      const budgetMatch = /^#\s*budget:\s*([a-z]+)/.exec(line);
-      if (budgetMatch) budget = budgetMatch[1];
+    if (!line.startsWith("#")) {
+      readRoleLine(line, tally);
       continue;
     }
-    const colon = line.indexOf(":");
-    if (colon === -1) {
-      invalid.push(line);
-      continue;
-    }
-    const role = line.slice(0, colon).trim();
-    const values = line
-      .slice(colon + 1)
-      .split(",")
-      .map((value) => value.trim())
-      .filter(Boolean);
-    if (!isRole(role)) {
-      retired.push(line);
-      continue;
-    }
-    if (values.length === 0) {
-      invalid.push(line);
-      continue;
-    }
-    roles[role] = values;
+    const declared = firstGroup(DEFAULTS_COMMENT, line);
+    if (declared !== undefined) defaults = Number(declared);
+    budget = firstGroup(BUDGET_COMMENT, line) ?? budget;
   }
-  return {
-    path: file,
-    exists,
-    ...(defaults === undefined ? {} : { defaults }),
-    ...(budget === undefined ? {} : { budget }),
-    roles,
-    retired,
-    invalid,
-    revision: exists ? revisionOf(text) : "",
-  };
+  return assembleRoleFile(file, exists, text, { defaults, budget }, tally);
+}
+
+function jsonRoleValues(role: Role, value: unknown) {
+  const values: unknown[] = Array.isArray(value) ? value : [value];
+  if (
+    values.length === 0 ||
+    wrongCount(role, values.length) ||
+    !values.every(
+      (entry): entry is string =>
+        typeof entry === "string" && entry.trim() !== "",
+    )
+  )
+    return undefined;
+  return values.map((entry) => entry.trim());
 }
 
 function parseRoleJSON(text: string, file: string): RoleFile {
-  const roles: RoleFile["roles"] = {};
-  const retired: string[] = [];
-  const invalid: string[] = [];
+  const tally: Tally = { roles: {}, retired: [], invalid: [] };
   let config: unknown;
   try {
     config = JSON.parse(text);
@@ -223,37 +264,25 @@ function parseRoleJSON(text: string, file: string): RoleFile {
     throw new Error(`${file} must contain a roles object`);
   for (const [role, value] of Object.entries(config["roles"])) {
     if (!isRole(role)) {
-      retired.push(role);
+      tally.retired.push(role);
       continue;
     }
-    const values: unknown[] = Array.isArray(value) ? value : [value];
-    if (
-      values.length === 0 ||
-      (!PANEL_ROLES.has(role) && values.length !== 1) ||
-      !values.every(
-        (entry): entry is string =>
-          typeof entry === "string" && entry.trim() !== "",
-      )
-    ) {
-      invalid.push(`Invalid model value for ${role}`);
-      continue;
-    }
-    roles[role] = values.map((entry) => entry.trim());
+    const values = jsonRoleValues(role, value);
+    if (values === undefined)
+      tally.invalid.push(`Invalid model value for ${role}`);
+    else tally.roles[role] = values;
   }
-  return {
-    path: file,
-    exists: true,
-    ...(typeof config["defaults"] === "number"
-      ? { defaults: config["defaults"] }
-      : {}),
-    ...(typeof config["budget"] === "string"
-      ? { budget: config["budget"] }
-      : {}),
-    roles,
-    retired,
-    invalid,
-    revision: revisionOf(text),
-  };
+  const { defaults, budget } = config;
+  return assembleRoleFile(
+    file,
+    true,
+    text,
+    {
+      defaults: typeof defaults === "number" ? defaults : undefined,
+      budget: typeof budget === "string" ? budget : undefined,
+    },
+    tally,
+  );
 }
 
 const readIfPresent = (file: string) =>
@@ -491,6 +520,19 @@ export function vendorOf(model: {
   );
 }
 
+/** 2.4.3 exposes Claude's catalog modes as separate IDs for the same Messages API model. */
+function speedOf(info: ModelInfoLike): CatalogModel["speed"] {
+  if (info.experimental?.speed) return info.experimental.speed;
+  const base = info.modelID;
+  if (base?.startsWith("claude-") !== true || base === info.id)
+    return undefined;
+  const anthropic =
+    info.providerID === "anthropic" || info.canonical === "anthropic";
+  return anthropic && info.body?.["speed"] === "fast"
+    ? { base, id: "fast", faster: true }
+    : undefined;
+}
+
 export function catalogFrom(infos: readonly ModelInfoLike[]): CatalogModel[] {
   return infos
     .filter(
@@ -500,15 +542,7 @@ export function catalogFrom(infos: readonly ModelInfoLike[]): CatalogModel[] {
         info.capabilities.tools,
     )
     .map((info) => {
-      // 2.4.3 exposes Claude's catalog modes as separate IDs for the same Messages API model.
-      const speed =
-        info.experimental?.speed ??
-        ((info.providerID === "anthropic" || info.canonical === "anthropic") &&
-        info.modelID?.startsWith("claude-") === true &&
-        info.modelID !== info.id &&
-        info.body?.["speed"] === "fast"
-          ? { base: info.modelID, id: "fast", faster: true }
-          : undefined);
+      const speed = speedOf(info);
       return {
         providerID: info.providerID,
         id: info.id,
@@ -517,9 +551,7 @@ export function catalogFrom(infos: readonly ModelInfoLike[]): CatalogModel[] {
         vendor: vendorOf(info),
         variants: info.variants.map((variant) => variant.id),
         ...(speed ? { speed } : {}),
-        ...(typeof info.status === "string" && info.status !== ""
-          ? { status: info.status }
-          : {}),
+        ...(nonEmptyString(info.status) && { status: info.status }),
       };
     });
 }
@@ -540,48 +572,50 @@ export type Parsed =
       readonly fast: boolean;
     };
 
+function parseRef(value: string): Parsed | undefined {
+  const slash = value.indexOf("/");
+  if (slash <= 0) return undefined;
+  const providerID = value.slice(0, slash);
+  const hash = value.indexOf("#", slash + 1);
+  const id = value.slice(slash + 1, hash === -1 ? undefined : hash);
+  const variant = hash === -1 ? undefined : value.slice(hash + 1);
+  if (
+    !id ||
+    providerID.includes("#") ||
+    (variant !== undefined && (!variant || variant.includes("#")))
+  )
+    return undefined;
+  return {
+    kind: "ref",
+    providerID,
+    id,
+    ...(variant === undefined ? {} : { variant }),
+  };
+}
+
+function parseSlug(value: string): Parsed {
+  const unprefixed = value.replace(/^cursor-/, "");
+  const fast = unprefixed.endsWith("-fast");
+  const rest = fast ? unprefixed.slice(0, -"-fast".length) : unprefixed;
+  const dash = rest.lastIndexOf("-");
+  const last = dash === -1 ? "" : rest.slice(dash + 1);
+  return RANK[last] === undefined
+    ? { kind: "slug", slug: value, base: rest, fast }
+    : {
+        kind: "slug",
+        slug: value,
+        base: rest.slice(0, dash),
+        effort: last,
+        fast,
+      };
+}
+
 export function parseValue(raw: string): Parsed | undefined {
   const value = raw.trim();
   if (value === "auto" || value === "inherit-parent")
     return { kind: "alias", alias: value };
   if (value === "") return undefined;
-  if (value.includes("/")) {
-    const slash = value.indexOf("/");
-    if (slash <= 0) return undefined;
-    const providerID = value.slice(0, slash);
-    const hash = value.indexOf("#", slash + 1);
-    const id = value.slice(slash + 1, hash === -1 ? undefined : hash);
-    const variant = hash === -1 ? undefined : value.slice(hash + 1);
-    if (
-      !id ||
-      providerID.includes("#") ||
-      (variant !== undefined && (!variant || variant.includes("#")))
-    )
-      return undefined;
-    return {
-      kind: "ref",
-      providerID,
-      id,
-      ...(typeof variant === "string" && variant !== "" ? { variant } : {}),
-    };
-  }
-  let rest = value.replace(/^cursor-/, "");
-  let fast = false;
-  if (rest.endsWith("-fast")) {
-    fast = true;
-    rest = rest.slice(0, -"-fast".length);
-  }
-  const dash = rest.lastIndexOf("-");
-  const last = dash === -1 ? "" : rest.slice(dash + 1);
-  if (RANK[last] !== undefined)
-    return {
-      kind: "slug",
-      slug: value,
-      base: rest.slice(0, dash),
-      effort: last,
-      fast,
-    };
-  return { kind: "slug", slug: value, base: rest, fast };
+  return value.includes("/") ? parseRef(value) : parseSlug(value);
 }
 
 type Choice =
@@ -624,6 +658,14 @@ function chooseVariant(
   };
 }
 
+type RefValue = Extract<Parsed, { kind: "ref" }>;
+type ModelValue = Exclude<Parsed, { kind: "alias" }>;
+
+const findRefModel = (catalog: readonly CatalogModel[], parsed: RefValue) =>
+  catalog.find(
+    (entry) => entry.providerID === parsed.providerID && entry.id === parsed.id,
+  );
+
 function modelForSlug(base: string, catalog: readonly CatalogModel[]) {
   const matches = catalog.filter((model) => model.id === base);
   const vendor = vendorOf({ id: base, providerID: "" });
@@ -635,116 +677,107 @@ interface Concrete {
   readonly notes: readonly string[];
 }
 
-function concrete(
+const failed = (note: string): Concrete => ({ notes: [note] });
+
+function choose(
   value: string,
-  parsed: Exclude<Parsed, { kind: "alias" }>,
-  catalog: readonly CatalogModel[],
+  model: CatalogModel,
   want: string | undefined,
 ): Concrete {
-  if (parsed.kind === "ref") {
-    const model = catalog.find(
-      (entry) =>
-        entry.providerID === parsed.providerID && entry.id === parsed.id,
-    );
-    if (!model)
-      return {
-        notes: [`${value} is not an available chat model on this server`],
-      };
-    if (want === undefined && parsed.variant !== undefined) {
-      if (!model.variants.includes(parsed.variant))
-        return {
-          notes: [
-            `${value}: variant ${parsed.variant} is not available (it offers ${model.variants.join(", ") || "none"})`,
-          ],
-        };
-      const rank = rankOf(parsed.variant);
-      if (rank === undefined)
-        return {
-          notes: [
-            `${value}: variant ${parsed.variant} cannot be checked against the xhigh ceiling`,
-          ],
-        };
-      if (rank > CEILING)
-        return { notes: [`${value} is above the xhigh ceiling`] };
-      return {
-        ref: {
-          providerID: model.providerID,
-          id: model.id,
-          variant: parsed.variant,
-        },
-        notes: [],
-      };
-    }
-    const choice = chooseVariant(model.variants, want ?? parsed.variant);
-    if (!choice.ok) return { notes: [`${value}: ${choice.note}`] };
-    return {
-      ref: {
-        providerID: model.providerID,
-        id: model.id,
-        ...(choice.variant === undefined ? {} : { variant: choice.variant }),
-      },
-      notes: choice.note === undefined ? [] : [`${value}: ${choice.note}`],
-    };
-  }
-  const base = modelForSlug(parsed.base, catalog);
-  if (!base)
-    return { notes: [`${value}: this server has no ${parsed.base} model`] };
-  const notes: string[] = [];
-  let model = base;
-  if (parsed.fast) {
-    const fast = catalog.find(
-      (entry) =>
-        entry.providerID === base.providerID &&
-        entry.speed?.base === base.id &&
-        entry.speed.faster,
-    );
-    if (fast) model = fast;
-    else
-      return {
-        notes: [
-          `${value}: the catalog links no fast speed model to ${base.providerID}/${base.id}`,
-        ],
-      };
-  }
-  const choice = chooseVariant(model.variants, want ?? parsed.effort);
-  if (!choice.ok) return { notes: [`${value}: ${choice.note}`] };
-  if (choice.note !== undefined) notes.push(`${value}: ${choice.note}`);
+  const choice = chooseVariant(model.variants, want);
+  if (!choice.ok) return failed(`${value}: ${choice.note}`);
   return {
-    ref: {
-      providerID: model.providerID,
-      id: model.id,
-      ...(choice.variant === undefined ? {} : { variant: choice.variant }),
-    },
-    notes,
+    ref: refOf(model, choice.variant),
+    notes: choice.note === undefined ? [] : [`${value}: ${choice.note}`],
   };
 }
 
+function pinned(value: string, model: CatalogModel, variant: string): Concrete {
+  if (!model.variants.includes(variant))
+    return failed(
+      `${value}: variant ${variant} is not available (it offers ${model.variants.join(", ") || "none"})`,
+    );
+  const rank = rankOf(variant);
+  if (rank === undefined)
+    return failed(
+      `${value}: variant ${variant} cannot be checked against the xhigh ceiling`,
+    );
+  if (rank > CEILING) return failed(`${value} is above the xhigh ceiling`);
+  return { ref: refOf(model, variant), notes: [] };
+}
+
+function concreteRef(
+  value: string,
+  parsed: RefValue,
+  catalog: readonly CatalogModel[],
+  want: string | undefined,
+): Concrete {
+  const model = findRefModel(catalog, parsed);
+  if (!model)
+    return failed(`${value} is not an available chat model on this server`);
+  return want === undefined && parsed.variant !== undefined
+    ? pinned(value, model, parsed.variant)
+    : choose(value, model, want ?? parsed.variant);
+}
+
+function concreteSlug(
+  value: string,
+  parsed: Extract<Parsed, { kind: "slug" }>,
+  catalog: readonly CatalogModel[],
+  want: string | undefined,
+): Concrete {
+  const base = modelForSlug(parsed.base, catalog);
+  if (!base) return failed(`${value}: this server has no ${parsed.base} model`);
+  const model = parsed.fast
+    ? catalog.find(
+        (entry) =>
+          entry.providerID === base.providerID &&
+          entry.speed?.base === base.id &&
+          entry.speed.faster,
+      )
+    : base;
+  if (!model)
+    return failed(
+      `${value}: the catalog links no fast speed model to ${base.providerID}/${base.id}`,
+    );
+  return choose(value, model, want ?? parsed.effort);
+}
+
+const concrete = (
+  value: string,
+  parsed: ModelValue,
+  catalog: readonly CatalogModel[],
+  want: string | undefined,
+): Concrete =>
+  parsed.kind === "ref"
+    ? concreteRef(value, parsed, catalog, want)
+    : concreteSlug(value, parsed, catalog, want);
+
 function nearest(
-  parsed: Exclude<Parsed, { kind: "alias" }>,
+  parsed: ModelValue,
   catalog: readonly CatalogModel[],
   want: string | undefined,
   allow: (ref: ModelRef) => boolean,
 ): Concrete {
-  const base =
+  const { id, level, base } =
     parsed.kind === "ref"
-      ? catalog.find(
-          (entry) =>
-            entry.providerID === parsed.providerID && entry.id === parsed.id,
-        )
-      : modelForSlug(parsed.base, catalog);
-  const family =
-    base?.family ?? familyOf(parsed.kind === "ref" ? parsed.id : parsed.base);
-  const target =
-    want ?? (parsed.kind === "ref" ? parsed.variant : parsed.effort) ?? "xhigh";
+      ? {
+          id: parsed.id,
+          level: parsed.variant,
+          base: findRefModel(catalog, parsed),
+        }
+      : {
+          id: parsed.base,
+          level: parsed.effort,
+          base: modelForSlug(parsed.base, catalog),
+        };
+  const family = base?.family ?? familyOf(id);
+  const target = want ?? level ?? "xhigh";
   const candidates = catalog.flatMap((model) => {
     if (model.family !== family && familyOf(model.id) !== family) return [];
     const choice = chooseVariant(model.variants, target);
     if (!choice.ok) return [];
-    const ref = {
-      providerID: model.providerID,
-      id: model.id,
-      ...(choice.variant === undefined ? {} : { variant: choice.variant }),
-    };
+    const ref = refOf(model, choice.variant);
     if (!allow(ref)) return [];
     return [
       { ref, exact: model === base, effort: rankOf(choice.variant) ?? -1 },
@@ -795,7 +828,7 @@ function parentChoice(
     );
   return {
     source: "parent",
-    ...(typeof value === "string" && value !== "" ? { value } : {}),
+    ...valueField(value),
     notes: [
       ...notes,
       "no fixed model, so the child inherits the parent's model",
@@ -810,55 +843,59 @@ function omitModel(
 ): Resolved {
   return {
     source: "none",
-    ...(typeof value === "string" && value !== "" ? { value } : {}),
+    ...valueField(value),
     notes: [...notes, `${reason}, so the model is omitted`],
   };
 }
 
-export function resolveRole(input: ResolveInput): Resolved {
-  const notes: string[] = [];
-  const isRejected = (ref: ModelRef) => isRejectedRef(ref, input.rejected);
-  if (input.model !== undefined) {
-    const parsed = parseValue(input.model);
-    if (!parsed)
-      throw new ResolveError(
-        `"${input.model}" is not a model reference. Use provider/model or provider/model#variant.`,
-      );
-    if (parsed.kind === "alias") {
-      if (input.parent && isRejected(input.parent))
-        throw new ResolveError(
-          `${formatRef(input.parent)} was already rejected in this run and will not be retried`,
-        );
-      return parentChoice(input.parent, input.model, notes);
-    }
-    const result = concrete(
-      input.model,
-      parsed,
-      input.catalog,
-      parsed.kind === "ref" && parsed.variant !== undefined
-        ? undefined
-        : input.effort,
+const rejectedIn =
+  (input: ResolveInput) =>
+  (ref: ModelRef): boolean =>
+    isRejectedRef(ref, input.rejected);
+
+function resolveExplicit(model: string, input: ResolveInput): Resolved {
+  const isRejected = rejectedIn(input);
+  const parsed = parseValue(model);
+  if (!parsed)
+    throw new ResolveError(
+      `"${model}" is not a model reference. Use provider/model or provider/model#variant.`,
     );
-    if (!result.ref) throw new ResolveError(result.notes.join("; "));
-    if (isRejected(result.ref))
+  if (parsed.kind === "alias") {
+    if (input.parent && isRejected(input.parent))
       throw new ResolveError(
-        `${formatRef(result.ref)} was already rejected in this run and will not be retried`,
+        `${formatRef(input.parent)} was already rejected in this run and will not be retried`,
       );
-    return {
-      ref: result.ref,
-      source: "explicit",
-      value: input.model,
-      notes: [...result.notes],
-    };
+    return parentChoice(input.parent, model, []);
   }
-  if (input.role === undefined)
-    return {
-      source: "none",
-      notes: [
-        "no role was given, so the child runs on its agent's configured model or the parent's",
-      ],
-    };
-  const role = input.role;
+  const pinnedVariant = parsed.kind === "ref" && parsed.variant !== undefined;
+  const result = concrete(
+    model,
+    parsed,
+    input.catalog,
+    pinnedVariant ? undefined : input.effort,
+  );
+  if (!result.ref) throw new ResolveError(result.notes.join("; "));
+  if (isRejected(result.ref))
+    throw new ResolveError(
+      `${formatRef(result.ref)} was already rejected in this run and will not be retried`,
+    );
+  return {
+    ref: result.ref,
+    source: "explicit",
+    value: model,
+    notes: [...result.notes],
+  };
+}
+
+interface Seat {
+  readonly role: Role;
+  readonly panel: boolean;
+  readonly configured: readonly string[] | undefined;
+  readonly index: number;
+  readonly value: string;
+}
+
+function seatOf(input: ResolveInput, role: Role): Seat {
   const panel = PANEL_ROLES.has(role);
   const configured = input.roleFile.roles[role];
   const list = configured ?? DEFAULTS[role];
@@ -873,72 +910,101 @@ export function resolveRole(input: ResolveInput): Resolved {
     throw new ResolveError(
       `${role} lists ${String(list.length)} entr${list.length === 1 ? "y" : "ies"}, so seat ${String(seat)} does not exist`,
     );
-  const index = seat - 1;
-  if (panel && input.effort)
-    notes.push(
-      "panel seats keep their listed level, so effort was not applied",
-    );
-  const want = panel ? undefined : input.effort;
-  const value = list[index];
+  const value = list[seat - 1];
   if (value === undefined)
     throw new ResolveError(`${role} has no entry for seat ${String(seat)}`);
-  const candidates: { value: string; source: Resolved["source"] }[] = [
-    { value, source: configured ? "role file" : "default" },
-  ];
+  return { role, panel, configured, index: seat - 1, value };
+}
+
+interface Candidate {
+  readonly value: string;
+  readonly source: Resolved["source"];
+}
+
+interface Attempt {
+  readonly input: ResolveInput;
+  readonly seat: Seat;
+  readonly want: string | undefined;
+  readonly notes: string[];
+  readonly isRejected: (ref: ModelRef) => boolean;
+}
+
+function tryCandidate(
+  candidate: Candidate,
+  attempt: Attempt,
+): Resolved | undefined {
+  const { input, seat, want, notes, isRejected } = attempt;
+  const parsed = parseValue(candidate.value);
+  if (!parsed) {
+    notes.push(`${candidate.value} is not a readable role value`);
+    return undefined;
+  }
+  if (parsed.kind === "alias") {
+    if (!input.parent || !isRejected(input.parent))
+      return parentChoice(input.parent, candidate.value, notes);
+    notes.push(
+      `${formatRef(input.parent)} (via ${candidate.value}) was already rejected in this run and is skipped`,
+    );
+    return undefined;
+  }
+  const result = concrete(candidate.value, parsed, input.catalog, want);
+  notes.push(...result.notes);
+  if (!result.ref) return undefined;
+  if (isRejected(result.ref)) {
+    notes.push(
+      `${formatRef(result.ref)} was already rejected in this run and is skipped`,
+    );
+    return undefined;
+  }
+  if (!seat.panel && isFable(result.ref)) {
+    notes.push(
+      `${candidate.value}: outside a panel, Fable requires an explicit request or two failed Opus 5.5 xhigh attempts of the same brief`,
+    );
+    return undefined;
+  }
+  if (candidate.source === "fallback")
+    notes.push(
+      `used the ${seat.role} default ${candidate.value} in place of ${seat.value}`,
+    );
+  return {
+    ref: result.ref,
+    source: candidate.source,
+    value: candidate.value,
+    notes,
+  };
+}
+
+export function resolveRole(input: ResolveInput): Resolved {
+  if (input.model !== undefined) return resolveExplicit(input.model, input);
+  if (input.role === undefined)
+    return {
+      source: "none",
+      notes: [
+        "no role was given, so the child runs on its agent's configured model or the parent's",
+      ],
+    };
+  const seat = seatOf(input, input.role);
+  const { role, panel, configured, index, value } = seat;
+  const isRejected = rejectedIn(input);
+  const notes =
+    panel && input.effort
+      ? ["panel seats keep their listed level, so effort was not applied"]
+      : [];
+  const want = panel ? undefined : input.effort;
   const defaults = DEFAULTS[role];
   const fallback = defaults[Math.min(index, defaults.length - 1)] ?? value;
-  if (configured && fallback !== value)
-    candidates.push({ value: fallback, source: "fallback" });
-  const parsedFirst = parseValue(value);
-  const fableRestricted = (ref: ModelRef) => !panel && isFable(ref);
-  for (const candidate of candidates) {
-    const parsed = parseValue(candidate.value);
-    if (!parsed) {
-      notes.push(`${candidate.value} is not a readable role value`);
-      continue;
-    }
-    if (parsed.kind === "alias") {
-      if (input.parent && isRejected(input.parent)) {
-        notes.push(
-          `${formatRef(input.parent)} (via ${candidate.value}) was already rejected in this run and is skipped`,
-        );
-        continue;
-      }
-      return parentChoice(input.parent, candidate.value, notes);
-    }
-    const result = concrete(candidate.value, parsed, input.catalog, want);
-    notes.push(...result.notes);
-    if (result.ref) {
-      if (isRejected(result.ref)) {
-        notes.push(
-          `${formatRef(result.ref)} was already rejected in this run and is skipped`,
-        );
-        continue;
-      }
-      if (fableRestricted(result.ref)) {
-        notes.push(
-          `${candidate.value}: outside a panel, Fable requires an explicit request or two failed Opus 5.5 xhigh attempts of the same brief`,
-        );
-        continue;
-      }
-      if (candidate.source === "fallback")
-        notes.push(
-          `used the ${role} default ${candidate.value} in place of ${value}`,
-        );
-      return {
-        ref: result.ref,
-        source: candidate.source,
-        value: candidate.value,
-        notes,
-      };
-    }
-  }
-  const allow = (ref: ModelRef) => !fableRestricted(ref) && !isRejected(ref);
-  const familyTargets = [
-    parsedFirst,
-    ...(configured && fallback !== value ? [parseValue(fallback)] : []),
+  const useFallback = configured !== undefined && fallback !== value;
+  const candidates: Candidate[] = [
+    { value, source: configured ? "role file" : "default" },
+    ...(useFallback ? [{ value: fallback, source: "fallback" as const }] : []),
   ];
-  for (const target of familyTargets) {
+  const attempt: Attempt = { input, seat, want, notes, isRejected };
+  for (const candidate of candidates) {
+    const resolved = tryCandidate(candidate, attempt);
+    if (resolved) return resolved;
+  }
+  const allow = (ref: ModelRef) => (panel || !isFable(ref)) && !isRejected(ref);
+  for (const target of candidates.map((entry) => parseValue(entry.value))) {
     if (!target || target.kind === "alias") continue;
     const close = nearest(target, input.catalog, want, allow);
     if (close.ref)
@@ -958,84 +1024,71 @@ export interface WriteProblem {
   readonly problem: string;
 }
 
+function unpinnedProblem(model: CatalogModel) {
+  const hasEffortVariant = model.variants.some((variant) => {
+    const rank = rankOf(variant);
+    return rank !== undefined && rank <= CEILING;
+  });
+  return hasEffortVariant
+    ? `needs a variant, one of ${model.variants.join(", ")}`
+    : undefined;
+}
+
+function pinnedProblem(model: CatalogModel, variant: string) {
+  if (!model.variants.includes(variant))
+    return `has no variant ${variant}; it offers ${model.variants.join(", ") || "none"}`;
+  const rank = rankOf(variant);
+  if (rank === undefined)
+    return `uses variant ${variant}, which cannot be checked against the xhigh ceiling`;
+  return rank > CEILING ? "is above the xhigh ceiling" : undefined;
+}
+
+function valueProblem(value: string, catalog: readonly CatalogModel[]) {
+  const parsed = parseValue(value);
+  if (!parsed) return "is not a model reference";
+  if (parsed.kind === "alias") return undefined;
+  if (parsed.kind === "slug")
+    return "is a slug, not a detected provider/model#variant reference";
+  const model = findRefModel(catalog, parsed);
+  if (!model) return "is not an available chat model on this server";
+  return parsed.variant === undefined
+    ? unpinnedProblem(model)
+    : pinnedProblem(model, parsed.variant);
+}
+
+function roleProblems(
+  role: Role,
+  values: readonly string[] | undefined,
+  catalog: readonly CatalogModel[],
+): WriteProblem[] {
+  if (!values || values.length === 0)
+    return [{ role, problem: "has no value. Write one line per role" }];
+  const arity: WriteProblem[] = wrongCount(role, values.length)
+    ? [
+        {
+          role,
+          problem: "takes exactly one value; only panel roles take a list",
+        },
+      ]
+    : [];
+  const each = values.flatMap((value): WriteProblem[] => {
+    const problem = valueProblem(value, catalog);
+    return problem === undefined ? [] : [{ role, value, problem }];
+  });
+  return [...arity, ...each];
+}
+
 export function validateRoles(
   roles: Readonly<Record<string, readonly string[]>>,
   catalog: readonly CatalogModel[],
 ): WriteProblem[] {
-  const problems: WriteProblem[] = [];
-  for (const role of Object.keys(roles))
-    if (!isRole(role)) problems.push({ role, problem: "is not a pstack role" });
-  for (const role of ROLES) {
-    const values = roles[role];
-    if (!values || values.length === 0) {
-      problems.push({ role, problem: "has no value. Write one line per role" });
-      continue;
-    }
-    if (!PANEL_ROLES.has(role) && values.length !== 1)
-      problems.push({
-        role,
-        problem: "takes exactly one value; only panel roles take a list",
-      });
-    for (const value of values) {
-      const parsed = parseValue(value);
-      if (!parsed) {
-        problems.push({ role, value, problem: "is not a model reference" });
-        continue;
-      }
-      if (parsed.kind === "alias") continue;
-      if (parsed.kind === "slug") {
-        problems.push({
-          role,
-          value,
-          problem: "is a slug, not a detected provider/model#variant reference",
-        });
-        continue;
-      }
-      const model = catalog.find(
-        (entry) =>
-          entry.providerID === parsed.providerID && entry.id === parsed.id,
-      );
-      if (!model) {
-        problems.push({
-          role,
-          value,
-          problem: "is not an available chat model on this server",
-        });
-        continue;
-      }
-      if (parsed.variant === undefined) {
-        const hasEffortVariant = model.variants.some((variant) => {
-          const rank = rankOf(variant);
-          return rank !== undefined && rank <= CEILING;
-        });
-        if (hasEffortVariant)
-          problems.push({
-            role,
-            value,
-            problem: `needs a variant, one of ${model.variants.join(", ")}`,
-          });
-        continue;
-      }
-      if (!model.variants.includes(parsed.variant)) {
-        problems.push({
-          role,
-          value,
-          problem: `has no variant ${parsed.variant}; it offers ${model.variants.join(", ") || "none"}`,
-        });
-        continue;
-      }
-      const rank = rankOf(parsed.variant);
-      if (rank === undefined)
-        problems.push({
-          role,
-          value,
-          problem: `uses variant ${parsed.variant}, which cannot be checked against the xhigh ceiling`,
-        });
-      else if (rank > CEILING)
-        problems.push({ role, value, problem: "is above the xhigh ceiling" });
-    }
-  }
-  return problems;
+  const unknown = Object.keys(roles)
+    .filter((role) => !isRole(role))
+    .map((role) => ({ role, problem: "is not a pstack role" }));
+  return [
+    ...unknown,
+    ...ROLES.flatMap((role) => roleProblems(role, roles[role], catalog)),
+  ];
 }
 
 export const ModelsInput = Schema.Struct({
@@ -1100,7 +1153,7 @@ function describeModel(model: CatalogModel, catalog: readonly CatalogModel[]) {
     model.variants.length > 0
       ? ` variants: ${model.variants.join(", ")}`
       : " no variants",
-    ` (family ${model.family}, vendor ${model.vendor}${typeof model.status === "string" && model.status !== "" && model.status !== "active" ? `, ${model.status}` : ""})`,
+    ` (family ${model.family}, vendor ${model.vendor}${nonEmptyString(model.status) && model.status !== "active" ? `, ${model.status}` : ""})`,
     model.speed
       ? ` speed ${model.speed.id} of ${model.providerID}/${model.speed.base}`
       : "",
@@ -1110,142 +1163,171 @@ function describeModel(model: CatalogModel, catalog: readonly CatalogModel[]) {
   ].join("");
 }
 
-export function registerModelsTool(ctx: Ctx, hooks: ModelsHooks) {
-  const catalog = async () => catalogFrom((await ctx.model.list()).data);
+const loadCatalog = async (ctx: Ctx) =>
+  catalogFrom((await ctx.model.list()).data);
 
-  const execute = async (input: ModelsInput, context: ToolContext) => {
-    const file = roleFilePath();
-    if (input.action === "detect") {
-      const [models, tools, notes] = await Promise.all([
-        catalog(),
-        ctx.tool.list(),
-        hooks.notes?.(context.sessionID) ?? [],
-      ]);
-      const ids = new Set(tools.map((tool) => tool.id));
-      const missing = FEATURES.filter(([id]) => !ids.has(id));
-      return {
-        content: [
-          missing.length === 0
-            ? "Every OpenCode feature pstack calls is on."
-            : [
-                "OpenCode features pstack needs that are off:",
-                ...missing.map(([id, fix]) => `- ${id}: ${fix}`),
-              ].join("\n"),
-          "experimental.subagent_depth is not visible to plugins. Owners that delegate need at least 2.",
-          ...notes,
-          models.length === 0
-            ? "No chat model that runs tools is available."
-            : [
-                "Enabled chat catalog (tools supported). Listing a model or speed mode does not verify account access.",
-                ...models.map((model) => describeModel(model, models)),
-              ].join("\n"),
-        ].join("\n\n"),
-        metadata: {
-          models: models.map((model) => `${model.providerID}/${model.id}`),
-          missing: missing.map(([id]) => id),
-        },
-      };
-    }
-    if (input.action === "read") {
-      const [roleFile, models, caller] = await Promise.all([
-        readRoleFile(file),
-        catalog(),
-        ctx.session.get({ sessionID: context.sessionID }),
-      ]);
-      const parent = caller.model
-        ? {
-            providerID: caller.model.providerID,
-            id: caller.model.id,
-            ...(typeof caller.model.variant === "string" &&
-            caller.model.variant !== ""
-              ? { variant: caller.model.variant }
-              : {}),
-          }
-        : undefined;
-      const lines = [
-        roleFile.exists
-          ? `${roleFile.path} (revision ${roleFile.revision})`
-          : `${file} does not exist, so every role uses its skill default. /setup-pstack writes it.`,
-        ...(roleFile.path !== file
-          ? [
-              `Legacy Markdown role file; setup writes the confirmed choices to ${file}.`,
-            ]
-          : []),
-        ...(roleFile.exists && roleFile.defaults !== DEFAULTS_VERSION
-          ? [
-              `Defaults revision is ${String(roleFile.defaults ?? "missing")}, not ${String(DEFAULTS_VERSION)}. Keep custom choices and migrate recognized old defaults in /setup-pstack.`,
-            ]
-          : []),
-        ...(typeof roleFile.budget === "string" && roleFile.budget !== ""
-          ? [`budget: ${roleFile.budget}`]
-          : []),
-      ];
-      for (const role of ROLES) {
-        const values = roleFile.roles[role] ?? DEFAULTS[role];
-        const seats = PANEL_ROLES.has(role)
-          ? Array.from(values.keys(), (index) => index + 1)
-          : [1];
-        const resolved = seats.map((seat) => {
-          try {
-            const result = resolveRole({
-              role,
-              seat,
-              roleFile,
-              catalog: models,
-              ...(parent ? { parent } : {}),
-            });
-            return `${result.ref ? formatRef(result.ref) : "agent default"}${result.notes.length > 0 ? ` (${result.notes.join("; ")})` : ""}`;
-          } catch (error) {
-            return `unresolved: ${error instanceof Error ? error.message : String(error)}`;
-          }
-        });
-        lines.push(
-          `${role}: ${values.join(", ")}${roleFile.roles[role] ? "" : " (skill default)"} → ${resolved.join(" | ")}`,
-        );
-      }
-      if (roleFile.retired.length > 0)
-        lines.push(`Retired roles setup drops: ${roleFile.retired.join("; ")}`);
-      if (roleFile.invalid.length > 0)
-        lines.push(`Unreadable lines: ${roleFile.invalid.join("; ")}`);
-      return {
-        content: lines.join("\n"),
-        metadata: {
-          path: roleFile.path,
-          revision: roleFile.revision,
-          exists: roleFile.exists,
-        },
-      };
-    }
-    await requireTodo(ctx);
-    if (!input.budget || !input.roles)
-      throw new Error("write needs budget and roles.");
-    const roles = Object.fromEntries(
-      Object.entries(input.roles).map(([role, value]) => [
-        role,
-        (typeof value === "string" ? value.split(",") : value)
-          .map((entry) => entry.trim())
-          .filter(Boolean),
-      ]),
+async function detectModels(
+  ctx: Ctx,
+  context: ToolContext,
+  hooks: ModelsHooks,
+) {
+  const [models, tools, notes] = await Promise.all([
+    loadCatalog(ctx),
+    ctx.tool.list(),
+    hooks.notes?.(context.sessionID) ?? [],
+  ]);
+  const ids = new Set(tools.map((tool) => tool.id));
+  const missing = FEATURES.filter(([id]) => !ids.has(id));
+  return {
+    content: [
+      missing.length === 0
+        ? "Every OpenCode feature pstack calls is on."
+        : [
+            "OpenCode features pstack needs that are off:",
+            ...missing.map(([id, fix]) => `- ${id}: ${fix}`),
+          ].join("\n"),
+      "experimental.subagent_depth is not visible to plugins. Owners that delegate need at least 2.",
+      ...notes,
+      models.length === 0
+        ? "No chat model that runs tools is available."
+        : [
+            "Enabled chat catalog (tools supported). Listing a model or speed mode does not verify account access.",
+            ...models.map((model) => describeModel(model, models)),
+          ].join("\n"),
+    ].join("\n\n"),
+    metadata: {
+      models: models.map((model) => `${model.providerID}/${model.id}`),
+      missing: missing.map(([id]) => id),
+    },
+  };
+}
+
+function roleFileHeader(roleFile: RoleFile, file: string) {
+  return [
+    roleFile.exists
+      ? `${roleFile.path} (revision ${roleFile.revision})`
+      : `${file} does not exist, so every role uses its skill default. /setup-pstack writes it.`,
+    ...(roleFile.path !== file
+      ? [
+          `Legacy Markdown role file; setup writes the confirmed choices to ${file}.`,
+        ]
+      : []),
+    ...(roleFile.exists && roleFile.defaults !== DEFAULTS_VERSION
+      ? [
+          `Defaults revision is ${String(roleFile.defaults ?? "missing")}, not ${String(DEFAULTS_VERSION)}. Keep custom choices and migrate recognized old defaults in /setup-pstack.`,
+        ]
+      : []),
+    ...(nonEmptyString(roleFile.budget) ? [`budget: ${roleFile.budget}`] : []),
+  ];
+}
+
+function describeSeat(input: ResolveInput & { readonly role: Role }) {
+  try {
+    const result = resolveRole(input);
+    return `${result.ref ? formatRef(result.ref) : "agent default"}${result.notes.length > 0 ? ` (${result.notes.join("; ")})` : ""}`;
+  } catch (error) {
+    return `unresolved: ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
+function describeRole(
+  role: Role,
+  roleFile: RoleFile,
+  catalog: readonly CatalogModel[],
+  parent: ModelRef | undefined,
+) {
+  const configured = roleFile.roles[role];
+  const values = configured ?? DEFAULTS[role];
+  const seats = PANEL_ROLES.has(role)
+    ? Array.from(values.keys(), (index) => index + 1)
+    : [1];
+  const resolved = seats.map((seat) =>
+    describeSeat({
+      role,
+      seat,
+      roleFile,
+      catalog,
+      ...(parent ? { parent } : {}),
+    }),
+  );
+  return `${role}: ${values.join(", ")}${configured ? "" : " (skill default)"} → ${resolved.join(" | ")}`;
+}
+
+async function readModels(ctx: Ctx, context: ToolContext, file: string) {
+  const [roleFile, models, caller] = await Promise.all([
+    readRoleFile(file),
+    loadCatalog(ctx),
+    ctx.session.get({ sessionID: context.sessionID }),
+  ]);
+  const parent = caller.model
+    ? refOf(
+        caller.model,
+        nonEmptyString(caller.model.variant) ? caller.model.variant : undefined,
+      )
+    : undefined;
+  const lines = [
+    ...roleFileHeader(roleFile, file),
+    ...ROLES.map((role) => describeRole(role, roleFile, models, parent)),
+    ...(roleFile.retired.length > 0
+      ? [`Retired roles setup drops: ${roleFile.retired.join("; ")}`]
+      : []),
+    ...(roleFile.invalid.length > 0
+      ? [`Unreadable lines: ${roleFile.invalid.join("; ")}`]
+      : []),
+  ];
+  return {
+    content: lines.join("\n"),
+    metadata: {
+      path: roleFile.path,
+      revision: roleFile.revision,
+      exists: roleFile.exists,
+    },
+  };
+}
+
+const problemLine = (problem: WriteProblem) =>
+  `- ${problem.role}${nonEmptyString(problem.value) ? ` ${problem.value}` : ""} ${problem.problem}`;
+
+async function writeModels(
+  ctx: Ctx,
+  context: ToolContext,
+  hooks: ModelsHooks,
+  file: string,
+  input: ModelsInput,
+) {
+  await requireTodo(ctx);
+  if (!input.budget || !input.roles)
+    throw new Error("write needs budget and roles.");
+  const roles = Object.fromEntries(
+    Object.entries(input.roles).map(([role, value]) => [
+      role,
+      splitEntries(value),
+    ]),
+  );
+  const problems = validateRoles(roles, await loadCatalog(ctx));
+  if (problems.length > 0)
+    throw new Error(
+      ["The role file was not written:", ...problems.map(problemLine)].join(
+        "\n",
+      ),
     );
-    const problems = validateRoles(roles, await catalog());
-    if (problems.length > 0)
-      throw new Error(
-        [
-          "The role file was not written:",
-          ...problems.map(
-            (problem) =>
-              `- ${problem.role}${typeof problem.value === "string" && problem.value !== "" ? ` ${problem.value}` : ""} ${problem.problem}`,
-          ),
-        ].join("\n"),
-      );
-    await assertRoleFileEdit(ctx, context, file);
-    const text = renderRoleFile(input.budget, roles);
-    await writeRoleFile(file, text);
-    await hooks.written();
-    return {
-      content: `Wrote ${file}:\n\n${text}\nIt applies from the next spawn, in new and running sessions.`,
-      metadata: { path: file },
-    };
+  await assertRoleFileEdit(ctx, context, file);
+  const text = renderRoleFile(input.budget, roles);
+  await writeRoleFile(file, text);
+  await hooks.written();
+  return {
+    content: `Wrote ${file}:\n\n${text}\nIt applies from the next spawn, in new and running sessions.`,
+    metadata: { path: file },
+  };
+}
+
+export function registerModelsTool(ctx: Ctx, hooks: ModelsHooks) {
+  const execute = (input: ModelsInput, context: ToolContext) => {
+    if (input.action === "detect") return detectModels(ctx, context, hooks);
+    const file = roleFilePath();
+    return input.action === "read"
+      ? readModels(ctx, context, file)
+      : writeModels(ctx, context, hooks, file, input);
   };
 
   return ctx.tool.transform((editor) => {

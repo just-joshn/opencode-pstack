@@ -135,6 +135,17 @@ async function disposePrepared(prepared: Prepared) {
     await rm(prepared.root, { recursive: true, force: true });
 }
 
+async function writeFixtureFiles(
+  directory: string,
+  files: readonly [file: string, content: string][],
+) {
+  for (const [file, content] of files) {
+    const target = path.join(directory, file);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, content);
+  }
+}
+
 async function prepare(options: StartOptions): Promise<Prepared> {
   // OpenCode discovers skills and config in every ancestor of a project, so a fixture under the real home would read
   // the user's own `.claude`, `.agents` and `.opencode` folders. The fixture must live outside it.
@@ -184,10 +195,7 @@ async function prepare(options: StartOptions): Promise<Prepared> {
     gitConfig,
     `[init]\n\tdefaultBranch = main\n${options.gitconfig?.(root) ?? ""}`,
   );
-  for (const [file, content] of Object.entries(options.homeFiles ?? {})) {
-    await mkdir(path.dirname(path.join(home, file)), { recursive: true });
-    await writeFile(path.join(home, file), content);
-  }
+  await writeFixtureFiles(home, Object.entries(options.homeFiles ?? {}));
   const clone = options.clone;
   const cloning = clone !== undefined && clone !== "";
   if (cloning) {
@@ -197,11 +205,9 @@ async function prepare(options: StartOptions): Promise<Prepared> {
     await run("git", ["init", "-q", "-b", "main"], project, env);
     await writeFile(path.join(project, "README.md"), "fixture\n");
   }
-  for (const [file, content] of Object.entries(options.projectFiles ?? {})) {
-    await mkdir(path.dirname(path.join(project, file)), { recursive: true });
-    await writeFile(path.join(project, file), content);
-  }
-  if (!cloning || Object.keys(options.projectFiles ?? {}).length > 0) {
+  const projectFiles = Object.entries(options.projectFiles ?? {});
+  await writeFixtureFiles(project, projectFiles);
+  if (!cloning || projectFiles.length > 0) {
     await run("git", ["add", "."], project, env);
     await run(
       "git",
