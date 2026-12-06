@@ -68,9 +68,12 @@ verifies the snapshot bytes and generated files. `test/unit/vendored-paths.test.
 
 ## Releases
 
-Use an annotated SemVer tag such as `vX.Y.Z` or `vX.Y.Z-<preid>.N`. Match the version in `package.json`,
-`plugins/pstack/package.json`, and `plugins/pstack/CHANGELOG.md`.
+To release, merge a change to `main` that bumps the version in `package.json`, `plugins/pstack/package.json`, and
+`package-lock.json`. Add a matching section to `plugins/pstack/CHANGELOG.md` to use as the release notes. Otherwise,
+GitHub generates the notes.
 
-A push of a `v*` tag starts the [release workflow](./.github/workflows/release.yml). The workflow runs the checks,
-creates a draft GitHub release with the tarball and `SHA256SUMS.txt`, and publishes `@justjoshn/opencode-pstack`
-through npm Trusted Publishing with OIDC and provenance. It then publishes the GitHub release.
+The [release workflow](./.github/workflows/release.yml) runs the checks and publishes `@justjoshn/opencode-pstack`
+through [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/). GitHub publishes the release with the
+tarball and its checksum and creates the `v<version>` tag at the merged commit.
+
+If a run fails after uploading to npm, rerun it to finish publishing the GitHub release.
