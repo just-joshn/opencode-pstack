@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.6 - 2026-12-05
+
+### Development
+
+- Add the project-local `@verify-pstack` skill with an inventory-checked feature map and private OpenCode sessions for collecting verification evidence.
+
 ## 0.3.5 - 2026-12-05
 
 ### Development
