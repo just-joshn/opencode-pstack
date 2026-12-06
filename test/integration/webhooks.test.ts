@@ -26,7 +26,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-const post = async (url: string, key: string | undefined, body: string) => {
+const post = async (
+  url: string,
+  key: string | undefined,
+  body: string | Uint8Array<ArrayBuffer>,
+) => {
   const response = await fetch(url, {
     method: "POST",
     headers: {
@@ -160,6 +164,7 @@ await describe("webhooks", async () => {
 
       expect(await post(url, "not-the-key", '{"action":"x"}')).toBe(401);
       expect(await post(url, undefined, '{"action":"x"}')).toBe(401);
+      expect(await post(url, key, new Uint8Array([0xff]))).toBe(400);
 
       const marker = "swipe-right-4711";
       const body = JSON.stringify({ action: "approve", item: marker });

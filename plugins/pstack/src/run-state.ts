@@ -12,16 +12,16 @@
  * OpenCode's history; this store holds pointers and lifecycle, not the run's story.
  */
 import { randomUUID } from "node:crypto";
-import { isSessionNotFoundError } from "@opencode/client";
-import type { Plugin } from "@opencode/plugin";
 import type { ToolContext } from "@opencode/plugin/promise/tool";
 import { Schema } from "effect";
+import {
+  type CancellableRequest,
+  type Ctx,
+  getSessionIfFound,
+  type Session,
+} from "./host-session.ts";
 import { UPSTREAM_REVISION } from "./rpc.js";
-
-export type Ctx = Plugin.Context;
-export interface CancellableRequest {
-  readonly signal: AbortSignal;
-}
+import { isRecord, nonEmptyString } from "./values.ts";
 
 /**
  * Identifies this server process, so state an earlier process left behind is recognizable. OpenCode re-evaluates a
@@ -31,26 +31,15 @@ export interface CancellableRequest {
 export const boot = () =>
   `${String(process.pid)}-${String(Math.round(performance.timeOrigin))}`;
 
-export type Mode = "one-shot" | "persistent";
-
-export interface ModeRecord {
-  readonly mode: Mode | null;
-  readonly runID?: string;
-  /** The run's task was admitted with `queue` delivery, and OpenCode has not delivered it yet. */
-  readonly queued?: boolean;
-  readonly revision: string;
-  readonly updated: number;
-}
-
-export const RUN_STATUSES = [
+const RunStatus = Schema.Literals([
   "active",
   "paused",
   "blocked",
   "held",
   "complete",
   "stopped",
-] as const;
-export type RunStatus = (typeof RUN_STATUSES)[number];
+]);
+export type RunStatus = typeof RunStatus.Type;
 export const OPEN_STATUSES: ReadonlySet<RunStatus> = new Set<RunStatus>([
   "active",
   "paused",
@@ -59,42 +48,59 @@ export const OPEN_STATUSES: ReadonlySet<RunStatus> = new Set<RunStatus>([
 ]);
 export const RELEASE_ACTION = "pstack_release";
 
-export interface RunRecord {
-  readonly id: string;
-  readonly sessionID: string;
-  readonly mirrored?: true;
-  readonly status: RunStatus;
-  readonly stopCleanupPending?: true;
-  readonly reason?: string;
-  readonly goal?: string;
-  readonly playbook?: string;
-  readonly predicate?: string;
-  readonly scope?: string;
-  readonly phase?: string;
-  readonly checkpoint?: string;
-  readonly trail?: string;
-  readonly rejectedModels?: readonly string[];
-  readonly wake: {
-    readonly idle: boolean;
-    readonly round: number;
-    readonly quiet?: string;
-    readonly last?: number;
-  };
-  readonly boot: string;
-  readonly revision: string;
-  readonly created: number;
-  readonly updated: number;
-}
+const optionalText = Schema.optionalKey(Schema.String);
+const optionalFlag = Schema.optionalKey(Schema.Boolean);
+const optionalNumber = Schema.optionalKey(Schema.Finite);
+const optionalTexts = Schema.optionalKey(Schema.Array(Schema.String));
+const optionalTrue = Schema.optionalKey(Schema.Literal(true));
+const timestamps = { created: Schema.Finite, updated: Schema.Finite };
 
-const PLACEMENTS = [
+const Mode = Schema.Literals(["one-shot", "persistent"]);
+export type Mode = typeof Mode.Type;
+const ModeRecord = Schema.Struct({
+  mode: Schema.NullOr(Mode),
+  runID: optionalText,
+  queued: optionalFlag,
+  revision: Schema.String,
+  updated: Schema.Finite,
+});
+type ModeRecord = typeof ModeRecord.Type;
+
+const RunRecord = Schema.Struct({
+  id: Schema.String,
+  sessionID: Schema.String,
+  mirrored: optionalTrue,
+  status: RunStatus,
+  stopCleanupPending: optionalTrue,
+  reason: optionalText,
+  goal: optionalText,
+  playbook: optionalText,
+  predicate: optionalText,
+  scope: optionalText,
+  phase: optionalText,
+  checkpoint: optionalText,
+  trail: optionalText,
+  rejectedModels: optionalTexts,
+  wake: Schema.Struct({
+    idle: Schema.Boolean,
+    round: Schema.Finite,
+    quiet: optionalText,
+    last: optionalNumber,
+  }),
+  boot: Schema.String,
+  revision: Schema.String,
+  ...timestamps,
+});
+export type RunRecord = typeof RunRecord.Type;
+
+const Placement = Schema.Literals([
   "here",
   "worktree",
   "directory",
   "independent",
   "host",
-] as const;
-export type Placement = (typeof PLACEMENTS)[number];
-const WORKER_STATES = [
+]);
+const WorkerState = Schema.Literals([
   "pending",
   "placed",
   "running",
@@ -103,75 +109,72 @@ const WORKER_STATES = [
   "interrupted",
   "lost",
   "removed",
-] as const;
-export type WorkerState = (typeof WORKER_STATES)[number];
+]);
+export type WorkerState = typeof WorkerState.Type;
 
-const isOneOf = <T extends string>(
-  values: readonly T[],
-  value: unknown,
-): value is T => values.some((item) => item === value);
+const WorkerRecord = Schema.Struct({
+  id: Schema.String,
+  runID: Schema.String,
+  parentID: Schema.String,
+  agent: Schema.String,
+  description: Schema.String,
+  role: optionalText,
+  seat: optionalNumber,
+  model: optionalText,
+  notes: optionalTexts,
+  placement: Placement,
+  linked: Schema.Boolean,
+  host: Schema.optionalKey(
+    Schema.Struct({
+      name: Schema.String,
+      url: Schema.String,
+    }),
+  ),
+  directory: optionalText,
+  projectID: optionalText,
+  ref: optionalText,
+  branch: optionalText,
+  sha: optionalText,
+  readOnly: optionalFlag,
+  createdWorktree: optionalFlag,
+  state: WorkerState,
+  reason: optionalText,
+  boot: optionalText,
+  stuckAfter: optionalText,
+  deadline: optionalNumber,
+  trail: optionalText,
+  phase: optionalText,
+  checkpoint: optionalText,
+  receipts: optionalTexts,
+  relayed: optionalTexts,
+  relayedThrough: optionalNumber,
+  ...timestamps,
+});
+export type WorkerRecord = typeof WorkerRecord.Type;
 
-export function nonEmptyString(value: unknown): value is string {
-  return typeof value === "string" && value !== "";
-}
+const VerdictResult = Schema.Literals(["PASS", "PASS+NOTES", "FAIL"]);
+const VerdictRecord = Schema.Struct({
+  id: Schema.String,
+  patch: Schema.String,
+  head: Schema.String,
+  verifier: Schema.String,
+  result: VerdictResult,
+  evidence: Schema.String,
+  sessionID: Schema.String,
+  created: Schema.Finite,
+});
+type VerdictRecord = typeof VerdictRecord.Type;
 
-export interface WorkerRecord {
-  readonly id: string;
-  readonly runID: string;
-  readonly parentID: string;
-  readonly agent: string;
-  readonly description: string;
-  readonly role?: string;
-  readonly seat?: number;
-  readonly model?: string;
-  readonly notes?: readonly string[];
-  readonly placement: Placement;
-  /** True for a native child of `parentID`, whose reports OpenCode delivers itself. */
-  readonly linked: boolean;
-  readonly host?: { readonly name: string; readonly url: string };
-  readonly directory?: string;
-  readonly projectID?: string;
-  readonly ref?: string;
-  readonly branch?: string;
-  readonly sha?: string;
-  readonly readOnly?: boolean;
-  readonly createdWorktree?: boolean;
-  readonly state: WorkerState;
-  readonly reason?: string;
-  readonly boot?: string;
-  readonly stuckAfter?: string;
-  readonly deadline?: number;
-  readonly trail?: string;
-  readonly phase?: string;
-  readonly checkpoint?: string;
-  readonly receipts?: readonly string[];
-  readonly relayed?: readonly string[];
-  readonly relayedThrough?: number;
-  readonly created: number;
-  readonly updated: number;
-}
-
-export interface VerdictRecord {
-  readonly id: string;
-  readonly patch: string;
-  readonly head: string;
-  readonly verifier: string;
-  readonly result: "PASS" | "PASS+NOTES" | "FAIL";
-  readonly evidence: string;
-  readonly sessionID: string;
-  readonly created: number;
-}
-
-export interface AutomationRecord {
-  readonly id: string;
-  readonly purpose: string;
-  readonly trigger?: "timer" | "event";
-  readonly state: "armed" | "disarmed";
-  readonly deletePending?: true;
-  readonly reason?: string;
-  readonly created: number;
-  readonly updated: number;
-}
+const AutomationRecord = Schema.Struct({
+  id: Schema.String,
+  purpose: Schema.String,
+  trigger: Schema.optionalKey(Schema.Literals(["timer", "event"])),
+  state: Schema.Literals(["armed", "disarmed"]),
+  deletePending: optionalTrue,
+  reason: optionalText,
+  ...timestamps,
+});
+export type AutomationRecord = typeof AutomationRecord.Type;
 
 export const keys = {
   mode: (sessionID: string) => `session:${sessionID}:mode`,
@@ -190,87 +193,15 @@ export const keys = {
 export const newRunID = () =>
   `run_${Date.now().toString(36)}${randomUUID().replaceAll("-", "").slice(0, 10)}`;
 
-export const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-const isModeRecord = (value: unknown): value is ModeRecord =>
-  isRecord(value) &&
-  (value["mode"] === null ||
-    value["mode"] === "one-shot" ||
-    value["mode"] === "persistent") &&
-  typeof value["revision"] === "string" &&
-  typeof value["updated"] === "number";
-
-function isRunRecord(value: unknown): value is RunRecord {
-  if (!isRecord(value)) return false;
-  const wake = value["wake"];
-  return (
-    typeof value["id"] === "string" &&
-    typeof value["sessionID"] === "string" &&
-    typeof value["status"] === "string" &&
-    isRecord(wake) &&
-    typeof wake["idle"] === "boolean" &&
-    typeof wake["round"] === "number" &&
-    typeof value["boot"] === "string" &&
-    typeof value["created"] === "number" &&
-    typeof value["updated"] === "number"
-  );
-}
-
-export const isWorkerRecord = (value: unknown): value is WorkerRecord =>
-  isRecord(value) &&
-  typeof value["id"] === "string" &&
-  typeof value["runID"] === "string" &&
-  typeof value["parentID"] === "string" &&
-  typeof value["agent"] === "string" &&
-  typeof value["description"] === "string" &&
-  isOneOf(PLACEMENTS, value["placement"]) &&
-  typeof value["linked"] === "boolean" &&
-  isOneOf(WORKER_STATES, value["state"]) &&
-  typeof value["created"] === "number" &&
-  typeof value["updated"] === "number";
-
-const isVerdictRecord = (value: unknown): value is VerdictRecord =>
-  isRecord(value) &&
-  typeof value["id"] === "string" &&
-  typeof value["patch"] === "string" &&
-  typeof value["head"] === "string" &&
-  typeof value["verifier"] === "string" &&
-  typeof value["result"] === "string" &&
-  typeof value["evidence"] === "string" &&
-  typeof value["sessionID"] === "string" &&
-  typeof value["created"] === "number";
-
-const isAutomationRecord = (value: unknown): value is AutomationRecord =>
-  isRecord(value) &&
-  typeof value["id"] === "string" &&
-  typeof value["purpose"] === "string" &&
-  typeof value["state"] === "string" &&
-  typeof value["created"] === "number" &&
-  typeof value["updated"] === "number";
+const isModeRecord = Schema.is(ModeRecord);
+const isRunRecord = Schema.is(RunRecord);
+export const isWorkerRecord: (value: unknown) => value is WorkerRecord =
+  Schema.is(WorkerRecord);
+const isVerdictRecord = Schema.is(VerdictRecord);
+const isAutomationRecord = Schema.is(AutomationRecord);
 
 const isHoldRecord = (value: unknown): value is { held: boolean } =>
   isRecord(value) && typeof value["held"] === "boolean";
-
-export const errorText = (error: unknown) =>
-  error instanceof Error
-    ? error.message
-    : typeof error === "object" && error !== null && "message" in error
-      ? String(error.message)
-      : String(error);
-
-export async function getSessionIfFound(
-  ctx: Ctx,
-  sessionID: string,
-  request?: CancellableRequest,
-) {
-  try {
-    return await ctx.session.get({ sessionID }, request);
-  } catch (error) {
-    if (isSessionNotFoundError(error)) return undefined;
-    throw error;
-  }
-}
 
 export function workerScope(metadata: Record<string, unknown> | undefined) {
   const marker = metadata?.["pstack"];
@@ -297,8 +228,6 @@ export function workerScope(metadata: Record<string, unknown> | undefined) {
     held: marker["held"] === true,
   };
 }
-
-type Session = Awaited<ReturnType<Ctx["session"]["get"]>>;
 
 export async function workerBoundary(
   ctx: Ctx,
@@ -386,7 +315,7 @@ export class RunStore {
     return this.storage.set(key, toJson(value));
   }
 
-  async scan<T>(
+  private async scan<T>(
     prefix: string,
     is: (value: unknown) => value is T,
   ): Promise<{ key: string; value: T }[]> {
@@ -448,8 +377,10 @@ export class RunStore {
     return serialize(keys.mode(sessionID), operation);
   }
 
-  workerHold(sessionID: string) {
-    return this.read(keys.hold(sessionID), isHoldRecord);
+  async workerHold(sessionID: string) {
+    const value = await this.storage.get(keys.hold(sessionID));
+    if (value === undefined || isHoldRecord(value)) return value;
+    throw new Error(`Invalid worker hold record for session ${sessionID}.`);
   }
 
   putWorkerHold(sessionID: string, held: boolean) {
@@ -731,7 +662,7 @@ export class RunStore {
   }
 }
 
-export const RUN_ACTIONS = [
+const RUN_ACTIONS = [
   "start",
   "update",
   "status",
@@ -772,7 +703,7 @@ const TriggerInput = Schema.Union([
   }),
 ]);
 
-export const RunInput = Schema.Struct({
+const RunInput = Schema.Struct({
   action: Schema.Literals(RUN_ACTIONS).annotate({
     description: [
       "start: open a run for this session; a /poteto-mode task already has one, so record its goal and predicate with update instead. update: record goal, playbook, predicate, scope, phase, checkpoint or trail (a worker records its own).",
@@ -831,7 +762,7 @@ export const RunInput = Schema.Struct({
   verifier: Schema.optionalKey(Schema.String).annotate({
     description: "For verdict: the verifier's session ID. Never the author.",
   }),
-  result: Schema.optionalKey(Schema.Literals(["PASS", "PASS+NOTES", "FAIL"])),
+  result: Schema.optionalKey(VerdictResult),
   evidence: Schema.optionalKey(Schema.String),
   reason: Schema.optionalKey(Schema.String),
 });

@@ -1,0 +1,5 @@
+- Security requirements must be incorporated into architectural decisions.
+- Security controls must address identified threats.
+- Software dependencies must undergo security assessment.
+- Identified vulnerabilities must have a remediation process.
+- Source code and release artifacts must be protected against unauthorized modification.

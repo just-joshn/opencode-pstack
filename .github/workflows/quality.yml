@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
   merge_group:
+  schedule:
+    - cron: "43 5 * * 1"
 
 permissions:
   contents: read
@@ -16,11 +18,11 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Install Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version-file: .node-version
           package-manager-cache: false
@@ -28,3 +30,6 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Check formatting, types, lint, build, coverage and advisories
         run: npm run check
+      - name: Check vendored types, behavior and advisories
+        if: github.event_name == 'schedule'
+        run: npm run test:vendored

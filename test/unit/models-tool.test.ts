@@ -14,8 +14,8 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ToolContext } from "@opencode/plugin/promise/tool";
+import type { Ctx } from "../../plugins/pstack/src/host-session.ts";
 import {
-  canonicalPath,
   catalogFrom,
   configDirectory,
   DEFAULTS_VERSION,
@@ -29,7 +29,7 @@ import {
   validateRoles,
   writeRoleFile,
 } from "../../plugins/pstack/src/models.ts";
-import type { Ctx } from "../../plugins/pstack/src/run-state.ts";
+import { canonicalPath } from "../../plugins/pstack/src/paths.ts";
 import { MODEL_EFFORTS as LADDER, modelInfo as info } from "./fakes.ts";
 import { asRecord, errorMessage, io, must, stub } from "./strict.ts";
 

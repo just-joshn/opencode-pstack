@@ -1,5 +1,6 @@
 import type { ModelInfoLike } from "../../plugins/pstack/src/models.ts";
-import type { Ctx, WorkerRecord } from "../../plugins/pstack/src/run-state.ts";
+import type { Ctx } from "../../plugins/pstack/src/host-session.ts";
+import type { WorkerRecord } from "../../plugins/pstack/src/run-state.ts";
 
 export const MODEL_EFFORTS = ["low", "medium", "high", "xhigh"] as const;
 

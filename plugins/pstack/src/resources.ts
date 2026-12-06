@@ -8,18 +8,14 @@
  */
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { Model, Skill } from "@opencode/plugin";
 import { ConfigAgent } from "@opencode/schema/config/agent";
 import { Schema } from "effect";
 import { parse } from "yaml";
+import type { CancellableRequest, Ctx } from "./host-session.ts";
 import { formatRef, type ModelRef } from "./models.ts";
-import { type CancellableRequest, type Ctx, isRecord } from "./run-state.ts";
-
-export const PACKAGE_ROOT = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "..",
-);
+import { PACKAGE_ROOT } from "./paths.ts";
+import { isRecord } from "./values.ts";
 
 export interface VendoredAgent {
   readonly id: string;

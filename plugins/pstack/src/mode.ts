@@ -5,6 +5,7 @@ import type {
   SessionContext,
   SessionPrompt,
 } from "@opencode/plugin/promise/session";
+import type { Ctx } from "./host-session.ts";
 import { requireTodo } from "./models.ts";
 import {
   assertSkill,
@@ -13,14 +14,8 @@ import {
   skillRefused,
   withPromptText,
 } from "./resources.ts";
-import {
-  type Ctx,
-  isRecord,
-  nonEmptyString,
-  OPEN_STATUSES,
-  type RunRecord,
-  type RunStore,
-} from "./run-state.ts";
+import { OPEN_STATUSES, type RunRecord, type RunStore } from "./run-state.ts";
+import { isRecord, nonEmptyString } from "./values.ts";
 
 export const MODE_ENTRY = "pstack-mode";
 export const MODELS_ENTRY = "pstack-models";

@@ -22,11 +22,12 @@ import {
   WEBHOOK_DIR_ENV,
   WEBHOOK_EVENT,
   WEBHOOK_SERVER,
+  WebhookError,
   WebhookServer,
   webhookDirectory,
 } from "../../plugins/pstack/src/webhooks.ts";
 import { PACKAGE_ROOT } from "../paths.ts";
-import type { Ctx } from "../../plugins/pstack/src/run-state.ts";
+import type { Ctx } from "../../plugins/pstack/src/host-session.ts";
 
 const SERVER_FILE = path.join(PACKAGE_ROOT, "src", "webhooks.ts");
 const SUBSCRIPTION = "io.modelcontextprotocol/subscriptionId";
@@ -38,6 +39,8 @@ const record = (value: unknown): Record<string, unknown> => {
     throw new Error(`expected an object, got ${String(value)}`);
   return value;
 };
+const systemError = (code: string, message: string) =>
+  Object.assign(new Error(message), { code });
 const list = (value: unknown): unknown[] => {
   if (!Array.isArray(value)) throw new Error("expected an array");
   return value;
@@ -529,7 +532,7 @@ await test("a hook that cannot be saved leaves an existing config as it was, and
     };
     try {
       const failingPort = mock.method(HookStore.prototype, "save", () =>
-        Promise.reject(new Error("the port could not be saved")),
+        Promise.reject(systemError("ENOSPC", "the port could not be saved")),
       );
       const config = path.join(ui, "beta.json");
       await writeFile(config, '{"url":"old","key":"old"}\n');
@@ -550,7 +553,9 @@ await test("a hook that cannot be saved leaves an existing config as it was, and
         (state: Parameters<HookStore["save"]>[0]) =>
           state.hooks.length === 0
             ? save(state)
-            : Promise.reject(new Error("the first hook could not be saved")),
+            : Promise.reject(
+                systemError("ENOSPC", "the first hook could not be saved"),
+              ),
       );
       const failedFirstHook = await tool("webhook_create", {
         name: "beta",
@@ -569,7 +574,7 @@ await test("a hook that cannot be saved leaves an existing config as it was, and
         config: path.join(ui, "alpha.json"),
       });
       const failing = mock.method(HookStore.prototype, "save", () =>
-        Promise.reject(new Error("the disk is full")),
+        Promise.reject(systemError("ENOSPC", "the disk is full")),
       );
       const failed = await tool("webhook_create", { name: "beta", config });
       failing.mock.restore();
@@ -1039,6 +1044,256 @@ await test("a state file that is not hooks is reported, not overwritten", async 
     } finally {
       await client.stop();
     }
+  });
+});
+
+await test("a state file with an id, digest, port or JSON that no hook could have is reported as not a webhook state file", async () => {
+  const hook = {
+    id: "a".repeat(32),
+    name: "review-queue",
+    keyDigest: "b".repeat(64),
+    created: 1,
+  };
+  const states: [string, string][] = [
+    ["not json", "{"],
+    [
+      "a short digest",
+      JSON.stringify({ hooks: [{ ...hook, keyDigest: "ab" }] }),
+    ],
+    [
+      "a non-hex digest",
+      JSON.stringify({ hooks: [{ ...hook, keyDigest: "z".repeat(64) }] }),
+    ],
+    [
+      "an id that is not 32 hex",
+      JSON.stringify({ hooks: [{ ...hook, id: "../x" }] }),
+    ],
+    [
+      "a name that is not kebab-case",
+      JSON.stringify({ hooks: [{ ...hook, name: "Bad Name" }] }),
+    ],
+    [
+      "a duplicate id",
+      JSON.stringify({ hooks: [hook, { ...hook, name: "other" }] }),
+    ],
+    ["a fractional port", JSON.stringify({ port: 1.5, hooks: [hook] })],
+    ["port 0", JSON.stringify({ port: 0, hooks: [hook] })],
+    ["a port over 65535", JSON.stringify({ port: 70000, hooks: [hook] })],
+    ["a string port", JSON.stringify({ port: "80", hooks: [hook] })],
+  ];
+  for (const [label, text] of states)
+    await inTemp(async (root) => {
+      await writeFile(path.join(root, "hooks.json"), text);
+      const failure = await new HookStore(root).load().then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      expect([label, failure instanceof WebhookError]).toEqual([label, true]);
+      expect(failure instanceof Error ? failure.message : "").toContain(
+        "is not a webhook state file",
+      );
+    });
+  await inTemp(async (root) => {
+    await writeFile(
+      path.join(root, "hooks.json"),
+      JSON.stringify({ port: 65535, hooks: [hook] }),
+    );
+    expect((await new HookStore(root).load()).hooks).toEqual([hook]);
+  });
+});
+
+await test("an expected failure is a tool error result, and a program defect is a generic internal error with the stack on stderr only", async () => {
+  await inTemp(async (root) => {
+    const sent: Message[] = [];
+    const server = new WebhookServer(path.join(root, "state"), (message) => {
+      sent.push(message);
+    });
+    const written: string[] = [];
+    const stderr = mock.method(process.stderr, "write", (chunk: unknown) => {
+      written.push(String(chunk));
+      return true;
+    });
+    let next = 1;
+    const call = async (name: string) => {
+      const id = next++;
+      await server.handle({
+        id,
+        method: "tools/call",
+        params: { name, arguments: {} },
+      });
+      return record(sent.find((message) => message["id"] === id));
+    };
+    try {
+      const denied = mock.method(HookStore.prototype, "load", () =>
+        Promise.reject(systemError("EACCES", "EACCES: permission denied")),
+      );
+      const expected = await call("webhook_list");
+      denied.mock.restore();
+      const result = record(expected["result"]);
+      expect(result["isError"]).toBe(true);
+      expect(String(record(list(result["content"])[0])["text"])).toContain(
+        "EACCES",
+      );
+      expect(written.join("")).not.toContain("    at ");
+
+      const broken = mock.method(HookStore.prototype, "load", () =>
+        Promise.reject(new TypeError("secret internal detail")),
+      );
+      const defect = await call("webhook_list");
+      broken.mock.restore();
+      expect(defect["result"]).toBeUndefined();
+      expect(defect["error"]).toEqual({
+        code: -32603,
+        message: "Internal error",
+      });
+      expect(JSON.stringify(sent)).not.toContain("secret internal detail");
+      const logged = written.join("");
+      expect(logged).toContain("TypeError: secret internal detail");
+      expect(logged).toContain("    at ");
+    } finally {
+      stderr.mock.restore();
+      await server.stop();
+    }
+  });
+});
+
+await test("an HTTP request that hits a program defect is a generic 500 with the stack on stderr only", async () => {
+  await inTemp(async (root) => {
+    const ui = path.join(root, "ui");
+    await mkdir(ui);
+    const sent: Message[] = [];
+    const server = new WebhookServer(path.join(root, "state"), (message) => {
+      sent.push(message);
+    });
+    const written: string[] = [];
+    try {
+      await server.handle({
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "webhook_create",
+          arguments: { name: "alpha", config: path.join(ui, "a.json") },
+        },
+      });
+      const text = record(
+        list(record(record(sent[0])["result"])["content"])[0],
+      )["text"];
+      const url = String(record(JSON.parse(String(text)))["url"]);
+      const stderr = mock.method(process.stderr, "write", (chunk: unknown) => {
+        written.push(String(chunk));
+        return true;
+      });
+      const broken = mock.method(HookStore.prototype, "load", () =>
+        Promise.reject(new TypeError("secret internal detail")),
+      );
+      let status: number;
+      let body: string;
+      try {
+        const response = await fetch(url, { method: "POST", body: "{}" });
+        status = response.status;
+        body = await response.text();
+      } finally {
+        broken.mock.restore();
+        stderr.mock.restore();
+      }
+      expect(status).toBe(500);
+      expect(body).toBe("internal error\n");
+      expect(written.join("")).toContain("TypeError: secret internal detail");
+    } finally {
+      await server.stop();
+    }
+  });
+});
+
+await test("a body that is not UTF-8 is refused, so a delivered body always matches its digest", async () => {
+  await withServer(async ({ client, ui }) => {
+    const hook = await create(client, ui);
+    const stream = await client.stream(hook.id);
+    const key = hook.key;
+    const invalid = new Uint8Array([
+      0x7b, 0x22, 0x61, 0x22, 0x3a, 0x22, 0xff, 0x22, 0x7d,
+    ]);
+    expect(await post(hook.url, { key, body: invalid })).toBe(400);
+    const withBom = new Uint8Array([0xef, 0xbb, 0xbf, 0x7b, 0x7d]);
+    expect(await post(hook.url, { key, body: withBom })).toBe(400);
+    const body = '{"text":"héllo ✓"}';
+    expect(await post(hook.url, { key, body })).toBe(200);
+    const [event] = await client.waitForEvents(stream, 1);
+    const data = record(event?.["data"]);
+    expect(data["body"]).toBe(body);
+    expect(data["body_digest"]).toBe(
+      createHash("sha256").update(Buffer.from(body, "utf8")).digest("hex"),
+    );
+    expect(client.events(stream)).toHaveLength(1);
+  });
+});
+
+await test("a sender that disconnects mid-body is not logged as a failure, and the server keeps serving", async () => {
+  await withServer(async ({ client, ui }) => {
+    const hook = await create(client, ui);
+    const stream = await client.stream(hook.id);
+    const { connect } = await import("node:net");
+    const url = new URL(hook.url);
+    await new Promise<void>((resolve, reject) => {
+      const socket = connect(Number(url.port), url.hostname, () => {
+        socket.write(
+          `POST ${url.pathname} HTTP/1.1\r\nHost: ${url.host}\r\nAuthorization: Bearer ${hook.key}\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{"part`,
+          () => {
+            socket.destroy();
+          },
+        );
+      });
+      socket.on("error", reject);
+      socket.on("close", () => {
+        resolve();
+      });
+    });
+    expect(await post(hook.url, { key: hook.key, body: '{"n":1}' })).toBe(200);
+    await client.waitForEvents(stream, 1);
+    expect(client.stderr.join("")).not.toContain("request failed");
+    expect(client.events(stream)).toHaveLength(1);
+  });
+});
+
+await test("a cursor that is not a safe integer starts the stream at now with a well-formed cursor", async () => {
+  await withServer(async ({ client, ui }) => {
+    const hook = await create(client, ui);
+    const stream = await client.stream(hook.id, {
+      cursor: `c${"9".repeat(400)}`,
+    });
+    const [active] = client.streamMessages(
+      stream,
+      "notifications/events/active",
+    );
+    expect(String(active?.["cursor"])).toMatch(/^c\d+$/);
+    expect(
+      Number.isSafeInteger(Number(String(active?.["cursor"]).slice(1))),
+    ).toBe(true);
+  });
+});
+
+await test("a request with an id but no method name is an invalid request, and a message that is not JSON-RPC is logged", async () => {
+  await withServer(async ({ client }) => {
+    const invalid = await client.request("ignored");
+    expect(invalid["id"]).toBeDefined();
+    client.send({ id: 800, method: 7 });
+    const refused = await client.until(
+      () => client.messages.find((message) => message["id"] === 800),
+      "the invalid request answer",
+    );
+    expect(record(refused["error"])["code"]).toBe(-32600);
+    client.child.stdin?.write(
+      `${JSON.stringify({ id: 801, method: "ping" })}\n`,
+    );
+    await client.until(
+      () =>
+        client.stderr.join("").includes("not JSON-RPC 2.0") ? true : undefined,
+      "the non-JSON-RPC message to be reported",
+    );
+    expect(await client.result("ping")).toEqual({ resultType: "complete" });
+    expect(client.messages.some((message) => message["id"] === 801)).toBe(
+      false,
+    );
   });
 });
 

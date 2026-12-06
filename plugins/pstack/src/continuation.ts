@@ -6,18 +6,15 @@ import type {
 import type { ToolContext } from "@opencode/plugin/promise/tool";
 import { Message } from "@opencode/ai";
 import { Effect } from "effect";
+import { type Ctx, getSessionIfFound } from "./host-session.ts";
 import {
   type AutomationRecord,
-  type Ctx,
-  errorText,
-  getSessionIfFound,
-  isRecord,
-  nonEmptyString,
   OPEN_STATUSES,
   type RunInput,
   type RunRecord,
   type RunStore,
 } from "./run-state.ts";
+import { errorText, isRecord, nonEmptyString } from "./values.ts";
 
 export interface IdleWork {
   readonly kind: string;
@@ -529,9 +526,18 @@ export class Continuation {
     try {
       await this.ctx.experimental.automation.delete({ automationID });
     } catch (error) {
-      const remaining = await this.ctx.experimental.automation.list({
-        sessionID: run.sessionID,
-      });
+      let remaining;
+      try {
+        remaining = await this.ctx.experimental.automation.list({
+          sessionID: run.sessionID,
+        });
+      } catch (listError) {
+        throw new AggregateError(
+          [error, listError],
+          `Could not delete automation ${automationID} (${errorText(error)}) or confirm it is gone (${errorText(listError)}).`,
+          { cause: listError },
+        );
+      }
       if (remaining.some((entry) => entry.id === automationID)) throw error;
     }
   }
@@ -556,7 +562,10 @@ export class Continuation {
         : [];
     });
     if (failed.length > 0)
-      throw new Error(`Could not delete ${failed.join(", ")}.`);
+      throw new AggregateError(
+        rejectionReasons(results),
+        `Could not delete ${failed.join(", ")}.`,
+      );
   }
 
   async sessionDeleted(sessionID: string) {
@@ -579,8 +588,12 @@ export class Continuation {
         if (stopped) await this.cleanStop(stopped);
       }),
     );
-    await this.store.removeMode(sessionID);
     const errors = rejectionReasons(results);
+    try {
+      await this.store.removeMode(sessionID);
+    } catch (error) {
+      errors.push(error);
+    }
     if (errors.length)
       throw new AggregateError(
         errors,
@@ -595,8 +608,9 @@ export class Continuation {
     ]);
     const errors = rejectionReasons(results);
     if (errors.length)
-      throw new Error(
-        `Cleanup failed for run ${run.id}: ${errors.map(String).join("; ")}`,
+      throw new AggregateError(
+        errors,
+        `Cleanup failed for run ${run.id}: ${errors.map(errorText).join("; ")}`,
       );
     await this.store.updateRun(run.id, (current) => {
       const next = { ...current };
@@ -654,10 +668,18 @@ export class Continuation {
         });
         continue;
       }
-      const listed = await this.ctx.experimental.automation
-        .list({ sessionID: run.sessionID })
-        .catch(() => undefined);
-      if (!listed) continue;
+      let listed;
+      try {
+        listed = await this.ctx.experimental.automation.list({
+          sessionID: run.sessionID,
+        });
+      } catch (error) {
+        console.warn(
+          `pstack: could not list automations for run ${run.id} during reconciliation`,
+          error,
+        );
+        continue;
+      }
       await this.reconcileMissing(run, recorded, listed, "it no longer exists");
     }
     return this.store.allRuns();

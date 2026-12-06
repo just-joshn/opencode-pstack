@@ -6,5 +6,5 @@
     "rootDir": ".",
     "outDir": "./.test-dist"
   },
-  "include": ["src/**/*", "test/**/*"]
+  "include": ["plugins/pstack/index.ts", "plugins/pstack/src/**/*", "test/**/*"]
 }

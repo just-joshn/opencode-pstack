@@ -1,0 +1,8 @@
+- The supported execution environments must be identified.
+- Compiler configuration must accurately model the intended execution environment.
+- Generated JavaScript must be compatible with supported runtimes.
+- Compiler library definitions must reflect available runtime APIs.
+- Code must not assume the availability of unsupported platform APIs.
+- Transpilation must not substitute for type checking.
+- Projects must prevent unresolved type errors from passing their release checks.
+- Compilation and bundling configurations must preserve valid runtime module resolution.

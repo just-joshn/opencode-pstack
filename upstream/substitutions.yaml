@@ -2878,6 +2878,75 @@ rules:
       So in any rule, a `gemini-4-neon-high` entry,
     replace: |-
       So in any role file, a `gemini-4-neon-high` entry,
+  - id: architecture.typecheck.skills.statechart.scripts.run.ts.1
+    file: pstack/skills/statechart/scripts/run.ts
+    count: 1
+    spec: "docs/architecture/runetime-and-compilation-architecture.md"
+    why: "Type-check each shipped TypeScript entry in its runtime and keep locked installs free of lifecycle scripts."
+    find: |2-
+          const common = {
+    replace: |2-
+          const common: Omit<CheckResult, "graph" | "paths" | "properties" | "drawing"> = {
+  - id: architecture.typecheck.skills.statechart.scripts.test.cli.test.ts.1
+    file: pstack/skills/statechart/scripts/test/cli.test.ts
+    count: 1
+    spec: "docs/architecture/runetime-and-compilation-architecture.md"
+    why: "Type-check each shipped TypeScript entry in its runtime and keep locked installs free of lifecycle scripts."
+    find: |2-
+          () =>
+            signalWhile(signal, (fakes) => {
+    replace: |2-
+          async () => {
+            await signalWhile(signal, (fakes) => {
+  - id: architecture.typecheck.skills.statechart.scripts.test.cli.test.ts.2
+    file: pstack/skills/statechart/scripts/test/cli.test.ts
+    count: 1
+    spec: "docs/architecture/runetime-and-compilation-architecture.md"
+    why: "Type-check each shipped TypeScript entry in its runtime and keep locked installs free of lifecycle scripts."
+    find: |2-
+            }),
+    replace: |2-
+            });
+          },
+  - id: architecture.typecheck.skills.statechart.scripts.test.cli.test.ts.3
+    file: pstack/skills/statechart/scripts/test/cli.test.ts
+    count: 1
+    spec: "docs/architecture/runetime-and-compilation-architecture.md"
+    why: "Type-check each shipped TypeScript entry in its runtime and keep locked installs free of lifecycle scripts."
+    find: |2-
+          () =>
+            signalWhile(signal, () => ({
+    replace: |2-
+          async () => {
+            await signalWhile(signal, () => ({
+  - id: architecture.typecheck.skills.statechart.scripts.test.cli.test.ts.4
+    file: pstack/skills/statechart/scripts/test/cli.test.ts
+    count: 1
+    spec: "docs/architecture/runetime-and-compilation-architecture.md"
+    why: "Type-check each shipped TypeScript entry in its runtime and keep locked installs free of lifecycle scripts."
+    find: |2-
+            })),
+    replace: |2-
+            }));
+          },
+  - id: architecture.typecheck.skills.poteto-mode.scripts.watch-pr.tsconfig.json.1
+    file: pstack/skills/poteto-mode/scripts/watch-pr/tsconfig.json
+    count: 1
+    spec: "docs/architecture/runetime-and-compilation-architecture.md"
+    why: "Type-check each shipped TypeScript entry in its runtime and keep locked installs free of lifecycle scripts."
+    find: |2-
+        "include": ["*.ts"]
+    replace: |2-
+        "include": ["*.ts", "../bootstrap.ts"]
+  - id: architecture.typecheck.skills.poteto-mode.scripts.bootstrap.ts.1
+    file: pstack/skills/poteto-mode/scripts/bootstrap.ts
+    count: 1
+    spec: "docs/architecture/runetime-and-compilation-architecture.md"
+    why: "Type-check each shipped TypeScript entry in its runtime and keep locked installs free of lifecycle scripts."
+    find: |2-
+          [process.execPath, "install", "--frozen-lockfile"],
+    replace: |2-
+          [process.execPath, "install", "--frozen-lockfile", "--production", "--ignore-scripts"],
 allow:
   - file: cursor-team-kit/LICENSE
     everything: true

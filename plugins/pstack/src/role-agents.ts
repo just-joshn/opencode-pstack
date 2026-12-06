@@ -8,6 +8,7 @@
  * whenever the role file or the catalog changes, for future spawns only.
  */
 import { Model } from "@opencode/plugin";
+import type { Ctx } from "./host-session.ts";
 import {
   catalogFrom,
   DEFAULTS,
@@ -21,7 +22,6 @@ import {
   ROLES,
   resolveRole,
 } from "./models.ts";
-import type { Ctx } from "./run-state.ts";
 
 export const VARIANT_BASES = ["poteto-agent", "general"] as const;
 

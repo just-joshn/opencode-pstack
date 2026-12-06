@@ -236,6 +236,72 @@ await test("a stored run with malformed wake state is skipped instead of loaded"
   expect(await store.getRun(run.id)).toBeUndefined();
 });
 
+await test("run storage admits known fields with their declared types and preserves extra fields", async () => {
+  const storage = new MemoryStorage();
+  const store = new RunStore(storage);
+  const run = await store.createRun("ses_owner");
+  for (const overrides of [
+    { status: "pending" },
+    { rejectedModels: [17] },
+    { wake: { idle: false, round: 0, quiet: false } },
+  ]) {
+    await storage.set(keys.run(run.id), { ...run, ...overrides });
+    expect(await store.getRun(run.id)).toBeUndefined();
+  }
+  const stored = { ...run, rejectedModels: ["example/model"], extra: true };
+  await storage.set(keys.run(run.id), stored);
+  expect(await store.getRun(run.id)).toEqual(stored);
+});
+
+await test("worker, mode, automation and verdict reads refuse malformed optional fields and states", async () => {
+  const storage = new MemoryStorage();
+  const store = new RunStore(storage);
+  const run = await store.createRun("ses_owner");
+  const worker = workerRecord(run.id, { id: "ses_worker" });
+  await storage.set(keys.worker(run.id, worker.id), {
+    ...worker,
+    receipts: [false],
+  });
+  await storage.set(keys.mode(run.sessionID), {
+    mode: "one-shot",
+    runID: run.id,
+    queued: "true",
+    revision: run.revision,
+    updated: run.updated,
+  });
+  await storage.set(keys.automation(run.id, "aut_1"), {
+    id: "aut_1",
+    purpose: "wake",
+    state: "ready",
+    created: 1,
+    updated: 2,
+  });
+  await storage.set(keys.verdict(run.id, "verdict_1"), {
+    id: "verdict_1",
+    patch: "patch",
+    head: "head",
+    verifier: worker.id,
+    result: "UNKNOWN",
+    evidence: "report",
+    sessionID: run.sessionID,
+    created: 1,
+  });
+  expect(await store.getWorker(run.id, worker.id)).toBeUndefined();
+  expect(await store.getMode(run.sessionID)).toBeUndefined();
+  expect(await store.listAutomations(run.id)).toEqual([]);
+  expect(await store.listVerdicts(run.id)).toEqual([]);
+});
+
+await test("worker hold reads distinguish an absent record from invalid data", async () => {
+  const storage = new MemoryStorage();
+  const store = new RunStore(storage);
+  expect(await store.workerHold("ses_missing")).toBeUndefined();
+  await storage.set(keys.hold("ses_worker"), { held: "yes" });
+  await expect(store.workerHold("ses_worker")).rejects.toThrow(
+    "Invalid worker hold record",
+  );
+});
+
 await test("a stored worker with an unknown placement or state is skipped instead of loaded", async () => {
   const storage = new MemoryStorage();
   const store = new RunStore(storage);

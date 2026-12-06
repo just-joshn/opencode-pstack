@@ -507,6 +507,50 @@ await describe("workers spawn", async () => {
     expect(broken.log.created).toEqual([]);
   });
 
+  await test("a base agent that cannot be read fails the spawn instead of skipping the profile check", async () => {
+    const model = {
+      providerID: "anthropic",
+      id: "claude-opus-5-5-fast",
+      variant: "high",
+    };
+    const w = world(fx, {
+      agents: {
+        "general-swarm-workers": {
+          id: "general-swarm-workers",
+          mode: "subagent",
+          hidden: true,
+          model,
+        },
+      },
+    });
+    delete w.agents["general"];
+    const roleAgents = stubRoleAgents({ "general-swarm-workers": { model } });
+    expect(
+      await message(
+        w
+          .workers({ roleAgents })
+          .spawn(readOnly({ role: "swarm workers" }), w.context),
+      ),
+    ).toContain("Agent not found: general");
+    expect(w.log.created).toEqual([]);
+  });
+
+  await test("a Git that cannot run is reported as such, not as a missing checkout", async () => {
+    const w = world(fx);
+    const savedPath = process.env["PATH"];
+    process.env["PATH"] = "";
+    let failure;
+    try {
+      failure = await message(w.workers().spawn(spawnInput(), w.context));
+    } finally {
+      if (savedPath === undefined) delete process.env["PATH"];
+      else process.env["PATH"] = savedPath;
+    }
+    expect(failure).toContain("ENOENT");
+    expect(failure).not.toContain("needs a Git checkout");
+    expect(w.log.created).toEqual([]);
+  });
+
   await test("a base agent configured beyond the bundled profile keeps its rules, and the role's model goes on the session", async () => {
     const model = {
       providerID: "anthropic",

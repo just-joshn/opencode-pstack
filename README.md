@@ -65,6 +65,8 @@ verifies the snapshot bytes and generated files. `test/unit/vendored-paths.test.
 `upstream/revisions.json`.
 
 [CONFORMANCE.md](./plugins/pstack/CONFORMANCE.md) records test results and gaps.
+See the [project architecture](./docs/architecture/README.md) for component boundaries and runtime checks,
+and the [public interfaces](./plugins/pstack/docs/api.md) for the package, tools, and RPC contracts.
 
 ## Releases
 
@@ -77,3 +79,4 @@ through [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/). Gi
 tarball and its checksum and creates the `v<version>` tag at the merged commit.
 
 If a run fails after uploading to npm, rerun it to finish publishing the GitHub release.
+If the release artifact has expired, rerun all jobs to rebuild and verify it.
