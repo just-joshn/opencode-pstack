@@ -15,9 +15,9 @@ Use `/swarm`, `/arena`, `/interrogate`, or `/no-comments`. For a focused check, 
 
 ## Driving it with OpenCode
 
-1. Run `node --test --test-timeout=300000 test/integration/workers.test.ts test/integration/placement.test.ts test/integration/confinement.test.ts test/unit/workers-spawn.test.ts test/unit/workers-remote.test.ts test/unit/authorization-boundaries.test.ts`.
+1. Run `node --test --test-timeout=300000 test/integration/00-workers.test.ts test/integration/placement.test.ts test/integration/confinement.test.ts test/unit/workers-spawn.test.ts test/unit/workers-remote.test.ts test/unit/authorization-boundaries.test.ts`.
 2. For local placement, compare parent and worker Git status, location, and refs before and after the first worker prompt. The worker writes only in its checkout. Resume it by session ID and check the same checkout and model. Verify that directory and ref mismatches start no worker.
-3. For host placement, use the two private OpenCode servers and their disposable shared Git remote in `workers.test.ts`. Assert the worker starts at the requested pushed SHA, reports once, and preserves lineage and model identity. Read back hold, resume, interruption, removal, model exclusion, depth refusal, and missing-host behavior.
+3. For host placement, use the two private OpenCode servers and their disposable shared Git remote in `test/integration/00-workers.test.ts`. Assert the worker starts at the requested pushed SHA, reports once, and preserves lineage and model identity. Read back hold, resume, interruption, removal, model exclusion, depth refusal, and missing-host behavior.
 4. For `/no-comments`, use the [bundled-skill fixture](skills.md) and check that the reviewer can read the diff but cannot edit or delegate. Apply accepted edits in the owner session and inspect the diff. For `poteto-agent`, use a delegated bug fix from [the playbook map](playbooks.md) and capture the worker's model, checkout, proof, and report.
 
 ## Gotchas
