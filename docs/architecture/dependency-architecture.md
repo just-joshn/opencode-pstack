@@ -1,0 +1,7 @@
+- Dependencies must follow the project's declared architectural constraints.
+- Dependencies must be compatible with the consuming component's execution environment.
+- Architectural dependency restrictions must be enforced through automated checks where practical.
+- Unnecessary external dependencies must be avoided.
+- Third-party dependencies must be evaluated for security risks.
+- External dependencies must be maintained and monitored for known vulnerabilities.
+- Consumers must respect the supported interfaces of external packages.

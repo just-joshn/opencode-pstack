@@ -420,7 +420,17 @@ await test("startup disarms a recorded wake OpenCode no longer lists or reports 
   ctx.experimental.automation.list = io(() => {
     throw new Error("automation backend unavailable");
   });
-  await continuation.reconcile();
+  const warn = quietWarnings();
+  try {
+    await continuation.reconcile();
+    expect(warn.mock.callCount()).toBe(1);
+    expect(String(warn.mock.calls[0]?.arguments[0])).toContain(run.id);
+    expect(warn.mock.calls[0]?.arguments[1]).toMatchObject({
+      message: "automation backend unavailable",
+    });
+  } finally {
+    warn.mock.restore();
+  }
   expect(await states()).toEqual({
     aut_timer: ["armed", undefined],
     aut_watch: ["armed", undefined],
@@ -442,6 +452,52 @@ await test("startup disarms a recorded wake OpenCode no longer lists or reports 
   expect(await states()).toEqual({
     aut_timer: ["disarmed", "it no longer exists"],
     aut_watch: ["disarmed", "it no longer exists"],
+  });
+});
+
+await test("a wake that cannot be deleted or confirmed gone reports both failures, and disarm keeps each cause", async () => {
+  const { continuation, ctx, store, run } = await setup();
+  await continuation.record(run, "aut_a", "heartbeat");
+  ctx.experimental.automation.delete = io(() => {
+    throw new Error("delete refused");
+  });
+  ctx.experimental.automation.list = io(() => {
+    throw new Error("list unavailable");
+  });
+  const failure = await continuation.disarm(run, "done").then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  expect(failure).toBeInstanceOf(AggregateError);
+  expect(failure).toMatchObject({
+    message: "Could not delete aut_a.",
+    errors: [{ message: expect.stringContaining("delete refused") }],
+  });
+  expect(failure).toMatchObject({
+    errors: [{ message: expect.stringContaining("list unavailable") }],
+  });
+  expect((await store.listAutomations(run.id))[0]?.deletePending).toBe(true);
+});
+
+await test("a deleted session's cleanup failures are reported even when removing its mode also fails", async () => {
+  const { continuation, ctx, store, run } = await setup({ sessions: [] });
+  await continuation.record(run, "aut_a", "heartbeat");
+  ctx.experimental.automation.delete = io(() => {
+    throw new Error("delete refused");
+  });
+  store.removeMode = io(() => {
+    throw new Error("mode storage offline");
+  });
+  const failure = await continuation.sessionDeleted("ses_owner").then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  expect(failure).toBeInstanceOf(AggregateError);
+  expect(failure).toMatchObject({
+    errors: [
+      { message: expect.stringContaining("Cleanup failed for run") },
+      { message: "mode storage offline" },
+    ],
   });
 });
 

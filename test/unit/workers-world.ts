@@ -4,7 +4,8 @@ import path from "node:path";
 import type { ToolContext } from "@opencode/plugin/promise/tool";
 import { Effect } from "effect";
 import type { ModelInfoLike } from "../../plugins/pstack/src/models.ts";
-import { type Ctx, RunStore } from "../../plugins/pstack/src/run-state.ts";
+import type { Ctx } from "../../plugins/pstack/src/host-session.ts";
+import { RunStore } from "../../plugins/pstack/src/run-state.ts";
 import type { RoleAgents } from "../../plugins/pstack/src/role-agents.ts";
 import {
   type TranscriptMessage,

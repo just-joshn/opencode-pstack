@@ -1,5 +1,5 @@
 import type { ToolContext } from "@opencode/plugin/promise/tool";
-import type { Ctx } from "../../plugins/pstack/src/run-state.ts";
+import type { Ctx } from "../../plugins/pstack/src/host-session.ts";
 import { MemoryStorage } from "./fakes.ts";
 import { stub } from "./strict.ts";
 

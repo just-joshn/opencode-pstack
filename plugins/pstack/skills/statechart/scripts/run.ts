@@ -420,7 +420,7 @@ export async function check(specFile: string, configFile: string): Promise<Check
     if (exit === 2) throw failed(judged.first);
     const checked: Verdict[] = [];
     for (const rule of rules) checked.push(must(verdicts, ruleKey(rule)));
-    const common = {
+    const common: Omit<CheckResult, "graph" | "paths" | "properties" | "drawing"> = {
       spec,
       exit,
       stop: judged.stop,

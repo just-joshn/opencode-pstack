@@ -12,10 +12,10 @@ import path from "node:path";
 import { OpenCode } from "@opencode/client";
 import type { ToolContext } from "@opencode/plugin/promise/tool";
 import { Effect } from "effect";
+import type { Ctx } from "../../plugins/pstack/src/host-session.ts";
 import { release } from "../../plugins/pstack/src/rpc.js";
 import {
   boot,
-  type Ctx,
   RunStore,
   type WorkerRecord,
 } from "../../plugins/pstack/src/run-state.ts";
@@ -1017,6 +1017,101 @@ await describe("workers-lifecycle", async () => {
     expect(w.log.removed).toEqual(["ses_cut"]);
     expect(w.log.worktreesRemoved).toEqual([path.join(root, "cut-wt")]);
     expect((await w.store.workerForSession("ses_cut"))?.state).toBe("removed");
+  });
+
+  await test("an interrupted spawn whose worktree cannot be removed stays recorded for the next start instead of being marked removed", async () => {
+    const w = world("apply");
+    const run = await w.store.createRun("ses_parent");
+    w.sessions.set("ses_busy", {
+      id: "ses_busy",
+      projectID: "prj",
+      parentID: "ses_parent",
+      location: { directory: project },
+    });
+    w.transcripts["ses_busy"] = [];
+    await w.store.putWorker({
+      id: "ses_busy",
+      runID: run.id,
+      parentID: "ses_parent",
+      agent: "general",
+      description: "d",
+      placement: "worktree",
+      linked: true,
+      state: "placed",
+      boot: "earlier-process",
+      createdWorktree: true,
+      directory: path.join(root, "busy-wt"),
+      created: 1,
+      updated: 1,
+    });
+    const remove = w.ctx.worktree.remove;
+    Object.assign(w.ctx.worktree, {
+      remove: () => Promise.reject(new Error("worktree busy")),
+    });
+    const warn = mock.method(console, "warn", () => undefined);
+    try {
+      await w.workers().reconcile([run]);
+      expect(warn.mock.callCount()).toBe(1);
+      expect(warn.mock.calls[0]?.arguments[1]).toMatchObject({
+        message: "worktree busy",
+      });
+    } finally {
+      warn.mock.restore();
+      Object.assign(w.ctx.worktree, { remove });
+    }
+    expect((await w.store.workerForSession("ses_busy"))?.state).toBe("placed");
+    expect(w.log.removed).toEqual([]);
+
+    await w.workers().reconcile([run]);
+    expect(w.log.worktreesRemoved).toEqual([path.join(root, "busy-wt")]);
+    expect(w.log.removed).toEqual(["ses_busy"]);
+    expect((await w.store.workerForSession("ses_busy"))?.state).toBe("removed");
+  });
+
+  await test("a remote worker whose host is no longer configured is reported without stopping the reconciliation of the others", async () => {
+    const w = world("apply");
+    const run = await w.store.createRun("ses_parent");
+    const base = {
+      runID: run.id,
+      parentID: "ses_parent",
+      agent: "general",
+      description: "d",
+      created: 1,
+      updated: 1,
+    } as const;
+    await w.store.putWorker({
+      ...base,
+      id: "ses_a_remote",
+      placement: "host",
+      linked: false,
+      host: { name: "retired", url: "https://retired.invalid" },
+      directory: "/srv/retired",
+      state: "running",
+    });
+    await w.store.putWorker({
+      ...base,
+      id: "ses_b_gone",
+      placement: "here",
+      linked: true,
+      state: "running",
+    });
+    const warn = mock.method(console, "warn", () => undefined);
+    try {
+      await w.workers().reconcile([run]);
+      expect(
+        warn.mock.calls.some(
+          (call) =>
+            String(call.arguments[0]).includes("ses_a_remote") &&
+            String(call.arguments[1]).includes("no longer configured"),
+        ),
+      ).toBe(true);
+    } finally {
+      warn.mock.restore();
+    }
+    expect(await w.store.workerForSession("ses_b_gone")).toMatchObject({
+      state: "lost",
+      reason: "its session is gone",
+    });
   });
 
   await test("the next process removes a remote spawn an earlier one cut short, and retries when the host refuses", async () => {

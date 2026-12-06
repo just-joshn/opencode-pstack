@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import { expect } from "expect";
 import { ModeController, MODELS_ENTRY } from "../../plugins/pstack/src/mode.ts";
-import { RunStore, type Ctx } from "../../plugins/pstack/src/run-state.ts";
+import type { Ctx } from "../../plugins/pstack/src/host-session.ts";
+import { RunStore } from "../../plugins/pstack/src/run-state.ts";
 import { fakeCtx, MemoryStorage } from "./fakes.ts";
 
 function modeCtx(

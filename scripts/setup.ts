@@ -7,8 +7,8 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 const MODULES = path.join(ROOT, "node_modules");
 
 const BINARIES = [
-  { installer: "@opencode/cli/postinstall.mjs", binary: "opencode" },
-  { installer: "bun/install.js", binary: "bun" },
+  { packageName: "@opencode/cli", binary: "opencode" },
+  { packageName: "bun", binary: "bun" },
 ];
 
 function works(binary: string) {
@@ -79,10 +79,22 @@ function apply(fix: DeclarationFix) {
   );
 }
 
-for (const { installer, binary } of BINARIES)
+for (const { packageName, binary } of BINARIES) {
+  if (works(binary)) continue;
+  execFileSync(
+    "npm",
+    [
+      "--prefix",
+      path.join(MODULES, packageName),
+      "run",
+      "postinstall",
+      "--ignore-scripts",
+    ],
+    { cwd: ROOT, stdio: "inherit" },
+  );
   if (!works(binary))
-    execFileSync(process.execPath, [path.join(MODULES, installer)], {
-      cwd: ROOT,
-      stdio: "inherit",
-    });
+    throw new Error(
+      `${packageName} postinstall did not make ${binary} available.`,
+    );
+}
 for (const fix of FIXES) apply(fix);

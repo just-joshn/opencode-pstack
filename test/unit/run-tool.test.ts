@@ -2,7 +2,6 @@ import { test } from "node:test";
 import { expect } from "expect";
 import {
   describeRun,
-  errorText,
   keys,
   registerRunTool,
   reportedProgress,
@@ -12,6 +11,7 @@ import {
   type RunHooks,
   type RunInput,
 } from "../../plugins/pstack/src/run-state.ts";
+import { errorText } from "../../plugins/pstack/src/values.ts";
 import {
   type HarnessSession,
   type PermissionCall,

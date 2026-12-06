@@ -3,7 +3,6 @@ import {
   lstat,
   mkdir,
   readFile,
-  realpath,
   rename,
   rm,
   writeFile,
@@ -12,7 +11,9 @@ import os from "node:os";
 import path from "node:path";
 import type { ToolContext } from "@opencode/plugin/promise/tool";
 import { Schema } from "effect";
-import { type Ctx, isRecord, nonEmptyString } from "./run-state.ts";
+import type { Ctx } from "./host-session.ts";
+import { canonicalPath } from "./paths.ts";
+import { isRecord, nonEmptyString } from "./values.ts";
 
 export const ROLES = [
   "feature, refactoring",
@@ -353,19 +354,6 @@ export async function writeRoleFile(
     await rm(temporary, { force: true });
     throw error;
   }
-}
-
-export async function canonicalPath(target: string): Promise<string> {
-  try {
-    return await realpath(target);
-  } catch (error) {
-    const code = isRecord(error) ? error["code"] : undefined;
-    if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
-  }
-  const parent = path.dirname(target);
-  return parent === target
-    ? target
-    : path.join(await canonicalPath(parent), path.basename(target));
 }
 
 const slash = (value: string) => value.split(path.sep).join("/");

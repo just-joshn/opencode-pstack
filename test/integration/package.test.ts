@@ -16,6 +16,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import manifest from "../../plugins/pstack/package.json" with { type: "json" };
 import {
   at,
   call,
@@ -44,8 +45,14 @@ let tarball: string;
 let installed: string;
 let server: Server | undefined;
 
+const toolPath = [
+  path.join(REPO_ROOT, "node_modules", ".bin"),
+  process.env["PATH"] ?? "",
+]
+  .filter(Boolean)
+  .join(path.delimiter);
 const env = () => ({
-  PATH: process.env["PATH"] ?? "",
+  PATH: toolPath,
   HOME: process.env["HOME"] ?? "",
 });
 
@@ -55,18 +62,23 @@ await describe("package", async () => {
       work = await mkdtemp(
         path.join(await realpath(tmpdir()), "oc-pstack-pkg-"),
       );
-      await run(
-        "npm",
-        ["pack", "--pack-destination", work, "--quiet", "--ignore-scripts"],
-        PACKAGE_ROOT,
-        env(),
-      );
-      const artifact = (await readdir(work)).find((name) =>
-        name.endsWith(".tgz"),
-      );
-      if (artifact === undefined)
-        throw new Error("npm pack produced no tarball");
-      tarball = path.join(work, artifact);
+      const releaseTarball = process.env["PSTACK_TEST_TARBALL"];
+      if (releaseTarball !== undefined) {
+        tarball = await realpath(releaseTarball);
+      } else {
+        await run(
+          "npm",
+          ["pack", "--pack-destination", work, "--quiet", "--ignore-scripts"],
+          PACKAGE_ROOT,
+          env(),
+        );
+        const artifact = (await readdir(work)).find((name) =>
+          name.endsWith(".tgz"),
+        );
+        if (artifact === undefined)
+          throw new Error("npm pack produced no tarball");
+        tarball = path.join(work, artifact);
+      }
       const app = path.join(work, "app");
       await mkdir(app);
       await writeFile(
@@ -210,11 +222,38 @@ await describe("package", async () => {
     },
   );
 
+  await test("the installed npm package publishes the server and RPC interfaces only", async () => {
+    await run(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+          import assert from "node:assert/strict";
+          import { PstackRpc, release } from "@justjoshn/opencode-pstack/rpc";
+          assert.equal(PstackRpc.id, "pstack");
+          assert.equal(release.version, process.argv[1]);
+          assert.match(import.meta.resolve("@justjoshn/opencode-pstack"), /\\/index\\.ts$/);
+          await assert.rejects(
+            import("@justjoshn/opencode-pstack/src/run-state.ts"),
+            { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" },
+          );
+        `,
+        manifest.version,
+      ],
+      path.join(work, "app"),
+      env(),
+    );
+  });
+
   await test(
     "OpenCode loads the installed copy, registers its skills from there, and runs its tools",
     { timeout: 120_000 },
     async () => {
-      const running = await startServer({ plugin: installed });
+      const running = await startServer({
+        plugin: installed,
+        env: () => ({ PATH: toolPath }),
+      });
       server = running;
       const plugin = await eventually(async () =>
         (await running.client.plugin.list(at(running))).data.find(

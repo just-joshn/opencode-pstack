@@ -5,6 +5,7 @@ import {
   type PermissionEvaluation,
 } from "../../plugins/pstack/src/authorization.ts";
 import {
+  keys,
   RELEASE_ACTION,
   RunStore,
   type RunStatus,
@@ -143,6 +144,21 @@ await test("a release asks the operator for the owner and is refused for workers
     message:
       "A pstack worker cannot ask the operator for a release. Hold, and report the gate to your parent.",
   });
+});
+
+await test("a malformed persisted hold cannot authorize a remote worker to write", async () => {
+  const { authorization, storage } = await setup({
+    sessions: [
+      {
+        id: "ses_remote",
+        metadata: { pstack: { parentID: "ses_owner", remote: true } },
+      },
+    ],
+  });
+  await storage.set(keys.hold("ses_remote"), { held: "yes" });
+  await expect(decide(authorization, "ses_remote", "edit")).rejects.toThrow(
+    "Invalid worker hold record",
+  );
 });
 
 await test("a session is a worker through its marker, its record or a parent inside a run, never as the run's owner", async () => {

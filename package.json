@@ -1,6 +1,6 @@
 {
   "name": "oc-pstack-workspace",
-  "version": "0.3.7",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -40,7 +40,7 @@
     "lint:fix": "eslint . --fix --max-warnings 0 --ignore-pattern \"upstream/snapshot/\" --ignore-pattern \"plugins/pstack/skills/*/\" --ignore-pattern \"!plugins/pstack/skills/create-skill/\" --ignore-pattern \"plugins/pstack/automations/benny/*\"",
     "typecheck": "npm run setup && tsc --project tsconfig.json",
     "clean": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true }); rmSync('.test-dist', { recursive: true, force: true });\"",
-    "build": "npm run setup && npm run clean && tsc --project plugins/pstack/tsconfig.build.json",
+    "build": "npm run setup && npm run clean && tsc --project plugins/pstack/tsconfig.build.json && node --input-type=module -e \"await import('./dist/index.js')\"",
     "test:compile": "npm run setup && node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('.test-dist', { recursive: true, force: true });\" && tsc --project tsconfig.test.json",
     "test": "node --test --test-forbid-only --test-timeout=300000 \"test/unit/**/*.test.ts\"",
     "test:integration": "npm run setup && node --test --test-forbid-only --test-timeout=300000 \"test/integration/**/*.test.ts\"",

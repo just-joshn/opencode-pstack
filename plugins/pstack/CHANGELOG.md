@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.0 - 2026-12-05
+
+### Changed
+
+- Remote worker hosts must use an HTTP or HTTPS URL without credentials, a query, or a fragment. Put credentials in `hosts[].headers`. The plugin reports skipped entries in the OpenCode log.
+- Webhooks reject invalid UTF-8. Internal failures return a generic error to callers and retain diagnostic details in the server log.
+
+### Fixed
+
+- Validate persisted run, worker, automation, verdict, and webhook records before using them. A malformed worker hold blocks authorization.
+- Preserve the original error when worker or automation cleanup also fails. Failed reconciliation lookups leave recorded state available for retry.
+
+### Development
+
+- Document the project architecture and [public API](./docs/api.md). Check the plugin's module boundaries and import the emitted JavaScript during the build.
+- Type-check and audit both vendored tools with their locked dependencies.
+- Verify one npm tarball on Linux and macOS before publication. Recheck its checksum in the publishing job.
+
 ## 0.3.7 - 2026-12-05
 
 ### Fixed

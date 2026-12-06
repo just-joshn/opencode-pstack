@@ -488,6 +488,18 @@ await describe("hosted and remote worker bookkeeping", async () => {
         receipts: ["r1"],
       });
 
+      leaf.state.treeWorkers = leaf.state.treeWorkers.map((child) => ({
+        ...child,
+        runID: "run_other",
+      }));
+      const foreign = await w
+        .workers()
+        .hostedTree("ses_parent", "run_hosted", signal);
+      expect(foreign.workers.map((worker) => worker.id)).not.toContain(
+        "ses_grandchild",
+      );
+      expect(foreign.unreachable).toContain("ses_leaf");
+
       expect(
         await message(
           w.workers().hostedTree("ses_parent", "run_other", signal),
@@ -784,6 +796,11 @@ await describe("hosted and remote worker bookkeeping", async () => {
       const failed = await t.workers.halt(run, "again");
       expect(failed).toEqual([`${t.sessionID}: rpc.controlWorker failed`]);
       expect(t.host.calls).toContain("session.interrupt");
+
+      t.host.fail("session.interrupt");
+      expect(await t.workers.halt(run, "third")).toEqual([
+        `${t.sessionID}: rpc.controlWorker failed (session.interrupt failed)`,
+      ]);
     } finally {
       t.done();
     }

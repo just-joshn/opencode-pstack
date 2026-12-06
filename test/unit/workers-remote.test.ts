@@ -6,7 +6,7 @@ import {
 } from "node:test";
 import { expect } from "expect";
 import path from "node:path";
-import { PACKAGE_ROOT } from "../../plugins/pstack/src/resources.ts";
+import { PACKAGE_ROOT } from "../paths.ts";
 import {
   type Fixture,
   fixture,

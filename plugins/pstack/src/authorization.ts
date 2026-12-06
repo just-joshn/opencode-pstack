@@ -12,16 +12,15 @@
  * Permission rules and this hook are not a sandbox. Real trust boundaries need external isolation.
  */
 import path from "node:path";
-import { canonicalPath } from "./models.ts";
+import { type Ctx, getSessionIfFound } from "./host-session.ts";
+import { canonicalPath } from "./paths.ts";
 import {
-  type Ctx,
-  getSessionIfFound,
-  isRecord,
   RELEASE_ACTION,
   type RunRecord,
   type RunStore,
   workerBoundary,
 } from "./run-state.ts";
+import { isRecord } from "./values.ts";
 
 export const UNCHECKED_WRITE_ACTIONS = [
   "opencode_worktree_create",

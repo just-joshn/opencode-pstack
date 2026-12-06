@@ -2,6 +2,10 @@ import { Plugin } from "@opencode/plugin";
 import { Authorization } from "./src/authorization.ts";
 import { Continuation } from "./src/continuation.ts";
 import { registerHistoryTool } from "./src/history.ts";
+import {
+  type CancellableRequest,
+  getSessionIfFound,
+} from "./src/host-session.ts";
 import { MODE_SKILL, ModeController } from "./src/mode.ts";
 import {
   catalogFrom,
@@ -28,14 +32,12 @@ import {
 import { RoleAgents } from "./src/role-agents.ts";
 import { PstackRpc, release } from "./src/rpc.js";
 import {
-  type CancellableRequest,
-  getSessionIfFound,
-  isRecord,
   OPEN_STATUSES,
   registerRunTool,
   type RunRecord,
   RunStore,
 } from "./src/run-state.ts";
+import { isRecord } from "./src/values.ts";
 import { registerWebhookServer } from "./src/webhooks.ts";
 import {
   parseWorkerOptions,

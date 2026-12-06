@@ -30,7 +30,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Ctx } from "./run-state.ts";
+import type { Ctx } from "./host-session.ts";
 
 export const WEBHOOK_SERVER = "pstack-webhooks";
 export const WEBHOOK_EVENT = "webhook.received";
@@ -42,6 +42,10 @@ const SUBSCRIPTION = "io.modelcontextprotocol/subscriptionId";
 const HEARTBEAT_MS = 5_000;
 const GRANTED_HEARTBEAT_MS = 30_000;
 const LOOPBACK = "127.0.0.1";
+const NAME_PATTERN = "^[a-z0-9]+(-[a-z0-9]+)*$";
+const NAME = new RegExp(NAME_PATTERN);
+const HOOK_ID = /^[0-9a-f]{32}$/;
+const KEY_DIGEST = /^[0-9a-f]{64}$/;
 const SERVER_FILE = fileURLToPath(import.meta.url);
 
 type Id = string | number;
@@ -53,8 +57,39 @@ const isId = (value: unknown): value is Id =>
   typeof value === "string" || typeof value === "number";
 const sha256 = (value: string | Uint8Array) =>
   createHash("sha256").update(value).digest();
-const errorMessage = (error: unknown) =>
-  error instanceof Error ? error.message : String(error);
+
+export class WebhookError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "WebhookError";
+  }
+}
+
+const isSystemError = (error: unknown) =>
+  error instanceof Error &&
+  isRecord(error) &&
+  typeof error["code"] === "string" &&
+  /^E[A-Z0-9]+$/.test(error["code"]);
+const isExpected = (error: unknown) =>
+  error instanceof WebhookError || isSystemError(error);
+
+const oneLine = (text: string) => text.replace(/[\r\n]+/g, " ");
+
+function logFailure(context: string, error: unknown) {
+  const lines =
+    error instanceof Error
+      ? [`${error.name}: ${oneLine(error.message)}`]
+      : [`a non-Error value of type ${typeof error} was thrown`];
+  if (error instanceof Error && !isExpected(error))
+    lines.push(
+      ...(error.stack ?? "")
+        .split("\n")
+        .filter((line) => line.trimStart().startsWith("at ")),
+    );
+  process.stderr.write(
+    `pstack-webhooks: ${oneLine(context)}: ${lines.join("\n")}\n`,
+  );
+}
 
 export function webhookDirectory(env: NodeJS.ProcessEnv = process.env) {
   const override = env[WEBHOOK_DIR_ENV];
@@ -116,9 +151,18 @@ interface State {
 const isHook = (value: unknown): value is HookRecord =>
   isRecord(value) &&
   typeof value["id"] === "string" &&
+  HOOK_ID.test(value["id"]) &&
   typeof value["name"] === "string" &&
+  NAME.test(value["name"]) &&
   typeof value["keyDigest"] === "string" &&
-  typeof value["created"] === "number";
+  KEY_DIGEST.test(value["keyDigest"]) &&
+  typeof value["created"] === "number" &&
+  Number.isFinite(value["created"]);
+const isPort = (value: unknown): value is number =>
+  typeof value === "number" &&
+  Number.isInteger(value) &&
+  value >= 1 &&
+  value <= 65_535;
 
 /** Hooks and the HTTP port, kept in one JSON file (mode 0600) in a 0700 directory. Every operation rereads it. */
 export class HookStore {
@@ -136,17 +180,27 @@ export class HookStore {
       throw error;
     });
     if (text === undefined) return { hooks: [] };
-    const value: unknown = JSON.parse(text);
+    const notState = (cause?: unknown) =>
+      new WebhookError(`${this.file} is not a webhook state file.`, { cause });
+    let value: unknown;
+    try {
+      value = JSON.parse(text);
+    } catch (error) {
+      if (error instanceof SyntaxError) throw notState(error);
+      throw error;
+    }
     if (
       !isRecord(value) ||
       !Array.isArray(value["hooks"]) ||
       !value["hooks"].every(isHook) ||
-      (value["port"] !== undefined && typeof value["port"] !== "number")
+      new Set(value["hooks"].map((hook) => hook.id)).size !==
+        value["hooks"].length ||
+      (value["port"] !== undefined && !isPort(value["port"]))
     )
-      throw new Error(`${this.file} is not a webhook state file.`);
+      throw notState();
     return {
       hooks: value["hooks"],
-      ...(typeof value["port"] === "number" ? { port: value["port"] } : {}),
+      ...(isPort(value["port"]) ? { port: value["port"] } : {}),
     };
   }
 
@@ -209,7 +263,6 @@ export const EVENT_TYPE = {
   payloadSchema: PAYLOAD_SCHEMA,
 };
 
-const NAME_PATTERN = "^[a-z0-9]+(-[a-z0-9]+)*$";
 export const TOOLS = [
   {
     name: "webhook_create",
@@ -258,7 +311,8 @@ type Answer = readonly [status: number, message: string];
 const cursorOf = (seq: number) => `c${String(seq)}`;
 const seqOf = (cursor: unknown) => {
   if (typeof cursor !== "string" || !/^c\d+$/.test(cursor)) return undefined;
-  return Number(cursor.slice(1));
+  const seq = Number(cursor.slice(1));
+  return Number.isSafeInteger(seq) ? seq : undefined;
 };
 
 export class WebhookServer {
@@ -269,7 +323,7 @@ export class WebhookServer {
   private sequence = Date.now();
   private http: Server | undefined;
   private heartbeat: NodeJS.Timeout | undefined;
-  private pending: Promise<void> = Promise.resolve();
+  private pending: Promise<unknown> = Promise.resolve();
 
   private readonly write: (message: Message) => void;
 
@@ -282,9 +336,7 @@ export class WebhookServer {
     try {
       if ((await this.store.load()).hooks.length > 0) await this.listen();
     } catch (error) {
-      process.stderr.write(
-        `pstack-webhooks: could not listen: ${errorMessage(error)}\n`,
-      );
+      logFailure("could not listen", error);
     }
     this.heartbeat = setInterval(() => {
       for (const [id, hook] of this.streams)
@@ -309,9 +361,7 @@ export class WebhookServer {
     const state = await this.store.load();
     const server = createServer((request, response) => {
       this.handleHttp(request, response).catch((error: unknown) => {
-        process.stderr.write(
-          `pstack-webhooks: request failed: ${errorMessage(error)}\n`,
-        );
+        logFailure("request failed", error);
         if (!response.headersSent) respond(response, 500, "internal error");
         else response.destroy();
       });
@@ -329,7 +379,13 @@ export class WebhookServer {
       await bound(state.port ?? 0);
     } catch (error) {
       // A port saved by an earlier run that no hook depends on yet may move; a hook's URL may not.
-      if (state.hooks.length > 0 || state.port === undefined) throw error;
+      if (
+        state.hooks.length > 0 ||
+        state.port === undefined ||
+        !isRecord(error) ||
+        error["code"] !== "EADDRINUSE"
+      )
+        throw error;
       await bound(0);
     }
     this.http = server;
@@ -340,7 +396,9 @@ export class WebhookServer {
       const port = address.port;
       if (port !== state.port) await this.store.save({ ...state, port });
     } catch (error) {
-      await this.close();
+      await this.close().catch((cleanupError: unknown) => {
+        logFailure("could not close the failed listener", cleanupError);
+      });
       throw error;
     }
   }
@@ -350,9 +408,10 @@ export class WebhookServer {
     this.http = undefined;
     if (!server) return;
     server.closeAllConnections();
-    await new Promise<void>((resolve) => {
-      server.close(() => {
-        resolve();
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => {
+        if (error) reject(error);
+        else resolve();
       });
     });
   }
@@ -376,6 +435,7 @@ export class WebhookServer {
       (request.url ?? "").split("?")[0] ?? "",
     );
     const id = match?.[1];
+    if (id === undefined || !HOOK_ID.test(id)) return [404, "not found"];
     const hook = (await this.store.load()).hooks.find(
       (entry) => entry.id === id,
     );
@@ -387,8 +447,10 @@ export class WebhookServer {
     if (contentType.split(";")[0]?.trim().toLowerCase() !== "application/json")
       return [415, "content-type must be application/json"];
     const bytes = await readBody(request);
-    if (bytes === undefined) return [413, "body over 64 KiB"];
-    const body = new TextDecoder().decode(bytes);
+    if (bytes === "too-large") return [413, "body over 64 KiB"];
+    if (bytes === "aborted") return [400, "request aborted"];
+    const body = decodeUtf8(bytes);
+    if (body === undefined) return [400, "body must be UTF-8"];
     if (!isJsonObject(body)) return [400, "body must be a JSON object"];
     const delivered = this.deliver(hook.id, {
       hook: hook.id,
@@ -457,11 +519,22 @@ export class WebhookServer {
       if (isId(params["requestId"])) this.streams.delete(params["requestId"]);
       return;
     }
-    if (!isId(id) || typeof method !== "string") return;
+    if (!isId(id)) return;
+    if (typeof method !== "string") {
+      this.fail(id, -32600, "Invalid Request");
+      return;
+    }
     try {
       await this.dispatch(id, method, params);
     } catch (error) {
-      this.fail(id, -32603, errorMessage(error));
+      logFailure(`${method} failed`, error);
+      this.fail(
+        id,
+        -32603,
+        error instanceof Error && isExpected(error)
+          ? error.message
+          : "Internal error",
+      );
     }
   }
 
@@ -550,11 +623,8 @@ export class WebhookServer {
   }
 
   private serialized<T>(change: () => Promise<T>) {
-    const run = this.pending.then(change);
-    this.pending = run.then(
-      () => undefined,
-      () => undefined,
-    );
+    const run = this.pending.then(change, change);
+    this.pending = run;
     return run;
   }
 
@@ -569,30 +639,29 @@ export class WebhookServer {
         case "webhook_delete":
           return textResult(await this.serialized(() => this.remove(args)));
         default:
-          throw new Error(`Unknown tool ${String(params["name"])}`);
+          throw new WebhookError(`Unknown tool ${String(params["name"])}`);
       }
     } catch (error) {
-      if (error instanceof Error)
-        return textResult({ error: error.message }, true);
-      throw error;
+      if (!(error instanceof Error) || !isExpected(error)) throw error;
+      return textResult({ error: error.message }, true);
     }
   }
 
   private async create(args: Record<string, unknown>) {
     const { name, config } = args;
-    if (typeof name !== "string" || !new RegExp(NAME_PATTERN).test(name))
-      throw new Error("name must be kebab-case, such as review-queue.");
+    if (typeof name !== "string" || !NAME.test(name))
+      throw new WebhookError("name must be kebab-case, such as review-queue.");
     if (
       typeof config !== "string" ||
       !path.isAbsolute(config) ||
       path.extname(config) !== ".json"
     )
-      throw new Error(
+      throw new WebhookError(
         "config must be the absolute path of a .json file in the UI's own directory.",
       );
     const before = await this.store.load();
     if (before.hooks.some((hook) => hook.name === name))
-      throw new Error(
+      throw new WebhookError(
         `A webhook named ${name} exists. Delete it first, or choose another name.`,
       );
     await this.listen();
@@ -633,9 +702,9 @@ export class WebhookServer {
         await rename(staged, config);
       } catch (error) {
         await this.store.save(state).catch((rollbackError: unknown) => {
-          throw new AggregateError(
-            [error, rollbackError],
+          throw new WebhookError(
             `Could not write ${config} or roll back the webhook.`,
+            { cause: new AggregateError([error, rollbackError]) },
           );
         });
         throw error;
@@ -671,10 +740,10 @@ export class WebhookServer {
 
   private async remove(args: Record<string, unknown>) {
     const id = args["id"];
-    if (typeof id !== "string") throw new Error("id must be a string.");
+    if (typeof id !== "string") throw new WebhookError("id must be a string.");
     const state = await this.store.load();
     if (!state.hooks.some((hook) => hook.id === id))
-      throw new Error(`No webhook ${id}.`);
+      throw new WebhookError(`No webhook ${id}.`);
     const hooks = state.hooks.filter((hook) => hook.id !== id);
     await this.store.save({ ...state, hooks });
     this.buffers.delete(id);
@@ -715,22 +784,48 @@ function keyMatches(header: string | undefined, digest: string) {
 function isJsonObject(text: string) {
   try {
     return isRecord(JSON.parse(text));
-  } catch {
-    return false;
+  } catch (error) {
+    if (error instanceof SyntaxError) return false;
+    throw error;
+  }
+}
+
+function decodeUtf8(bytes: Uint8Array) {
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+      bytes,
+    );
+  } catch (error) {
+    if (
+      isRecord(error) &&
+      error["code"] === "ERR_ENCODING_INVALID_ENCODED_DATA"
+    )
+      return undefined;
+    throw error;
   }
 }
 
 async function readBody(request: IncomingMessage) {
   const chunks: Buffer[] = [];
   let size = 0;
-  for await (const chunk of request) {
-    const piece = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
-    size += piece.length;
-    if (size > MAX_BODY_BYTES) {
-      request.resume();
-      return undefined;
+  try {
+    for await (const chunk of request) {
+      const piece = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+      size += piece.length;
+      if (size > MAX_BODY_BYTES) {
+        request.resume();
+        return "too-large";
+      }
+      chunks.push(piece);
     }
-    chunks.push(piece);
+  } catch (error) {
+    if (
+      request.destroyed &&
+      isRecord(error) &&
+      (error["code"] === "ECONNRESET" || error["code"] === "ABORT_ERR")
+    )
+      return "aborted";
+    throw error;
   }
   return Buffer.concat(chunks);
 }
@@ -750,14 +845,14 @@ async function stageConfig(
     throw error;
   });
   if (existing && !existing.isFile())
-    throw new Error(
+    throw new WebhookError(
       `${file} is a symlink or not a regular file. Refusing to write the key there.`,
     );
   const directory = path.dirname(file);
   await mkdir(directory, { recursive: true });
   const target = path.join(await realpath(directory), path.basename(file));
   if (target === stateFile)
-    throw new Error("config must not be the webhook state file.");
+    throw new WebhookError("config must not be the webhook state file.");
   const temporary = `${file}.${randomBytes(6).toString("hex")}.tmp`;
   try {
     await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, {
@@ -771,10 +866,6 @@ async function stageConfig(
   }
   return temporary;
 }
-
-const report = (error: unknown) => {
-  process.stderr.write(`pstack-webhooks: ${errorMessage(error)}\n`);
-};
 
 async function main() {
   const send = (message: Message) =>
@@ -796,17 +887,27 @@ async function main() {
       try {
         const value: unknown = JSON.parse(line);
         if (isRecord(value) && value["jsonrpc"] === "2.0")
-          server.handle(value).catch(report);
-      } catch {
+          server.handle(value).catch((error: unknown) => {
+            logFailure("could not handle a message", error);
+          });
+        else
+          process.stderr.write(
+            "pstack-webhooks: ignored a message that is not JSON-RPC 2.0\n",
+          );
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
         process.stderr.write("pstack-webhooks: ignored an unparsable line\n");
       }
     }
   });
   process.stdin.on("end", () => {
-    server
-      .stop()
-      .then(() => process.exit(0))
-      .catch(report);
+    server.stop().then(
+      () => process.exit(0),
+      (error: unknown) => {
+        logFailure("could not stop", error);
+        process.exit(1);
+      },
+    );
   });
 }
 

@@ -4,18 +4,20 @@
  * builds a relative symlink that only resolves from the canonical folder.
  */
 import { spawn } from "node:child_process";
-import { cp, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { copyFile, cp, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
+const TSC = path.join(ROOT, "node_modules", "typescript", "bin", "tsc");
+type Command = readonly [string, ...string[]];
 
 interface Suite {
   readonly name: string;
   readonly source: string;
   readonly cwd: string;
-  readonly install: readonly [string, ...string[]];
-  readonly test: readonly [string, ...string[]];
+  readonly lockfile?: string;
+  readonly commands: readonly Command[];
 }
 
 const statechartNode =
@@ -28,33 +30,49 @@ const SUITES: readonly Suite[] = [
     name: "watch-pr",
     source: "plugins/pstack/skills/poteto-mode/scripts",
     cwd: ".",
-    install: ["bun", "install", "--frozen-lockfile"],
-    test: ["bun", "test", "watch-pr"],
+    commands: [
+      ["bun", "install", "--frozen-lockfile", "--ignore-scripts"],
+      ["bun", "audit", "--audit-level=low"],
+      ["bun", "run", "typecheck"],
+      ["bun", "test", "watch-pr"],
+    ],
   },
   // Its tests read the skill's references, so the whole skill is copied.
   {
     name: "statechart",
     source: "plugins/pstack/skills/statechart",
     cwd: "scripts",
-    install: ["npm", "install", "--ignore-scripts"],
-    // Node 26.14.0 prints an extra ESM source line when a view throws null.
-    // Run upstream's unchanged test command with the last unaffected Node release.
-    test: [
-      "npm",
-      "exec",
-      "--yes",
-      "--ignore-scripts",
-      `--package=${statechartNode}@26.13.1`,
-      "--",
-      "sh",
-      "-c",
-      "node --version && npm test --ignore-scripts",
+    lockfile: "scripts/locks/statechart/package-lock.json",
+    commands: [
+      ["npm", "ci", "--ignore-scripts"],
+      ["npm", "audit", "--audit-level=low"],
+      [
+        process.execPath,
+        TSC,
+        "--project",
+        "tsconfig.json",
+        "--typeRoots",
+        path.join(ROOT, "node_modules", "@types"),
+      ],
+      // Node 26.14.0 prints an extra ESM source line when a view throws null.
+      // Run upstream's unchanged test command with the last unaffected Node release.
+      [
+        "npm",
+        "exec",
+        "--yes",
+        "--ignore-scripts",
+        `--package=${statechartNode}@26.13.1`,
+        "--",
+        "sh",
+        "-c",
+        "node --version && npm test --ignore-scripts",
+      ],
     ],
   },
 ];
 
 function exec(
-  [command, ...args]: readonly [string, ...string[]],
+  [command, ...args]: Command,
   cwd: string,
   env: NodeJS.ProcessEnv,
 ) {
@@ -82,11 +100,17 @@ async function main() {
         filter: (source) => !source.split(path.sep).includes("node_modules"),
       });
       const cwd = path.join(copy, suite.cwd);
-      console.log(`\n== ${suite.name}: ${suite.install.join(" ")}`);
-      let code = await exec(suite.install, cwd, env);
-      if (code === 0) {
-        console.log(`\n== ${suite.name}: ${suite.test.join(" ")}`);
-        code = await exec(suite.test, cwd, env);
+      if (suite.lockfile !== undefined) {
+        await copyFile(
+          path.join(ROOT, suite.lockfile),
+          path.join(cwd, "package-lock.json"),
+        );
+      }
+      let code = 0;
+      for (const command of suite.commands) {
+        console.log(`\n== ${suite.name}: ${command.join(" ")}`);
+        code = await exec(command, cwd, env);
+        if (code !== 0) break;
       }
       results.push({ name: suite.name, code });
     } finally {

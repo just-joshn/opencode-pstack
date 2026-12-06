@@ -1,0 +1,5 @@
+- Component failure behavior must be defined.
+- Expected failures must be represented through documented contracts.
+- Unexpected failures must remain detectable.
+- Errors must not be silently discarded without justification.
+- Error handling must preserve the distinction between expected failures and programming defects.

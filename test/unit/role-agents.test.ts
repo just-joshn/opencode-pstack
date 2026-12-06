@@ -10,7 +10,7 @@ import {
   RoleAgents,
   variantID,
 } from "../../plugins/pstack/src/role-agents.ts";
-import type { Ctx } from "../../plugins/pstack/src/run-state.ts";
+import type { Ctx } from "../../plugins/pstack/src/host-session.ts";
 import { fakeCtx } from "./fakes.ts";
 
 type ModelInfo = Awaited<ReturnType<Ctx["model"]["list"]>>["data"][number];

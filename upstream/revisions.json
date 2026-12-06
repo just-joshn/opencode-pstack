@@ -1363,8 +1363,11 @@
       "blob": "d9c63e2007449a80000abe75ecaf7f2a0bd5826b",
       "mode": "100644",
       "size": 1737,
-      "disposition": "verbatim",
-      "destination": "plugins/pstack/skills/poteto-mode/scripts/bootstrap.ts"
+      "disposition": "adapted",
+      "destination": "plugins/pstack/skills/poteto-mode/scripts/bootstrap.ts",
+      "rules": [
+        "architecture.typecheck.skills.poteto-mode.scripts.bootstrap.ts.1"
+      ]
     },
     {
       "source": "pstack/skills/poteto-mode/scripts/bun.lock",
@@ -1451,8 +1454,11 @@
       "blob": "477af90b05cbd24fcf974fd73cf331d5ac7379cc",
       "mode": "100644",
       "size": 270,
-      "disposition": "verbatim",
-      "destination": "plugins/pstack/skills/poteto-mode/scripts/watch-pr/tsconfig.json"
+      "disposition": "adapted",
+      "destination": "plugins/pstack/skills/poteto-mode/scripts/watch-pr/tsconfig.json",
+      "rules": [
+        "architecture.typecheck.skills.poteto-mode.scripts.watch-pr.tsconfig.json.1"
+      ]
     },
     {
       "source": "pstack/skills/poteto-mode/scripts/watch-pr/types.compile.ts",
@@ -2193,8 +2199,9 @@
       "blob": "45e13dcb4d4ee41d4437ed64e3177fe1a412ae56",
       "mode": "100644",
       "size": 17946,
-      "disposition": "verbatim",
-      "destination": "plugins/pstack/skills/statechart/scripts/run.ts"
+      "disposition": "adapted",
+      "destination": "plugins/pstack/skills/statechart/scripts/run.ts",
+      "rules": ["architecture.typecheck.skills.statechart.scripts.run.ts.1"]
     },
     {
       "source": "pstack/skills/statechart/scripts/statechart",
@@ -2257,8 +2264,14 @@
       "blob": "ee80722d6fdbb1e3c091c0c9f6f981636f61a264",
       "mode": "100644",
       "size": 51410,
-      "disposition": "verbatim",
-      "destination": "plugins/pstack/skills/statechart/scripts/test/cli.test.ts"
+      "disposition": "adapted",
+      "destination": "plugins/pstack/skills/statechart/scripts/test/cli.test.ts",
+      "rules": [
+        "architecture.typecheck.skills.statechart.scripts.test.cli.test.ts.1",
+        "architecture.typecheck.skills.statechart.scripts.test.cli.test.ts.2",
+        "architecture.typecheck.skills.statechart.scripts.test.cli.test.ts.3",
+        "architecture.typecheck.skills.statechart.scripts.test.cli.test.ts.4"
+      ]
     },
     {
       "source": "pstack/skills/statechart/scripts/test/config-fuzz.test.ts",

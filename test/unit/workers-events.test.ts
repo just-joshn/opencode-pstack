@@ -9,7 +9,8 @@ import { expect } from "expect";
 import { Effect } from "effect";
 import { PstackRpc } from "../../plugins/pstack/src/rpc.js";
 import type { RoleAgents } from "../../plugins/pstack/src/role-agents.ts";
-import type { Ctx, WorkerRecord } from "../../plugins/pstack/src/run-state.ts";
+import type { Ctx } from "../../plugins/pstack/src/host-session.ts";
+import type { WorkerRecord } from "../../plugins/pstack/src/run-state.ts";
 import {
   finishedRound,
   isBusy,
@@ -611,6 +612,32 @@ await describe("workers events and reconciliation", async () => {
       state: "removed",
       reason: "the native subagent tool refused the brief",
     });
+  });
+
+  await test("a refused spawn whose cleanup also fails reports both failures, still tries every cleanup and keeps the child recorded", async () => {
+    const w = world(fx);
+    w.hooks.toolCall = () => Effect.fail(new Error("tool refused"));
+    Object.assign(w.ctx.session, {
+      remove: io(() => {
+        throw new Error("session locked");
+      }),
+    });
+    const removedWorktrees: string[] = [];
+    Object.assign(w.ctx.worktree, {
+      remove: io(({ directory }: { directory: string }) => {
+        removedWorktrees.push(directory);
+        throw new Error("worktree busy");
+      }),
+    });
+    const error = await message(
+      w.workers().spawn(spawnInput({ worktree: true }), w.context),
+    );
+    expect(error).toContain("tool refused");
+    expect(error).toContain("session locked");
+    expect(error).toContain("worktree busy");
+    expect(removedWorktrees).toHaveLength(1);
+    const child = text(must(w.log.created[0])["id"]);
+    expect((await w.store.workerForSession(child))?.state).toBe("running");
   });
 
   await test("an independent session that lands elsewhere, or cannot be prompted, is removed and its failure explained", async () => {
