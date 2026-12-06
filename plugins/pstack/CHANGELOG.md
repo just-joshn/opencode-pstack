@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.7 - 2026-12-05
+
+### Fixed
+
+- Import `@justjoshn/opencode-pstack/rpc` from an npm install in Node.js and strict TypeScript without changing the RPC methods or schemas.
+- Stop cancellable requests when OpenCode cancels history, model setup, run status, or worker RPC calls. Cancelling model setup before saving preserves the existing role file.
+
+### Development
+
+- Audit the OpenCode Build plugin guides against the shipped server and RPC parts. Verify the RPC import and calls from the installed tarball.
+
 ## 0.3.6 - 2026-12-05
 
 ### Development
