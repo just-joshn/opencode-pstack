@@ -64,6 +64,7 @@ async function setup(
     readonly pageSize?: number;
     readonly inventory?: readonly string[];
     readonly inventoryAfterRefresh?: readonly string[];
+    readonly onList?: () => void;
   } = { sessions: [] },
 ) {
   const harness = toolHarness({
@@ -86,8 +87,10 @@ async function setup(
     ...harness.ctx,
     session: {
       ...harness.ctx.session,
-      list: (input: ListCall) => {
+      list: (input: ListCall, request?: { signal?: AbortSignal }) => {
+        request?.signal?.throwIfAborted();
         listCalls.push(input);
+        options.onList?.();
         const start = input.cursor === undefined ? 0 : Number(input.cursor);
         const page = options.sessions.slice(start, start + pageSize);
         const next = start + pageSize;
@@ -143,9 +146,13 @@ async function setup(
     listCalls,
     worktreeCalls,
     remoteContexts,
-    run: async (sessionID: string, input: HistoryInput) => {
+    run: async (
+      sessionID: string,
+      input: HistoryInput,
+      signal?: AbortSignal,
+    ) => {
       const parsed: unknown = JSON.parse(
-        (await execute(input, toolContext(sessionID))).content,
+        (await execute(input, toolContext(sessionID, signal))).content,
       );
       return parsed;
     },
@@ -161,6 +168,21 @@ async function setup(
 }
 
 const caller = { id: "ses_caller", projectID: "proj_1", directory: REPO };
+
+await test("cancelling worktree history stops reading later session pages", async () => {
+  const controller = new AbortController();
+  const { run, listCalls } = await setup({
+    sessions: [caller, { ...caller, id: "ses_second" }],
+    pageSize: 1,
+    onList: () => {
+      controller.abort();
+    },
+  });
+  await expect(
+    run(caller.id, { action: "worktrees" }, controller.signal),
+  ).rejects.toHaveProperty("name", "AbortError");
+  expect(listCalls).toHaveLength(1);
+});
 
 await test("every history call asks permission for the requested directory first", async () => {
   const { run, harness } = await setup({ sessions: [caller] });

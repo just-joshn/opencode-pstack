@@ -12,7 +12,7 @@ import {
   PstackRpc,
   release,
   UPSTREAM_REVISION,
-} from "../../plugins/pstack/src/rpc.ts";
+} from "../../plugins/pstack/src/rpc.js";
 import { PACKAGE_ROOT as ROOT } from "../paths.ts";
 import { capture } from "../process.ts";
 
@@ -48,12 +48,13 @@ async function packageModules(specifier: string) {
     .toSorted();
 }
 
-await test("importing the ./rpc export evaluates only the contract and the package manifest", async () => {
+await test("importing the ./rpc export evaluates only the contract, its schema, and the package manifest", async () => {
   const entry = manifest.exports["./rpc"];
-  expect(entry).toBe("./src/rpc.ts");
+  expect(entry).toBe("./src/rpc.js");
   expect(await packageModules(path.join(ROOT, entry))).toEqual([
     "package.json",
-    path.join("src", "rpc.ts"),
+    path.join("src", "rpc-schema.json"),
+    path.join("src", "rpc.js"),
   ]);
 });
 

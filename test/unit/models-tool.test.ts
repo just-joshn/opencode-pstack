@@ -72,6 +72,8 @@ async function modelsTool(options: {
   };
   readonly notes?: readonly string[];
   readonly denyExternal?: boolean;
+  readonly onPermission?: (input: Assertion) => void;
+  readonly signal?: AbortSignal;
 }) {
   const assertions: Assertion[] = [];
   const written: number[] = [];
@@ -120,6 +122,7 @@ async function modelsTool(options: {
         )
           throw new Error("external directory denied");
         assertions.push({ action: input.action, resources: input.resources });
+        options.onPermission?.(input);
       }),
     },
   };
@@ -142,8 +145,9 @@ async function modelsTool(options: {
       agent: "build",
       messageID: "msg_1",
       id: "call_1",
+      signal: options.signal ?? new AbortController().signal,
     },
-    ["sessionID", "agent", "messageID", "id"],
+    ["sessionID", "agent", "messageID", "id", "signal"],
   );
   return {
     assertions,
@@ -177,6 +181,33 @@ const VALID_ROLES = {
   "swarm workers": "inherit-parent",
   "interrogate reviewers": "auto, google/gemini-4-neon#high",
 };
+
+await test("cancelling model setup during approval leaves the role file in place", async () => {
+  const directory = await temporary();
+  const controller = new AbortController();
+  try {
+    await withEnv({ OPENCODE_CONFIG_DIR: directory }, async () => {
+      const file = roleFilePath();
+      const original = '{"budget":"small"}\n';
+      await writeRoleFile(file, original);
+      const { run, written } = await modelsTool({
+        directory,
+        models: FULL_CATALOG,
+        signal: controller.signal,
+        onPermission: ({ action }) => {
+          if (action === "edit") controller.abort();
+        },
+      });
+      await expect(
+        run({ action: "write", budget: "medium", roles: VALID_ROLES }),
+      ).rejects.toHaveProperty("name", "AbortError");
+      expect(await readFile(file, "utf8")).toBe(original);
+      expect(written).toEqual([]);
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 await test("the config directory follows OPENCODE_CONFIG_DIR, then XDG_CONFIG_HOME, then the home directory", () => {
   const cwd = process.cwd();

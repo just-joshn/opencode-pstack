@@ -12,7 +12,7 @@ import path from "node:path";
 import { OpenCode } from "@opencode/client";
 import type { ToolContext } from "@opencode/plugin/promise/tool";
 import { Effect } from "effect";
-import { release } from "../../plugins/pstack/src/rpc.ts";
+import { release } from "../../plugins/pstack/src/rpc.js";
 import {
   boot,
   type Ctx,

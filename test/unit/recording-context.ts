@@ -39,7 +39,7 @@ const isCtx = (value: unknown): value is Ctx =>
   hasKeys(value, ["storage", "session", "permission", "tool"]);
 
 const isToolContext = (value: unknown): value is ToolContext =>
-  hasKeys(value, ["sessionID", "agent", "messageID", "id", "abort"]);
+  hasKeys(value, ["sessionID", "agent", "messageID", "id", "signal"]);
 
 const isExecute = <Input>(value: unknown): value is ToolExecute<Input> =>
   typeof value === "function";
@@ -49,13 +49,16 @@ export function asCtx(value: unknown): Ctx {
   return value;
 }
 
-export function toolContext(sessionID: string): ToolContext {
+export function toolContext(
+  sessionID: string,
+  signal = new AbortController().signal,
+): ToolContext {
   const context: unknown = {
     sessionID,
     agent: "general",
     messageID: "msg_1",
     id: "call_1",
-    abort: new AbortController().signal,
+    signal,
   };
   if (!isToolContext(context))
     throw new Error("The fake tool context is incomplete.");

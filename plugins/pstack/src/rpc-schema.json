@@ -1,0 +1,93 @@
+{
+  "id": "pstack",
+  "methods": {
+    "identity": {
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "version": { "type": "string" },
+          "upstream": { "type": "string" },
+          "workerProtocol": { "type": "integer" },
+          "workerRules": { "type": "string" }
+        },
+        "required": ["version", "upstream", "workerProtocol", "workerRules"],
+        "additionalProperties": false
+      }
+    },
+    "workerTree": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "sessionID": { "type": "string" },
+          "runID": { "type": "string" }
+        },
+        "required": ["sessionID", "runID"],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "workers": { "type": "array", "items": { "type": "object" } },
+          "unreachable": { "type": "array", "items": { "type": "string" } }
+        },
+        "required": ["workers", "unreachable"],
+        "additionalProperties": false
+      }
+    },
+    "controlWorker": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "sessionID": { "type": "string" },
+          "runID": { "type": "string" },
+          "action": { "enum": ["hold", "resume"] },
+          "notice": { "type": "string" }
+        },
+        "required": ["sessionID", "runID", "action"],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "failures": { "type": "array", "items": { "type": "string" } }
+        },
+        "required": ["failures"],
+        "additionalProperties": false
+      }
+    },
+    "status": {
+      "input": {
+        "type": "object",
+        "properties": { "sessionID": { "type": "string" } },
+        "required": ["sessionID"],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "mode": { "type": ["object", "null"] },
+          "run": { "type": ["object", "null"] },
+          "workers": { "type": "array", "items": { "type": "object" } },
+          "automations": { "type": "array", "items": { "type": "object" } },
+          "verdicts": { "type": "array", "items": { "type": "object" } },
+          "collisions": { "type": "object" }
+        },
+        "required": [
+          "mode",
+          "run",
+          "workers",
+          "automations",
+          "verdicts",
+          "collisions"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "events": {}
+}

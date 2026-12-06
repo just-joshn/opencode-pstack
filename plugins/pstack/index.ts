@@ -26,7 +26,7 @@ import {
   skillCommand,
 } from "./src/resources.ts";
 import { RoleAgents } from "./src/role-agents.ts";
-import { PstackRpc, release } from "./src/rpc.ts";
+import { PstackRpc, release } from "./src/rpc.js";
 import {
   getSessionIfFound,
   isRecord,
@@ -191,12 +191,12 @@ async function setup(ctx: Plugin.Context) {
   await registerCommands(ctx, commands, existingCommands);
   await registerWebhookServer(ctx);
   // Collisions are read from the final registries at the caller's location, after every source's transform ran.
-  const collisionsAt = async (sessionID?: string) => {
+  const collisionsAt = async (sessionID?: string, signal?: AbortSignal) => {
     const directory =
       typeof sessionID === "string" && sessionID !== ""
-        ? (await getSessionIfFound(ctx, sessionID))?.location.directory
+        ? (await getSessionIfFound(ctx, sessionID, signal))?.location.directory
         : undefined;
-    return findCollisions(ctx, { skills, agents, commands }, directory);
+    return findCollisions(ctx, { skills, agents, commands }, directory, signal);
   };
 
   await workers.registerTool();
@@ -216,7 +216,7 @@ async function setup(ctx: Plugin.Context) {
       continuation.disarmOne(run, automationID, reason),
     schedule: (run, input, context) =>
       continuation.schedule(run, input, context),
-    auditWorkers: (run) => workers.refreshRemoteProgress(run),
+    auditWorkers: (run, signal) => workers.refreshRemoteProgress(run, signal),
     forget: (sessionID) => {
       authorization.forget(sessionID);
     },
@@ -226,8 +226,8 @@ async function setup(ctx: Plugin.Context) {
       await refreshAgentModel();
       await mode.refreshModelsEntries();
     },
-    notes: async (sessionID) =>
-      describeCollisions(await collisionsAt(sessionID)),
+    notes: async (sessionID, signal) =>
+      describeCollisions(await collisionsAt(sessionID, signal)),
   });
 
   await ctx.session.hook("experimental.idle", (event) =>
@@ -267,7 +267,7 @@ async function setup(ctx: Plugin.Context) {
   await ctx.rpc.register(PstackRpc, {
     identity: () =>
       Promise.resolve({ ...release, workerRules: WORKER_RULES_PATH }),
-    workerTree: async (input) => {
+    workerTree: async (input, { signal }) => {
       if (
         !isRecord(input) ||
         typeof input["sessionID"] !== "string" ||
@@ -275,9 +275,9 @@ async function setup(ctx: Plugin.Context) {
       ) {
         throw new Error("Expected a session ID and run ID.");
       }
-      return workers.hostedTree(input["sessionID"], input["runID"]);
+      return workers.hostedTree(input["sessionID"], input["runID"], signal);
     },
-    controlWorker: async (input) => {
+    controlWorker: async (input, { signal }) => {
       if (!isRecord(input))
         throw new Error("Expected a worker control request.");
       const { sessionID, runID, action, notice } = input;
@@ -291,26 +291,29 @@ async function setup(ctx: Plugin.Context) {
           "Expected a session ID, run ID, and a hold or resume action.",
         );
       }
-      return workers.controlHostedWorker({
-        sessionID,
-        runID,
-        action,
-        ...(notice === undefined ? {} : { notice }),
-      });
+      return workers.controlHostedWorker(
+        {
+          sessionID,
+          runID,
+          action,
+          ...(notice === undefined ? {} : { notice }),
+        },
+        signal,
+      );
     },
-    status: async (input) => {
+    status: async (input, { signal }) => {
       if (!isRecord(input) || typeof input["sessionID"] !== "string") {
         throw new Error("Expected a session ID.");
       }
       const sessionID = input["sessionID"];
       const record = await store.getMode(sessionID);
-      const run = await store.runForSession(ctx, sessionID);
+      const run = await store.runForSession(ctx, sessionID, signal);
       const [runWorkers, automations, verdicts, collisions] = await Promise.all(
         [
           run ? store.listWorkers(run.id) : [],
           run ? store.listAutomations(run.id) : [],
           run ? store.listVerdicts(run.id) : [],
-          collisionsAt(sessionID),
+          collisionsAt(sessionID, signal),
         ],
       );
       const snapshot: unknown = JSON.parse(

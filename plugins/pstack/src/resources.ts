@@ -227,15 +227,17 @@ export async function findCollisions(
     readonly commands: readonly CommandSpec[];
   },
   directory?: string,
+  signal?: AbortSignal,
 ): Promise<Collisions> {
   const at =
     typeof directory === "string" && directory !== ""
       ? { location: { directory } }
       : undefined;
+  const request = signal && { signal };
   const [skills, agents, commands] = await Promise.all([
-    ctx.skill.list(at),
-    ctx.agent.list(at),
-    ctx.command.list(at),
+    ctx.skill.list(at, request),
+    ctx.agent.list(at, request),
+    ctx.command.list(at, request),
   ]);
   const skillPaths = new Map(
     skills.data.map((skill) => [skill.id, skill.path]),

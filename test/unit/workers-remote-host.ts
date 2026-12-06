@@ -1,6 +1,6 @@
 import { mock } from "node:test";
 import { OpenCode } from "@opencode/client";
-import { release } from "../../plugins/pstack/src/rpc.ts";
+import { release } from "../../plugins/pstack/src/rpc.js";
 import type { ModelInfoLike } from "../../plugins/pstack/src/models.ts";
 import type { HostOption } from "../../plugins/pstack/src/workers.ts";
 import { MODEL_EFFORTS, modelInfo } from "./fakes.ts";

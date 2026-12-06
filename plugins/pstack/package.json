@@ -41,7 +41,7 @@
   ],
   "exports": {
     ".": "./index.ts",
-    "./rpc": "./src/rpc.ts"
+    "./rpc": "./src/rpc.js"
   },
   "module": "index.ts",
   "dependencies": {

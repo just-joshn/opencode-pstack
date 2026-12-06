@@ -675,7 +675,7 @@ export async function pstackStatus(
   sessionID: string,
   directory = server.project,
 ) {
-  const { PstackRpc } = await import("../../plugins/pstack/src/rpc.ts");
+  const { PstackRpc } = await import("../../plugins/pstack/src/rpc.js");
   // Plugin RPC is served per location. `opencode serve` defaults to the folder it started in, but a managed background
   // service's default location has no pstack instance, so the call names the session's location.
   const status: unknown = await server.client

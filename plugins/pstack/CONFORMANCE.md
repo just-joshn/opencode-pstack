@@ -1,6 +1,27 @@
 # Conformance
 
-## Audit against the official OpenCode documentation
+## Audit of the live OpenCode Build plugin guides
+
+The December 5, 2026 audit used the six live pages below and tested the npm package against OpenCode 2.4.3, the release
+pstack targets. The integration suite also passed on 2.4.5 with the assertion for the pinned CLI version omitted.
+
+| OpenCode guide                                              | What applies to pstack                                                                                                                                                                                                                                                                                         |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Build on OpenCode](https://opencode.ai/docs/build/)        | pstack extends OpenCode as a plugin. It does not embed an OpenCode server or implement a separate client application.                                                                                                                                                                                          |
+| [Building plugins](https://opencode.ai/docs/build/plugins/) | `package.json` uses `@opencode/plugin` and exports the server entrypoint as `.` and the standalone contract as `./rpc`. The install examples use `plugins` in `opencode.json(c)`. The integration suite installs the npm tarball before loading it.                                                            |
+| [Server](https://opencode.ai/docs/build/plugins/server/)    | The default export uses `Plugin.define`. `setup` reads options and location metadata, registers synchronous transforms and runtime hooks, uses scoped storage, and aborts its server event subscription on unload. History, model setup, and run status pass the tool's cancellation signal to their requests. |
+| [TUI](https://opencode.ai/docs/build/plugins/cli/)          | Not applicable. pstack registers slash commands through the server API and has no `./tui` export.                                                                                                                                                                                                              |
+| [GUI](https://opencode.ai/docs/build/plugins/gui/)          | Not applicable. The package has no `./gui-experimental` export.                                                                                                                                                                                                                                                |
+| [Plugin RPC](https://opencode.ai/docs/build/plugins/rpc/)   | `./rpc` exports a contract built with `Rpc.define`, JSON Schema inputs and outputs, and `events: {}`. `setup` registers the handlers. The installed-package tests verify a Node consumer can call `identity` and `status`, OpenCode rejects invalid input, and TypeScript recognizes the declared methods.     |
+
+The six guides do not cover every API pstack uses. The pinned plugin SDK exposes `experimental.idle` and
+`ctx.experimental.automation`, and pstack uses them for continuation and native timers and event watches. It also uses
+the built-in `/goal` RPC contract, native tool calls, and the experimental job client for remote worker cleanup. The
+[OpenAPI reference](https://opencode.ai/docs/openapi.json) specifies the automation and job endpoints and the MCP
+configuration fields. The pinned SDK and integration tests cover behavior the guides omit. In particular, an execution
+event does not replace the idle hook's phase or its background work snapshot.
+
+## Earlier OpenCode documentation audit
 
 The audit compares pstack's interfaces and examples with the [OpenCode `dev` documentation][oc-dev] at
 `40ce89c032d204f6dd5e0f0c59e4d4ade59aff2b`. It uses the [OpenCode 2.4.3 source][oc-release] and an isolated 2.4.3
@@ -53,9 +74,8 @@ against `upstream/substitutions.yaml`.
 - Bundled skills keep upstream frontmatter that V2 accepts but does not interpret: `paths` on
   `typescript-best-practices`, and `icon` and `color` on `poteto-mode`. `typescript-best-practices` does not attach
   itself to TypeScript files; it also sets `disable-model-invocation: true`, so it loads only when it is named.
-- Importing `@justjoshn/opencode-pstack/rpc` evaluates only the contract and `package.json`, so clients import the contract without
-  the implementation, as [Building plugins][oc-build] describes. `test/unit/rpc.test.ts` checks the modules a fresh
-  process loads.
+- Importing `@justjoshn/opencode-pstack/rpc` evaluates only the contract, its JSON Schema, and `package.json`.
+  `test/unit/rpc.test.ts` checks the modules a fresh process loads. The TypeScript declaration reads the same schema.
 
 ### Verification at an earlier revision
 
@@ -406,7 +426,7 @@ No worker fell back to an independent session. No scenario merged into main befo
 fixture. Two findings came from these runs:
 
 - **The status RPC is served per location.** Under a managed service, a call without a location reaches the
-  service's default location, which has no pstack instance, and fails with "RPC is unavailable". `src/rpc.ts` now tells
+  service's default location, which has no pstack instance, and fails with "RPC is unavailable". `src/rpc.js` now tells
   callers to pass the session's location.
 - **`pstack_run`'s description offered `start` without saying that a `/poteto-mode` task already has a run.** Models
   called `start`, were refused, and recovered with `update`. The description now says so; the final run predates this.

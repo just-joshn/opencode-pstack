@@ -16,7 +16,7 @@ import { isSessionNotFoundError } from "@opencode/client";
 import type { Plugin } from "@opencode/plugin";
 import type { ToolContext } from "@opencode/plugin/promise/tool";
 import { Schema } from "effect";
-import { UPSTREAM_REVISION } from "./rpc.ts";
+import { UPSTREAM_REVISION } from "./rpc.js";
 
 export type Ctx = Plugin.Context;
 
@@ -256,9 +256,13 @@ export const errorText = (error: unknown) =>
       ? String(error.message)
       : String(error);
 
-export async function getSessionIfFound(ctx: Ctx, sessionID: string) {
+export async function getSessionIfFound(
+  ctx: Ctx,
+  sessionID: string,
+  signal?: AbortSignal,
+) {
   try {
-    return await ctx.session.get({ sessionID });
+    return await ctx.session.get({ sessionID }, signal && { signal });
   } catch (error) {
     if (isSessionNotFoundError(error)) return undefined;
     throw error;
@@ -540,9 +544,11 @@ export class RunStore {
   async runForSession(
     ctx: Ctx,
     sessionID: string,
+    signal?: AbortSignal,
   ): Promise<RunRecord | undefined> {
     let current: string | undefined = sessionID;
     for (let depth = 0; current !== undefined && depth < 16; depth++) {
+      signal?.throwIfAborted();
       const mode = await this.getMode(current);
       const modeRun = nonEmptyString(mode?.runID)
         ? await this.getRun(mode.runID)
@@ -553,6 +559,7 @@ export class RunStore {
       const session: Session | undefined = await getSessionIfFound(
         ctx,
         current,
+        signal,
       );
       const marker = session?.metadata?.["pstack"];
       const markedRun =
@@ -848,7 +855,10 @@ export interface RunHooks {
     input: RunInput,
     context: ToolContext,
   ) => Promise<{ content: string; metadata: { automationID: string } }>;
-  readonly auditWorkers: (run: RunRecord) => Promise<{
+  readonly auditWorkers: (
+    run: RunRecord,
+    signal: AbortSignal,
+  ) => Promise<{
     descendants: readonly WorkerRecord[];
     unreachable: readonly string[];
   }>;
@@ -976,9 +986,10 @@ async function runStatus(
   hooks: RunHooks,
   run: RunRecord,
   owner: boolean,
+  signal: AbortSignal,
 ) {
   const audit = owner
-    ? await hooks.auditWorkers(run)
+    ? await hooks.auditWorkers(run, signal)
     : { descendants: [], unreachable: [] };
   const [workers, automations, verdicts] = await Promise.all([
     store.listWorkers(run.id),
@@ -1144,8 +1155,12 @@ export function registerRunTool(ctx: Ctx, store: RunStore, hooks: RunHooks) {
 
   const start = (input: RunInput, context: ToolContext) =>
     store.withModeChange(context.sessionID, async () => {
-      const session = await ctx.session.get({ sessionID: context.sessionID });
-      const current = await store.runForSession(ctx, context.sessionID);
+      const { signal } = context;
+      const session = await ctx.session.get(
+        { sessionID: context.sessionID },
+        { signal },
+      );
+      const current = await store.runForSession(ctx, context.sessionID, signal);
       if (
         (current && current.sessionID !== context.sessionID) ||
         (await workerBoundary(ctx, store, session))
@@ -1157,6 +1172,7 @@ export function registerRunTool(ctx: Ctx, store: RunStore, hooks: RunHooks) {
         throw new Error(
           `Run ${current.id} is still ${current.status} in this session. Complete, stop or pause it, or update it.`,
         );
+      signal.throwIfAborted();
       const run = await store.createRun(
         context.sessionID,
         pick(input, ["goal", "playbook", "predicate", "scope", "phase"]),
@@ -1171,8 +1187,11 @@ export function registerRunTool(ctx: Ctx, store: RunStore, hooks: RunHooks) {
       return { content: describeRun(run), metadata: { runID: run.id } };
     });
 
-  const updateRemote = async (input: RunInput, sessionID: string) => {
-    const session = await ctx.session.get({ sessionID });
+  const updateRemote = async (
+    input: RunInput,
+    { sessionID, signal }: ToolContext,
+  ) => {
+    const session = await ctx.session.get({ sessionID }, { signal });
     const scope = workerScope(session.metadata);
     if (
       scope?.remote !== true ||
@@ -1187,6 +1206,7 @@ export function registerRunTool(ctx: Ctx, store: RunStore, hooks: RunHooks) {
       ...pick(input, WORKER_FIELDS),
       receipts: appendReceipt(progress.receipts, receipt),
     };
+    signal.throwIfAborted();
     await ctx.session.update({
       sessionID: session.id,
       metadata: { ...session.metadata, "pstack-progress": update },
@@ -1198,17 +1218,19 @@ export function registerRunTool(ctx: Ctx, store: RunStore, hooks: RunHooks) {
 
   const execute = async (input: RunInput, context: ToolContext) => {
     const { action } = input;
+    const { signal } = context;
     await assert(context, action);
+    signal.throwIfAborted();
     if (action === "start") return start(input, context);
     if (action === "update") {
-      const remote = await updateRemote(input, context.sessionID);
+      const remote = await updateRemote(input, context);
       if (remote) return remote;
     }
 
     const runID = nonEmptyString(input.run) ? input.run : undefined;
     const run =
       runID === undefined
-        ? await store.runForSession(ctx, context.sessionID)
+        ? await store.runForSession(ctx, context.sessionID, signal)
         : await store.getRun(runID);
     if (!run)
       throw new Error(
@@ -1222,6 +1244,7 @@ export function registerRunTool(ctx: Ctx, store: RunStore, hooks: RunHooks) {
         : await requireRunWorker(store, run, context.sessionID);
     if (worker && action !== "update" && action !== "status")
       throw new Error(OWNER_ONLY[action]);
+    signal.throwIfAborted();
 
     switch (action) {
       case "update": {
@@ -1245,7 +1268,7 @@ export function registerRunTool(ctx: Ctx, store: RunStore, hooks: RunHooks) {
         };
       }
       case "status":
-        return runStatus(store, hooks, run, worker === undefined);
+        return runStatus(store, hooks, run, worker === undefined, signal);
       case "wake": {
         const { idle } = input;
         if (idle === undefined)
@@ -1333,6 +1356,7 @@ export function registerRunTool(ctx: Ctx, store: RunStore, hooks: RunHooks) {
           resources: [run.id],
           save: [],
         });
+        signal.throwIfAborted();
         const next = await store.updateRun(
           run.id,
           (current) => ({
