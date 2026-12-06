@@ -12,6 +12,7 @@ import {
   historyWorker as workerRecord,
 } from "./fakes.ts";
 import { asCtx, toolContext, toolHarness } from "./recording-context.ts";
+import { errorMessage } from "./strict.ts";
 
 interface HistorySession {
   readonly id: string;
@@ -86,7 +87,8 @@ async function setup(
     ...harness.ctx,
     session: {
       ...harness.ctx.session,
-      list: (input: ListCall) => {
+      list: (input: ListCall, request: { signal: AbortSignal }) => {
+        request.signal.throwIfAborted();
         listCalls.push(input);
         const start = input.cursor === undefined ? 0 : Number(input.cursor);
         const page = options.sessions.slice(start, start + pageSize);
@@ -140,22 +142,26 @@ async function setup(
   return {
     store,
     harness,
+    ctx,
     listCalls,
     worktreeCalls,
     remoteContexts,
-    run: async (sessionID: string, input: HistoryInput) => {
+    run: async (
+      sessionID: string,
+      input: HistoryInput,
+      signal?: AbortSignal,
+    ) => {
       const parsed: unknown = JSON.parse(
-        (await execute(input, toolContext(sessionID))).content,
+        (await execute(input, toolContext(sessionID, signal))).content,
       );
       return parsed;
     },
     reject: async (sessionID: string, input: HistoryInput) => {
-      try {
-        await execute(input, toolContext(sessionID));
-      } catch (error) {
-        return error instanceof Error ? error.message : String(error);
-      }
-      throw new Error("Expected the call to be rejected.");
+      const message = await errorMessage(
+        execute(input, toolContext(sessionID)),
+      );
+      if (message === "") throw new Error("Expected the call to be rejected.");
+      return message;
     },
   };
 }
@@ -182,8 +188,10 @@ await test("every history call asks permission for the requested directory first
   ]);
 });
 
-await test("worktrees reports the inventory, every page of sessions, recorded workers of the project's runs and the latest activity per directory", async () => {
-  const { run, store, listCalls, worktreeCalls } = await setup({
+await test("worktrees reports the inventory and project activity across pages, and stops on cancellation", async ({
+  mock,
+}) => {
+  const { run, store, ctx, listCalls, worktreeCalls } = await setup({
     pageSize: 2,
     sessions: [
       { ...caller, updated: 50 },
@@ -308,6 +316,18 @@ await test("worktrees reports the inventory, every page of sessions, recorded wo
     [WORKTREE]: 90,
     "/x": 1,
   });
+
+  const controller = new AbortController();
+  const list = ctx.session.list.bind(ctx.session);
+  mock.method(ctx.session, "list", (...args: Parameters<typeof list>) => {
+    const page = list(...args);
+    controller.abort();
+    return page;
+  });
+  await expect(
+    run("ses_caller", { action: "worktrees" }, controller.signal),
+  ).rejects.toHaveProperty("name", "AbortError");
+  expect(listCalls).toHaveLength(4);
 });
 
 await test("worktrees counts a run whose owner is in the project but not in the session list, and ignores runs of other projects", async () => {

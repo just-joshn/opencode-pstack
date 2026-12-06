@@ -29,9 +29,10 @@ import {
 } from "./models.ts";
 import { PACKAGE_ROOT } from "./resources.ts";
 import { type RoleAgents, VARIANT_BASES, variantID } from "./role-agents.ts";
-import { PstackRpc, release } from "./rpc.ts";
+import { PstackRpc, release } from "./rpc.js";
 import {
   boot,
+  type CancellableRequest,
   type Ctx,
   errorText,
   getSessionIfFound,
@@ -922,8 +923,12 @@ export class Workers {
   }
 
   async spawn(input: SpawnInput, context: ToolContext) {
-    context.signal.throwIfAborted();
-    const caller = await this.ctx.session.get({ sessionID: context.sessionID });
+    const { signal } = context;
+    signal.throwIfAborted();
+    const caller = await this.ctx.session.get(
+      { sessionID: context.sessionID },
+      { signal },
+    );
     if (filled(input.stuckAfter)) deadline(input.stuckAfter, Date.now());
     const scope = await workerBoundary(this.ctx, this.deps.store, caller);
     if (scope?.held === true)
@@ -2507,9 +2512,9 @@ export class Workers {
     return { location: { directory: worker.directory } };
   }
 
-  async remoteContext(worker: WorkerRecord) {
+  async remoteContext(worker: WorkerRecord, request?: CancellableRequest) {
     const api = this.remoteClient(worker).session;
-    const session = await api.get({ sessionID: worker.id });
+    const session = await api.get({ sessionID: worker.id }, request);
     const marker = workerScope(session.metadata);
     if (
       marker?.runID !== worker.runID ||
@@ -2518,10 +2523,15 @@ export class Workers {
       throw new Error(
         `Remote session ${worker.id} no longer matches the recorded worker.`,
       );
-    return api.context({ sessionID: worker.id });
+    return api.context({ sessionID: worker.id }, request);
   }
 
-  private async localTree(parentID: string, runID: string, created = 0) {
+  private async localTree(
+    parentID: string,
+    runID: string,
+    created = 0,
+    request?: CancellableRequest,
+  ) {
     const records = await this.deps.store.listWorkers(runID);
     const selected = new Map<string, WorkerRecord>();
     const queue = [parentID];
@@ -2538,11 +2548,14 @@ export class Workers {
       }
       let cursor: string | undefined;
       do {
-        const page = await this.ctx.session.list({
-          parentID: parent,
-          limit: 100,
-          ...(filled(cursor) ? { cursor } : {}),
-        });
+        const page = await this.ctx.session.list(
+          {
+            parentID: parent,
+            limit: 100,
+            ...(filled(cursor) ? { cursor } : {}),
+          },
+          request,
+        );
         for (const session of page.data) {
           if (session.parentID !== parent || session.time.created < created)
             continue;
@@ -2568,8 +2581,12 @@ export class Workers {
     return [...selected.values()];
   }
 
-  private async assertHostedWorker(sessionID: string, runID: string) {
-    const session = await this.ctx.session.get({ sessionID });
+  private async assertHostedWorker(
+    sessionID: string,
+    runID: string,
+    signal: AbortSignal,
+  ) {
+    const session = await this.ctx.session.get({ sessionID }, { signal });
     const marker = workerScope(session.metadata);
     if (
       marker?.remote !== true ||
@@ -2581,26 +2598,37 @@ export class Workers {
       );
   }
 
-  async hostedTree(sessionID: string, runID: string) {
-    await this.assertHostedWorker(sessionID, runID);
-    const children = await this.localTree(sessionID, runID);
-    const result = await this.refreshRemoteWorkers(children, runID);
+  async hostedTree(sessionID: string, runID: string, signal: AbortSignal) {
+    await this.assertHostedWorker(sessionID, runID, signal);
+    const children = await this.localTree(sessionID, runID, undefined, {
+      signal,
+    });
+    const result = await this.refreshRemoteWorkers(children, runID, signal);
     return {
       workers: [...children, ...result.descendants],
       unreachable: result.unreachable,
     };
   }
 
-  async controlHostedWorker(input: {
-    sessionID: string;
-    runID: string;
-    action: "hold" | "resume";
-    notice?: string;
-  }) {
-    await this.assertHostedWorker(input.sessionID, input.runID);
+  async controlHostedWorker(
+    input: {
+      sessionID: string;
+      runID: string;
+      action: "hold" | "resume";
+      notice?: string;
+    },
+    signal: AbortSignal,
+  ) {
+    await this.assertHostedWorker(input.sessionID, input.runID, signal);
     if (input.action === "resume") {
       const prior = await this.deps.store.workerHold(input.sessionID);
-      const children = await this.localTree(input.sessionID, input.runID);
+      const children = await this.localTree(
+        input.sessionID,
+        input.runID,
+        undefined,
+        { signal },
+      );
+      signal.throwIfAborted();
       const results = await Promise.allSettled(
         children.map(async (child) => {
           if (!child.host) {
@@ -2636,6 +2664,7 @@ export class Workers {
       }
       return { failures };
     }
+    signal.throwIfAborted();
     await this.deps.store.putWorkerHold(input.sessionID, true);
     const [root, children] = await Promise.allSettled([
       this.interruptLocal(input.sessionID, input.notice ?? ""),
@@ -2655,24 +2684,31 @@ export class Workers {
     };
   }
 
-  async refreshRemoteProgress(run: RunRecord) {
+  async refreshRemoteProgress(run: RunRecord, signal: AbortSignal) {
     return this.refreshRemoteWorkers(
       await this.deps.store.listWorkers(run.id),
       run.id,
+      signal,
     );
   }
 
   private async refreshRemoteWorkers(
     workers: readonly WorkerRecord[],
     runID: string,
+    signal: AbortSignal,
   ) {
+    signal.throwIfAborted();
+    const request = { signal };
     const remote = workers.flatMap((worker) =>
       worker.host && !isGone(worker) ? [{ worker, host: worker.host }] : [],
     );
     const results = await Promise.allSettled(
       remote.map(async ({ worker, host }) => {
         const client = this.remoteClient(worker);
-        const session = await client.session.get({ sessionID: worker.id });
+        const session = await client.session.get(
+          { sessionID: worker.id },
+          request,
+        );
         if (
           workerScope(session.metadata)?.runID !== runID ||
           session.location.directory !== worker.directory
@@ -2690,7 +2726,7 @@ export class Workers {
           .rpc(PstackRpc)
           .workerTree(
             { sessionID: worker.id, runID },
-            this.remoteLocation(worker),
+            { ...this.remoteLocation(worker), ...request },
           );
         const records = isRecord(tree) ? tree["workers"] : undefined;
         const unreachable = isRecord(tree) ? tree["unreachable"] : undefined;
@@ -2712,6 +2748,7 @@ export class Workers {
         };
       }),
     );
+    signal.throwIfAborted();
     return {
       descendants: results.flatMap((result) =>
         result.status === "fulfilled" ? result.value.descendants : [],

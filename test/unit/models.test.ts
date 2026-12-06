@@ -36,6 +36,8 @@ import {
 } from "../../plugins/pstack/src/models.ts";
 import { MODEL_EFFORTS, modelInfo as info } from "./fakes.ts";
 
+const signal = new AbortController().signal;
+
 const LADDER = [...MODEL_EFFORTS, "max"];
 
 const FULL: CatalogModel[] = catalogFrom([
@@ -768,8 +770,8 @@ await describe("writing", async () => {
   await test("the write replaces the file in one rename, leaves no temporary file, and refuses a symlink", async () => {
     const directory = await mkdtemp(path.join(tmpdir(), "pstack-models-"));
     const file = path.join(directory, "opencode", "pstack-models.md");
-    await writeRoleFile(file, "one\n");
-    await writeRoleFile(file, "two\n");
+    await writeRoleFile(file, "one\n", signal);
+    await writeRoleFile(file, "two\n", signal);
     expect(await readFile(file, "utf8")).toBe("two\n");
     expect(await readdir(path.dirname(file))).toEqual(["pstack-models.md"]);
     expect((await lstat(file)).isFile()).toBe(true);
@@ -779,7 +781,7 @@ await describe("writing", async () => {
     const linked = path.join(directory, "linked", "pstack-models.md");
     await mkdir(path.dirname(linked), { recursive: true });
     await symlink(elsewhere, linked);
-    await expect(writeRoleFile(linked, "evil\n")).rejects.toThrow(
+    await expect(writeRoleFile(linked, "evil\n", signal)).rejects.toThrow(
       "is a symbolic link",
     );
     expect(await readFile(elsewhere, "utf8")).toBe("keep\n");

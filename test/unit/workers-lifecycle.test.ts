@@ -12,7 +12,7 @@ import path from "node:path";
 import { OpenCode } from "@opencode/client";
 import type { ToolContext } from "@opencode/plugin/promise/tool";
 import { Effect } from "effect";
-import { release } from "../../plugins/pstack/src/rpc.ts";
+import { release } from "../../plugins/pstack/src/rpc.js";
 import {
   boot,
   type Ctx,
@@ -36,6 +36,7 @@ let root: string;
 let project: string;
 let savedConfigHome: string | undefined;
 let worktrees = 0;
+const signal = new AbortController().signal;
 
 /**
  * A context double with every member declared, so the tests can assign only the
@@ -1424,12 +1425,15 @@ await describe("workers-lifecycle", async () => {
           models: await hostWorld.ctx.model.list(),
         }),
       });
-      await hostWorkers.controlHostedWorker({
-        sessionID: "ses_remote_idle",
-        runID: run.id,
-        action: "hold",
-        notice: "",
-      });
+      await hostWorkers.controlHostedWorker(
+        {
+          sessionID: "ses_remote_idle",
+          runID: run.id,
+          action: "hold",
+          notice: "",
+        },
+        signal,
+      );
       expect(await hostWorld.store.workerHold("ses_remote_idle")).toEqual({
         held: true,
       });
@@ -1710,7 +1714,7 @@ await describe("workers-lifecycle", async () => {
               runID: string;
               action: "hold" | "resume";
               notice?: string;
-            }) => hostAWorkers.controlHostedWorker(input),
+            }) => hostAWorkers.controlHostedWorker(input, signal),
           }),
         };
       }

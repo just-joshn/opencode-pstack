@@ -1,6 +1,6 @@
 {
   "name": "oc-pstack-workspace",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "private": true,
   "type": "module",
   "engines": {
@@ -44,7 +44,7 @@
     "test:compile": "npm run setup && node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('.test-dist', { recursive: true, force: true });\" && tsc --project tsconfig.test.json",
     "test": "node --test --test-forbid-only --test-timeout=300000 \"test/unit/**/*.test.ts\"",
     "test:integration": "npm run setup && node --test --test-forbid-only --test-timeout=300000 \"test/integration/**/*.test.ts\"",
-    "test:coverage": "npm run setup && node --test --test-forbid-only --test-timeout=300000 --experimental-test-coverage --test-coverage-include-all --test-coverage-include=\"plugins/pstack/src/**/*.ts\" --test-coverage-lines=90 --test-coverage-branches=90 --test-coverage-functions=90 \"test/{unit,integration}/**/*.test.ts\"",
+    "test:coverage": "npm run setup && node --test --test-forbid-only --test-timeout=300000 --experimental-test-coverage --test-coverage-include-all --test-coverage-include=\"plugins/pstack/src/**/*.{ts,js}\" --test-coverage-lines=90 --test-coverage-branches=90 --test-coverage-functions=90 \"test/{unit,integration}/**/*.test.ts\"",
     "test:vendored": "npm run setup && node scripts/vendored-tests.ts",
     "test:e2e": "npm run setup && node --test --test-forbid-only --test-timeout=1800000 \"test/e2e/**/*.test.ts\"",
     "test:e2e:playbooks": "npm run setup && node test/e2e/playbooks.ts",

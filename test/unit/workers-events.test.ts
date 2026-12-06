@@ -7,7 +7,7 @@ import {
 } from "node:test";
 import { expect } from "expect";
 import { Effect } from "effect";
-import { PstackRpc } from "../../plugins/pstack/src/rpc.ts";
+import { PstackRpc } from "../../plugins/pstack/src/rpc.js";
 import type { RoleAgents } from "../../plugins/pstack/src/role-agents.ts";
 import type { Ctx, WorkerRecord } from "../../plugins/pstack/src/run-state.ts";
 import {

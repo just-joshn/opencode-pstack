@@ -37,6 +37,7 @@ import {
 
 let fx: Fixture;
 let sha: string;
+const signal = new AbortController().signal;
 
 await describe("hosted and remote worker bookkeeping", async () => {
   beforeAll(async () => {
@@ -341,10 +342,12 @@ await describe("hosted and remote worker bookkeeping", async () => {
       directory: "/srv/wt",
     });
     await expect(w.workers().remoteContext(record)).rejects.toBeDefined();
-    const progress = await w.workers().refreshRemoteProgress({ ...run });
+    const progress = await w
+      .workers()
+      .refreshRemoteProgress({ ...run }, signal);
     expect(progress.unreachable).toEqual([]);
     await w.store.putWorker(record);
-    const reached = await w.workers().refreshRemoteProgress(run);
+    const reached = await w.workers().refreshRemoteProgress(run, signal);
     expect(reached).toEqual({ descendants: [], unreachable: ["ses_down"] });
   });
 
@@ -451,7 +454,9 @@ await describe("hosted and remote worker bookkeeping", async () => {
       ];
       leaf.state.treeUnreachable = ["ses_unreachable"];
 
-      const tree = await w.workers().hostedTree("ses_parent", "run_hosted");
+      const tree = await w
+        .workers()
+        .hostedTree("ses_parent", "run_hosted", signal);
       const byID = new Map(tree.workers.map((worker) => [worker.id, worker]));
       expect([...byID.keys()].toSorted()).toEqual([
         "ses_grandchild",
@@ -484,16 +489,22 @@ await describe("hosted and remote worker bookkeeping", async () => {
       });
 
       expect(
-        await message(w.workers().hostedTree("ses_parent", "run_other")),
+        await message(
+          w.workers().hostedTree("ses_parent", "run_other", signal),
+        ),
       ).toContain("not a worker of this run at this host location");
       expect(
-        await message(w.workers().hostedTree("ses_missing", "run_hosted")),
+        await message(
+          w.workers().hostedTree("ses_missing", "run_hosted", signal),
+        ),
       ).toContain("Session not found");
       Object.assign(must(w.sessions.get("ses_parent")), {
         location: { directory: "/elsewhere" },
       });
       expect(
-        await message(w.workers().hostedTree("ses_parent", "run_hosted")),
+        await message(
+          w.workers().hostedTree("ses_parent", "run_hosted", signal),
+        ),
       ).toContain("not a worker of this run at this host location");
     } finally {
       spy.mock.restore();
@@ -520,12 +531,15 @@ await describe("hosted and remote worker bookkeeping", async () => {
       );
       leaf.state.jobs = [{ id: "job_1" }, { id: "job_2" }];
       const workers = w.workers();
-      const held = await workers.controlHostedWorker({
-        sessionID: "ses_parent",
-        runID: "run_hosted",
-        action: "hold",
-        notice: "Stand down.",
-      });
+      const held = await workers.controlHostedWorker(
+        {
+          sessionID: "ses_parent",
+          runID: "run_hosted",
+          action: "hold",
+          notice: "Stand down.",
+        },
+        signal,
+      );
       expect(held.failures).toEqual([]);
       expect(await w.store.workerHold("ses_parent")).toMatchObject({
         held: true,
@@ -549,11 +563,14 @@ await describe("hosted and remote worker bookkeeping", async () => {
       expect(leaf.state.cancelled).toEqual(["job_1", "job_2"]);
 
       leaf.fail("rpc.controlWorker");
-      const failing = await workers.controlHostedWorker({
-        sessionID: "ses_parent",
-        runID: "run_hosted",
-        action: "hold",
-      });
+      const failing = await workers.controlHostedWorker(
+        {
+          sessionID: "ses_parent",
+          runID: "run_hosted",
+          action: "hold",
+        },
+        signal,
+      );
       expect(failing.failures).toEqual(["ses_leaf: rpc.controlWorker failed"]);
 
       Object.assign(w.ctx.session, {
@@ -561,11 +578,14 @@ await describe("hosted and remote worker bookkeeping", async () => {
           throw new Error("interrupt unavailable");
         }),
       });
-      const rootFailing = await workers.controlHostedWorker({
-        sessionID: "ses_parent",
-        runID: "run_hosted",
-        action: "hold",
-      });
+      const rootFailing = await workers.controlHostedWorker(
+        {
+          sessionID: "ses_parent",
+          runID: "run_hosted",
+          action: "hold",
+        },
+        signal,
+      );
       expect(rootFailing.failures).toContain(
         "ses_parent: interrupt unavailable",
       );
@@ -575,11 +595,14 @@ await describe("hosted and remote worker bookkeeping", async () => {
           throw new Error("listing unavailable");
         }),
       });
-      const treeFailing = await workers.controlHostedWorker({
-        sessionID: "ses_parent",
-        runID: "run_hosted",
-        action: "hold",
-      });
+      const treeFailing = await workers.controlHostedWorker(
+        {
+          sessionID: "ses_parent",
+          runID: "run_hosted",
+          action: "hold",
+        },
+        signal,
+      );
       expect(treeFailing.failures).toContain(
         "ses_parent descendants: listing unavailable",
       );
@@ -609,11 +632,14 @@ await describe("hosted and remote worker bookkeeping", async () => {
       const workers = w.workers();
       await w.store.putWorkerHold("ses_parent", true);
       await w.store.putWorkerHold("ses_local_child", true);
-      const resumed = await workers.controlHostedWorker({
-        sessionID: "ses_parent",
-        runID: "run_hosted",
-        action: "resume",
-      });
+      const resumed = await workers.controlHostedWorker(
+        {
+          sessionID: "ses_parent",
+          runID: "run_hosted",
+          action: "resume",
+        },
+        signal,
+      );
       expect(resumed.failures).toEqual([]);
       expect(await w.store.workerHold("ses_parent")).toEqual({ held: false });
       expect(await w.store.workerHold("ses_local_child")).toEqual({
@@ -623,11 +649,14 @@ await describe("hosted and remote worker bookkeeping", async () => {
 
       await w.store.putWorkerHold("ses_parent", true);
       leaf.state.controlFailures = ["deep: stuck"];
-      const failed = await workers.controlHostedWorker({
-        sessionID: "ses_parent",
-        runID: "run_hosted",
-        action: "resume",
-      });
+      const failed = await workers.controlHostedWorker(
+        {
+          sessionID: "ses_parent",
+          runID: "run_hosted",
+          action: "resume",
+        },
+        signal,
+      );
       expect(failed.failures).toEqual([
         "deep: stuck",
         "restore hold: deep: stuck",
@@ -642,11 +671,14 @@ await describe("hosted and remote worker bookkeeping", async () => {
 
       leaf.state.controlFailures = [];
       leaf.fail("rpc.controlWorker");
-      const rejected = await workers.controlHostedWorker({
-        sessionID: "ses_parent",
-        runID: "run_hosted",
-        action: "resume",
-      });
+      const rejected = await workers.controlHostedWorker(
+        {
+          sessionID: "ses_parent",
+          runID: "run_hosted",
+          action: "resume",
+        },
+        signal,
+      );
       expect(rejected.failures[0]).toBe("ses_leaf: rpc.controlWorker failed");
       expect(
         rejected.failures.some((failure) =>
@@ -680,7 +712,7 @@ await describe("hosted and remote worker bookkeeping", async () => {
         },
       ];
       const run = must(await t.w.store.getRun(t.runID));
-      const first = await t.workers.refreshRemoteProgress(run);
+      const first = await t.workers.refreshRemoteProgress(run, signal);
       expect(first.unreachable).toEqual([]);
       expect(first.descendants).toMatchObject([
         { id: "ses_child_remote", host: { name: "box" } },
@@ -690,25 +722,25 @@ await describe("hosted and remote worker bookkeeping", async () => {
         receipts: ["a", "b"],
       });
       const stamp = (await t.record()).updated;
-      await t.workers.refreshRemoteProgress(run);
+      await t.workers.refreshRemoteProgress(run, signal);
       expect((await t.record()).updated).toBe(stamp);
 
       must(t.host.sessions.get(t.sessionID)).metadata = {
         pstack: { parentID: "ses_parent", runID: "run_other" },
       };
-      expect((await t.workers.refreshRemoteProgress(run)).unreachable).toEqual([
-        t.sessionID,
-      ]);
+      expect(
+        (await t.workers.refreshRemoteProgress(run, signal)).unreachable,
+      ).toEqual([t.sessionID]);
       must(t.host.sessions.get(t.sessionID)).metadata = {
         pstack: { parentID: "ses_parent", runID: t.runID },
       };
       must(t.host.sessions.get(t.sessionID)).location = { directory: "/moved" };
-      expect((await t.workers.refreshRemoteProgress(run)).unreachable).toEqual([
-        t.sessionID,
-      ]);
+      expect(
+        (await t.workers.refreshRemoteProgress(run, signal)).unreachable,
+      ).toEqual([t.sessionID]);
 
       await t.setState("removed");
-      expect(await t.workers.refreshRemoteProgress(run)).toEqual({
+      expect(await t.workers.refreshRemoteProgress(run, signal)).toEqual({
         descendants: [],
         unreachable: [],
       });

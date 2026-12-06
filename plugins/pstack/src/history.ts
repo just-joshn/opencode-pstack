@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import { canonicalPath } from "./models.ts";
 import {
+  type CancellableRequest,
   type Ctx,
   getSessionIfFound,
   nonEmptyString,
@@ -25,28 +26,37 @@ const HistoryInput = Schema.Struct({
 
 type Session = Awaited<ReturnType<Ctx["session"]["get"]>>;
 
-async function runOwnerProject(ctx: Ctx, store: RunStore, runID: string) {
+async function runOwnerProject(
+  ctx: Ctx,
+  store: RunStore,
+  runID: string,
+  request: CancellableRequest,
+) {
   const run = await store.getRun(runID);
   if (!run) return undefined;
-  return (await getSessionIfFound(ctx, run.sessionID))?.projectID;
+  return (await getSessionIfFound(ctx, run.sessionID, request))?.projectID;
 }
 
 async function worktreeHistory(
   ctx: Ctx,
   store: RunStore,
   projectID: Session["projectID"],
+  request: CancellableRequest,
 ) {
-  await ctx.worktree.refresh({ projectID });
-  const inventory = await ctx.worktree.list({ projectID });
+  await ctx.worktree.refresh({ projectID }, request);
+  const inventory = await ctx.worktree.list({ projectID }, request);
   const sessions = [];
   let cursor: string | undefined;
   do {
-    const page = await ctx.session.list({
-      project: projectID,
-      archived: false,
-      limit: 100,
-      ...(nonEmptyString(cursor) && { cursor }),
-    });
+    const page = await ctx.session.list(
+      {
+        project: projectID,
+        archived: false,
+        limit: 100,
+        ...(nonEmptyString(cursor) && { cursor }),
+      },
+      request,
+    );
     sessions.push(
       ...page.data.map((session) => ({
         id: session.id,
@@ -62,9 +72,11 @@ async function worktreeHistory(
   const sessionIDs = new Set(sessions.map((session) => session.id));
   const runs = [];
   for (const run of await store.allRuns()) {
+    request.signal.throwIfAborted();
     if (
       sessionIDs.has(run.sessionID) ||
-      (await getSessionIfFound(ctx, run.sessionID))?.projectID === projectID
+      (await getSessionIfFound(ctx, run.sessionID, request))?.projectID ===
+        projectID
     )
       runs.push(run);
   }
@@ -96,13 +108,14 @@ async function scopedHistoryDirectory(
   caller: Session,
   directory: string,
   canonicalDirectory: string,
+  request: CancellableRequest,
 ) {
   if (canonicalDirectory === (await canonicalPath(caller.location.directory)))
     return directory;
 
   const { projectID } = caller;
   const findDirectory = async () => {
-    const inventory = await ctx.worktree.list({ projectID });
+    const inventory = await ctx.worktree.list({ projectID }, request);
     const paths = await Promise.all(
       inventory.map((entry) => canonicalPath(entry.directory)),
     );
@@ -111,7 +124,7 @@ async function scopedHistoryDirectory(
   const existing = await findDirectory();
   if (existing !== undefined) return existing;
 
-  await ctx.worktree.refresh({ projectID });
+  await ctx.worktree.refresh({ projectID }, request);
   const refreshed = await findDirectory();
   if (refreshed === undefined)
     throw new Error(
@@ -126,8 +139,9 @@ async function localHistoryContext(
   caller: Session,
   sessionID: string,
   canonicalDirectory: string,
+  request: CancellableRequest,
 ) {
-  const run = await store.runForSession(ctx, caller.id);
+  const run = await store.runForSession(ctx, caller.id, request);
   const worker =
     (run ? await store.getWorker(run.id, sessionID) : undefined) ??
     (await store.workerForSession(sessionID));
@@ -135,8 +149,9 @@ async function localHistoryContext(
     worker !== undefined &&
     (worker.parentID === caller.id ||
       (run?.sessionID === caller.id && worker.runID === run.id) ||
-      (await runOwnerProject(ctx, store, worker.runID)) === caller.projectID);
-  const session = await ctx.session.get({ sessionID });
+      (await runOwnerProject(ctx, store, worker.runID, request)) ===
+        caller.projectID);
+  const session = await ctx.session.get({ sessionID }, request);
   const related = session.parentID === caller.id || recorded;
   const sameDir =
     (await canonicalPath(session.location.directory)) === canonicalDirectory;
@@ -147,7 +162,7 @@ async function localHistoryContext(
     throw new Error(
       "The session is outside the calling project's requested directory and recorded workers.",
     );
-  return ctx.session.context({ sessionID: session.id });
+  return ctx.session.context({ sessionID: session.id }, request);
 }
 
 export function registerHistoryTool(
@@ -165,7 +180,12 @@ export function registerHistoryTool(
       input: HistoryInput,
       options: { namespace: "pstack", codemode: false },
       execute: async (input, context) => {
-        const caller = await ctx.session.get({ sessionID: context.sessionID });
+        const { signal } = context;
+        const request = { signal };
+        const caller = await ctx.session.get(
+          { sessionID: context.sessionID },
+          request,
+        );
         const projectID = caller.projectID;
         const directory = input.directory ?? caller.location.directory;
         await ctx.permission.assert({
@@ -180,10 +200,11 @@ export function registerHistoryTool(
           resources: [directory],
           save: [directory],
         });
+        signal.throwIfAborted();
         if (input.action === "worktrees") {
           return {
             content: JSON.stringify(
-              await worktreeHistory(ctx, store, projectID),
+              await worktreeHistory(ctx, store, projectID, request),
             ),
           };
         }
@@ -194,7 +215,8 @@ export function registerHistoryTool(
         if (worker?.host) {
           if (
             worker.parentID !== caller.id &&
-            (await runOwnerProject(ctx, store, worker.runID)) !== projectID
+            (await runOwnerProject(ctx, store, worker.runID, request)) !==
+              projectID
           )
             throw new Error(
               "The host session was not recorded by this project.",
@@ -205,7 +227,9 @@ export function registerHistoryTool(
           )
             throw new Error("The host worker is at a different directory.");
           return {
-            content: JSON.stringify(await workers.remoteContext(worker)),
+            content: JSON.stringify(
+              await workers.remoteContext(worker, request),
+            ),
           };
         }
         const canonicalDirectory = await canonicalPath(directory);
@@ -214,15 +238,19 @@ export function registerHistoryTool(
           caller,
           directory,
           canonicalDirectory,
+          request,
         );
         if (input.action === "list") {
-          const page = await ctx.session.list({
-            project: projectID,
-            directory: scopedDirectory,
-            order: "desc",
-            limit: 50,
-            ...(nonEmptyString(input.search) && { search: input.search }),
-          });
+          const page = await ctx.session.list(
+            {
+              project: projectID,
+              directory: scopedDirectory,
+              order: "desc",
+              limit: 50,
+              ...(nonEmptyString(input.search) && { search: input.search }),
+            },
+            request,
+          );
           return {
             content: JSON.stringify({
               data: page.data.filter(
@@ -243,6 +271,7 @@ export function registerHistoryTool(
               caller,
               input.sessionID,
               canonicalDirectory,
+              request,
             ),
           ),
         };

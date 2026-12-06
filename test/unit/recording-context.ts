@@ -1,6 +1,7 @@
 import type { ToolContext } from "@opencode/plugin/promise/tool";
 import type { Ctx } from "../../plugins/pstack/src/run-state.ts";
 import { MemoryStorage } from "./fakes.ts";
+import { stub } from "./strict.ts";
 
 export interface HarnessSession {
   readonly id: string;
@@ -38,9 +39,6 @@ const hasKeys = (value: unknown, keys: readonly string[]) =>
 const isCtx = (value: unknown): value is Ctx =>
   hasKeys(value, ["storage", "session", "permission", "tool"]);
 
-const isToolContext = (value: unknown): value is ToolContext =>
-  hasKeys(value, ["sessionID", "agent", "messageID", "id", "abort"]);
-
 const isExecute = <Input>(value: unknown): value is ToolExecute<Input> =>
   typeof value === "function";
 
@@ -49,18 +47,14 @@ export function asCtx(value: unknown): Ctx {
   return value;
 }
 
-export function toolContext(sessionID: string): ToolContext {
-  const context: unknown = {
-    sessionID,
-    agent: "general",
-    messageID: "msg_1",
-    id: "call_1",
-    abort: new AbortController().signal,
-  };
-  if (!isToolContext(context))
-    throw new Error("The fake tool context is incomplete.");
-  return context;
-}
+export const toolContext = (
+  sessionID: string,
+  signal = new AbortController().signal,
+): ToolContext =>
+  stub<ToolContext>(
+    { sessionID, agent: "general", messageID: "msg_1", id: "call_1", signal },
+    ["sessionID", "agent", "messageID", "id", "signal"],
+  );
 
 export const sessionNotFound = (sessionID: string) =>
   Object.assign(new Error(`Session not found: ${sessionID}`), {

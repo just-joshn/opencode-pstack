@@ -287,21 +287,24 @@ function parseRoleJSON(text: string, file: string): RoleFile {
   );
 }
 
-const readIfPresent = (file: string) =>
-  readFile(file, "utf8").catch((error: unknown) => {
+const readIfPresent = (file: string, signal?: AbortSignal) =>
+  readFile(file, { encoding: "utf8", signal }).catch((error: unknown) => {
     if (isRecord(error) && error["code"] === "ENOENT") return undefined;
     throw error;
   });
 
-export async function readRoleFile(file = roleFilePath()): Promise<RoleFile> {
-  const text = await readIfPresent(file);
+export async function readRoleFile(
+  file = roleFilePath(),
+  signal?: AbortSignal,
+): Promise<RoleFile> {
+  const text = await readIfPresent(file, signal);
   if (text !== undefined) return parseRoleFile(text, file);
   if (
     path.basename(file) === "models.json" &&
     path.basename(path.dirname(file)) === "pstack"
   ) {
     const legacy = path.resolve(path.dirname(file), "..", "pstack-models.md");
-    const previous = await readIfPresent(legacy);
+    const previous = await readIfPresent(legacy, signal);
     if (previous !== undefined) return parseRoleFile(previous, legacy);
   }
   return parseRoleFile("", file, false);
@@ -320,7 +323,12 @@ export function renderRoleFile(
   return `${JSON.stringify({ defaults: DEFAULTS_VERSION, budget, roles: ordered }, null, 2)}\n`;
 }
 
-export async function writeRoleFile(file: string, text: string) {
+export async function writeRoleFile(
+  file: string,
+  text: string,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
   const directory = path.dirname(file);
   await mkdir(directory, { recursive: true });
   const existing = await lstat(file).catch((error: unknown) => {
@@ -338,7 +346,8 @@ export async function writeRoleFile(file: string, text: string) {
     `.pstack-models.${String(process.pid)}.${randomUUID()}.tmp`,
   );
   try {
-    await writeFile(temporary, text, { flag: "wx", mode: 0o644 });
+    await writeFile(temporary, text, { flag: "wx", mode: 0o644, signal });
+    signal.throwIfAborted();
     await rename(temporary, file);
   } catch (error) {
     await rm(temporary, { force: true });
@@ -1140,7 +1149,10 @@ export async function requireTodo(ctx: Ctx) {
 
 export interface ModelsHooks {
   readonly written: () => Promise<void>;
-  readonly notes?: (sessionID: string) => Promise<readonly string[]>;
+  readonly notes?: (
+    sessionID: string,
+    signal: AbortSignal,
+  ) => Promise<readonly string[]>;
 }
 
 function describeModel(model: CatalogModel, catalog: readonly CatalogModel[]) {
@@ -1165,8 +1177,8 @@ function describeModel(model: CatalogModel, catalog: readonly CatalogModel[]) {
   ].join("");
 }
 
-const loadCatalog = async (ctx: Ctx) =>
-  catalogFrom((await ctx.model.list()).data);
+const loadCatalog = async (ctx: Ctx, signal: AbortSignal) =>
+  catalogFrom((await ctx.model.list(undefined, { signal })).data);
 
 async function detectModels(
   ctx: Ctx,
@@ -1174,9 +1186,9 @@ async function detectModels(
   hooks: ModelsHooks,
 ) {
   const [models, tools, notes] = await Promise.all([
-    loadCatalog(ctx),
+    loadCatalog(ctx, context.signal),
     ctx.tool.list(),
-    hooks.notes?.(context.sessionID) ?? [],
+    hooks.notes?.(context.sessionID, context.signal) ?? [],
   ]);
   const ids = new Set(tools.map((tool) => tool.id));
   const missing = FEATURES.filter(([id]) => !ids.has(id));
@@ -1257,9 +1269,12 @@ function describeRole(
 
 async function readModels(ctx: Ctx, context: ToolContext, file: string) {
   const [roleFile, models, caller] = await Promise.all([
-    readRoleFile(file),
-    loadCatalog(ctx),
-    ctx.session.get({ sessionID: context.sessionID }),
+    readRoleFile(file, context.signal),
+    loadCatalog(ctx, context.signal),
+    ctx.session.get(
+      { sessionID: context.sessionID },
+      { signal: context.signal },
+    ),
   ]);
   const parent = caller.model
     ? refOf(
@@ -1306,7 +1321,7 @@ async function writeModels(
       splitEntries(value),
     ]),
   );
-  const problems = validateRoles(roles, await loadCatalog(ctx));
+  const problems = validateRoles(roles, await loadCatalog(ctx, context.signal));
   if (problems.length > 0)
     throw new Error(
       ["The role file was not written:", ...problems.map(problemLine)].join(
@@ -1315,7 +1330,7 @@ async function writeModels(
     );
   await assertRoleFileEdit(ctx, context, file);
   const text = renderRoleFile(input.budget, roles);
-  await writeRoleFile(file, text);
+  await writeRoleFile(file, text, context.signal);
   await hooks.written();
   return {
     content: `Wrote ${file}:\n\n${text}\nIt applies from the next spawn, in new and running sessions.`,
@@ -1325,6 +1340,7 @@ async function writeModels(
 
 export function registerModelsTool(ctx: Ctx, hooks: ModelsHooks) {
   const execute = (input: ModelsInput, context: ToolContext) => {
+    context.signal.throwIfAborted();
     if (input.action === "detect") return detectModels(ctx, context, hooks);
     const file = roleFilePath();
     return input.action === "read"

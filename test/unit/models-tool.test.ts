@@ -33,6 +33,8 @@ import type { Ctx } from "../../plugins/pstack/src/run-state.ts";
 import { MODEL_EFFORTS as LADDER, modelInfo as info } from "./fakes.ts";
 import { asRecord, errorMessage, io, must, stub } from "./strict.ts";
 
+const signal = new AbortController().signal;
+
 const temporary = async () =>
   realpath(await mkdtemp(path.join(tmpdir(), "oc-pstack-models-tool-")));
 
@@ -73,6 +75,7 @@ async function modelsTool(options: {
   readonly notes?: readonly string[];
   readonly denyExternal?: boolean;
 }) {
+  const controller = new AbortController();
   const assertions: Assertion[] = [];
   const written: number[] = [];
   let execute:
@@ -142,12 +145,14 @@ async function modelsTool(options: {
       agent: "build",
       messageID: "msg_1",
       id: "call_1",
+      signal: controller.signal,
     },
-    ["sessionID", "agent", "messageID", "id"],
+    ["sessionID", "agent", "messageID", "id", "signal"],
   );
   return {
     assertions,
     written,
+    controller,
     run: (input: Record<string, unknown>) => must(execute)(input, context),
     ctx,
   };
@@ -320,14 +325,14 @@ await test("writing the role file creates its directory, leaves no temporary fil
   const root = await temporary();
   try {
     const file = path.join(root, "nested", "pstack", "models.json");
-    await writeRoleFile(file, "first\n");
-    await writeRoleFile(file, "second\n");
+    await writeRoleFile(file, "first\n", signal);
+    await writeRoleFile(file, "second\n", signal);
     expect(await readFile(file, "utf8")).toBe("second\n");
     expect(await readdir(path.dirname(file))).toEqual(["models.json"]);
 
     const folder = path.join(root, "folder");
     await mkdir(folder);
-    await expect(writeRoleFile(folder, "x")).rejects.toThrow(
+    await expect(writeRoleFile(folder, "x", signal)).rejects.toThrow(
       "is not a regular file",
     );
 
@@ -336,7 +341,7 @@ await test("writing the role file creates its directory, leaves no temporary fil
     await chmod(locked, 0o555);
     try {
       await expect(
-        writeRoleFile(path.join(locked, "models.json"), "x"),
+        writeRoleFile(path.join(locked, "models.json"), "x", signal),
       ).rejects.toThrow();
     } finally {
       await chmod(locked, 0o755);
@@ -546,7 +551,9 @@ await test("read shows each role's value and what it resolves to, flags a legacy
   }
 });
 
-await test("write validates every role, then writes models.json inside the project after one edit permission check", async () => {
+await test("write validates roles, saves after edit approval, and preserves the file on cancellation", async ({
+  mock,
+}) => {
   const root = await temporary();
   try {
     const configDir = path.join(root, ".opencode");
@@ -613,6 +620,27 @@ await test("write validates every role, then writes models.json inside the proje
         expect(storedRoles["bug-fix"]).toBe(
           "anthropic/claude-opus-5-5-fast#xhigh",
         );
+
+        const cancelled = await modelsTool({
+          directory: root,
+          projectDirectory: root,
+          models: FULL_CATALOG,
+        });
+        mock.method(
+          cancelled.ctx.permission,
+          "assert",
+          io(cancelled.controller.abort.bind(cancelled.controller, undefined)),
+        );
+        const before = await readFile(file, "utf8");
+        await expect(
+          cancelled.run({
+            action: "write",
+            budget: "small",
+            roles: VALID_ROLES,
+          }),
+        ).rejects.toHaveProperty("name", "AbortError");
+        expect(await readFile(file, "utf8")).toBe(before);
+        expect(cancelled.written).toEqual([]);
       },
     );
   } finally {

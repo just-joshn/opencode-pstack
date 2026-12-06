@@ -24,6 +24,7 @@ import {
   PACKAGE_ROOT,
   promptAndReadToolCalls,
   promptAndWait,
+  REPO_ROOT,
   run,
   type Server,
   startServer,
@@ -166,17 +167,45 @@ await describe("package", async () => {
             "utf8",
           ),
         );
-        if (
-          typeof manifest !== "object" ||
-          manifest === null ||
-          !("version" in manifest) ||
-          typeof manifest.version !== "string"
-        )
-          throw new Error(`${name} has no string version`);
-        expect(manifest.version).toBe(version);
+        expect(manifest).toHaveProperty("version", version);
       }
       expect(await run("opencode", ["--version"], work, env())).toContain(
         "2.4.3",
+      );
+    },
+  );
+
+  await test(
+    "TypeScript recognizes the installed RPC methods without allowJs",
+    { timeout: 60_000 },
+    async () => {
+      const app = path.join(work, "app");
+      await writeFile(
+        path.join(app, "consumer.mts"),
+        `
+          import { OpenCode } from "@opencode/client";
+          import { PstackRpc } from "@justjoshn/opencode-pstack/rpc";
+          const rpc = OpenCode.make({ baseUrl: "http://127.0.0.1:4096" }).rpc(PstackRpc);
+          const identity: unknown = await rpc.identity({});
+          // @ts-expect-error The installed contract exposes only declared methods.
+          await rpc.undefinedMethod({});
+        `,
+      );
+      await run(
+        process.execPath,
+        [
+          path.join(REPO_ROOT, "node_modules", "typescript", "bin", "tsc"),
+          "--ignoreConfig",
+          "--strict",
+          "--noEmit",
+          "--target",
+          "es2025",
+          "--module",
+          "nodenext",
+          "consumer.mts",
+        ],
+        app,
+        env(),
       );
     },
   );
@@ -235,6 +264,43 @@ await describe("package", async () => {
       if (typeof value !== "string")
         throw new Error("the mode entry is not text");
       expect(value).toContain("load the `poteto-mode` skill by ID");
+
+      const rpcResult = await run(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `
+            import assert from "node:assert/strict";
+            import { OpenCode } from "@opencode/client";
+            import { PstackRpc, release } from "@justjoshn/opencode-pstack/rpc";
+
+            const client = OpenCode.make({
+              baseUrl: process.env.TEST_SERVER_URL,
+              headers: { authorization: process.env.TEST_SERVER_AUTH },
+            });
+            const rpc = client.rpc(PstackRpc);
+            const at = { location: { directory: process.env.TEST_DIRECTORY } };
+            const identity = await rpc.identity({}, at);
+            assert.equal(identity.version, release.version);
+            assert.equal(identity.upstream, release.upstream);
+            assert.equal(identity.workerProtocol, release.workerProtocol);
+            const status = await rpc.status({ sessionID: process.env.TEST_SESSION_ID }, at);
+            assert.equal(status.mode.mode, "persistent");
+            await assert.rejects(rpc.status({}, at), { type: "rpc.invalid_input" });
+            console.log("Installed RPC verified");
+          `,
+        ],
+        path.join(work, "app"),
+        {
+          ...env(),
+          TEST_SERVER_URL: running.baseUrl,
+          TEST_SERVER_AUTH: `Basic ${btoa(`opencode:${running.password}`)}`,
+          TEST_DIRECTORY: running.project,
+          TEST_SESSION_ID: session.id,
+        },
+      );
+      expect(rpcResult).toBe("Installed RPC verified");
     },
   );
 
