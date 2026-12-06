@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.5 - 2026-12-05
+
+### Development
+
+- Start the longest integration test suite first so it overlaps more of the shorter suites on runners with limited test slots.
+- Check watch activation in the creation response and expiry in the live state so a delayed read does not fail the expiry test.
+
 ## 0.3.4 - 2026-12-05
 
 ### Development

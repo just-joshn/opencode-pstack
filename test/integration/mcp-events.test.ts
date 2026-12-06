@@ -348,7 +348,14 @@ await describe("mcp-events", async () => {
         })
       ).find((automation) => automation.name === "short watch");
       if (watch === undefined) throw new Error("expected the watch");
-      expect(watch.status).toBe("active");
+      const results = (await toolCalls(server, session.id, "execute")).map(
+        resultText,
+      );
+      expect(results).toHaveLength(1);
+      expect(JSON.parse(results.join(""))).toMatchObject({
+        id: watch.id,
+        status: "active",
+      });
       const done = await eventually(async () => {
         const current = await server.client.experimental.automation.get({
           automationID: watch.id,
