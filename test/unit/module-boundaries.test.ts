@@ -15,10 +15,15 @@ const dependencies: ReadonlyMap<string, readonly string[]> = new Map([
   ["src/rpc.js", ["package.json", "src/rpc-schema.json"]],
   ["src/values.ts", []],
   ["src/paths.ts", ["src/values.ts"]],
+  ["src/forge.ts", ["src/values.ts"]],
+  ["src/tui-status.ts", ["src/values.ts"]],
   ["src/host-session.ts", []],
   ["src/webhooks.ts", ["src/host-session.ts"]],
   ["src/models.ts", ["src/host-session.ts", "src/paths.ts", "src/values.ts"]],
-  ["src/run-state.ts", ["src/host-session.ts", "src/rpc.js", "src/values.ts"]],
+  [
+    "src/run-state.ts",
+    ["src/forge.ts", "src/host-session.ts", "src/rpc.js", "src/values.ts"],
+  ],
   [
     "src/authorization.ts",
     [
@@ -70,6 +75,8 @@ const dependencies: ReadonlyMap<string, readonly string[]> = new Map([
       "src/workers.ts",
     ],
   ],
+  ["tui.ts", ["src/rpc.js", "src/tui-status.ts", "src/values.ts"]],
+  ["gui.ts", ["src/rpc.js", "src/tui-status.ts", "src/values.ts"]],
   [
     "index.ts",
     [
@@ -130,7 +137,9 @@ await test("plugin modules use only declared interfaces in dependency order", as
   assert.deepEqual(
     [
       "index.ts",
+      "gui.ts",
       "package.json",
+      "tui.ts",
       ...sources
         .filter((entry) => entry.isFile())
         .map((entry) =>
@@ -155,6 +164,7 @@ await test("plugin modules use only declared interfaces in dependency order", as
     if (!name.endsWith(".json")) {
       const source = await readFile(path.join(PACKAGE_ROOT, name), "utf8");
       for (const specifier of imports(name, source)) {
+        if (name === "gui.ts" && specifier === "solid-js") continue;
         assert(
           specifier !== "node:module",
           `${name}: use ESM imports without a custom loader`,

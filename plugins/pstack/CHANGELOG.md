@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Open `/pstack-status` in the terminal to inspect the current run, workers, pending approvals, and verdicts.
+- Open **Show pstack status** in OpenCode Desktop for the read-only side panel.
+- Require a designated verifier's completed check at the expected head when a run opts into verification. Use the guarded GitHub merge action to require a posted review, operator approval, and the verified head.
+
+### Fixed
+
+- Keep the current run when you queue a `/poteto-mode <task>`. Switch runs when OpenCode delivers the task.
+- Share run write serialization across plugin instances in the same OpenCode server.
+- Recover missed hosted worker reports after a restart and remove worktrees left by an interrupted spawn.
+
 ## 0.4.0 - 2026-12-05
 
 ### Changed

@@ -10,8 +10,8 @@ pstack targets. The integration suite also passed on 2.4.5 with the assertion fo
 | [Build on OpenCode](https://opencode.ai/docs/build/)        | pstack extends OpenCode as a plugin. It does not embed an OpenCode server or implement a separate client application.                                                                                                                                                                                          |
 | [Building plugins](https://opencode.ai/docs/build/plugins/) | `package.json` uses `@opencode/plugin` and exports the server entrypoint as `.` and the standalone contract as `./rpc`. The install examples use `plugins` in `opencode.json(c)`. The integration suite installs the npm tarball before loading it.                                                            |
 | [Server](https://opencode.ai/docs/build/plugins/server/)    | The default export uses `Plugin.define`. `setup` reads options and location metadata, registers synchronous transforms and runtime hooks, uses scoped storage, and aborts its server event subscription on unload. History, model setup, and run status pass the tool's cancellation signal to their requests. |
-| [TUI](https://opencode.ai/docs/build/plugins/cli/)          | Not applicable. pstack registers slash commands through the server API and has no `./tui` export.                                                                                                                                                                                                              |
-| [GUI](https://opencode.ai/docs/build/plugins/gui/)          | Not applicable. The package has no `./gui-experimental` export.                                                                                                                                                                                                                                                |
+| [TUI](https://opencode.ai/docs/build/plugins/cli/)          | The package's `./tui` export adds the read-only `/pstack-status` dialog.                                                                                                                                                                                                                                       |
+| [GUI](https://opencode.ai/docs/build/plugins/gui/)          | The `./gui-experimental` export adds a read-only Desktop status panel. A private 2.4.3 managed server serves the installed bundle; a test window renders it through the real status RPC. The Electron window was unavailable.                                                                                  |
 | [Plugin RPC](https://opencode.ai/docs/build/plugins/rpc/)   | `./rpc` exports a contract built with `Rpc.define`, JSON Schema inputs and outputs, and `events: {}`. `setup` registers the handlers. The installed-package tests verify a Node consumer can call `identity` and `status`, OpenCode rejects invalid input, and TypeScript recognizes the declared methods.     |
 
 The six guides do not cover every API pstack uses. The pinned plugin SDK exposes `experimental.idle` and
@@ -149,6 +149,47 @@ manifests, upstream's Claude Code adapter, Team Kit's always-applied rules, and 
 does not use. pstack uses only Team Kit's `control-ui`, `control-cli` and `deslop`, and they ship verbatim apart from
 their swaps. The package adds one skill of its own, `create-skill`, in place of Cursor's built-in.
 
+### Behavior ledger
+
+The reviewed OpenCode baseline is `e776d94fb39b16a4983da04d403746681ffb31c1` on OpenCode 2.4.3, against
+[the pinned Cursor source](../../upstream/revisions.json). An installed-host result can use a scripted model. It does
+not count as a live-provider, forge, or UI result. The historical runs below retain their own results.
+
+| Required behavior                                                                          | Pinned source                                                                                                                                                                                                    | Evidence at the baseline                                                                                                                                                                                                        |
+| ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Invoke a skill explicitly, or enter and exit persistent mode                               | [Mode and skill invocation](../../upstream/snapshot/pstack/README.md#L94)                                                                                                                                        | Installed host. [Mode tests](../../test/integration/plugin.test.ts) cover one-task, persistent, parent/fork, and compaction behavior. Queued tasks replacing an active run before delivery is a known failure at this baseline. |
+| Register the shipped catalog, manual commands, and default role table                      | [Setup](../../upstream/snapshot/pstack/skills/setup-pstack/SKILL.md)                                                                                                                                             | [Package tests](../../test/unit/package.test.ts) check the role table and command coverage. [Installed-package tests](../../test/integration/package.test.ts) load the packed plugin.                                           |
+| Place verifiers independently at the right ref and head                                    | [Shipping step 1](../../upstream/snapshot/pstack/skills/poteto-mode/playbooks/shipping.md#L5)                                                                                                                    | Installed host. [Worker tests](../../test/integration/00-workers.test.ts) read back the host, checkout, ref, and SHA. [Feature tests](../../test/integration/features.test.ts) verify missing required hosts block placement.   |
+| Continue an approved unattended run and stop the wake on completion or hold                | [Autonomous run steps 1 and 2](../../upstream/snapshot/pstack/skills/poteto-mode/playbooks/autonomous-run.md#L3)                                                                                                 | Installed host. [Continuation tests](../../test/integration/continuation.test.ts) drive real timers. Live model adherence remains open.                                                                                         |
+| Require independent PR verdicts, apply the patch rule, and land only verified heads        | [Shipping](../../upstream/snapshot/pstack/skills/poteto-mode/playbooks/shipping.md)                                                                                                                              | Partial. [Historical forge runs](#earlier-test-environment) cover bottom-up landing and watcher behavior. They do not cover patch drift at merge admission, and some autopilot runs missed posted verdicts.                     |
+| Hand off a verified stack without merging, and stop all writes on hold                     | [Autopilot-stack](../../upstream/snapshot/pstack/skills/poteto-mode/playbooks/autopilot-stack.md) and [Autopilot-full step 7](../../upstream/snapshot/pstack/skills/poteto-mode/playbooks/autopilot-full.md#L23) | Partial. Historical stack runs stopped without merging. [Tool tests](../../test/integration/tools.test.ts) verify held workers cannot edit or create an automation. A disconnected host needs separate verification.            |
+| Use the configured model tiers and an independent vendor for the Arena cross-judge         | [Arena](../../upstream/snapshot/pstack/skills/arena/SKILL.md)                                                                                                                                                    | Partial. [Provider-wire tests](../../test/integration/provider-wire.test.ts) check the OpenCode request. Live paid tiers and a positive cross-vendor judge remain open.                                                         |
+| Enable Benny deliberately, trust only the configured triage identity, and open drafts only | [Benny automation intent](../../upstream/snapshot/pstack/automations/benny/FOR_AGENTS.md)                                                                                                                        | Partial. The historical fixture uses a local Slack stand-in and a disposable tracker. Real Slack thread writes, media, and draft-only enforcement remain open.                                                                  |
+
+### Verification of the hardening changes
+
+These results describe the OpenCode 2.4.3 implementation after the baseline above.
+
+| Behavior                 | Evidence and remaining limits                                                                                                                                                                                                                                                                                                                                                         |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Queue activation         | [Native inbox tests](../../test/integration/queued-mode.test.ts) cover pending approval, cancellation, delivery, and restart. The plugin records the inbox ID before submitting the prompt.                                                                                                                                                                                           |
+| Run write authority      | [Two location instances](../../test/integration/run-write-authority.test.ts) share a single write queue in the server process. Concurrent unguarded updates both land; only one of two decisions made at the same revision can land. There is no cross-server compare-and-set.                                                                                                        |
+| Independent completion   | [Local tests](../../test/integration/tools.test.ts) require the designated verifier's own shell receipt for the pinned head and command and refuse a dirty checkout. [Separate-server tests](../../test/integration/remote-recovery.test.ts) retrieve a hosted receipt after an owner restart. These tests prove the receipt mechanism, with scripted models and repository fixtures. |
+| Guarded merge            | [Merge contract](../../test/integration/merge-gate.test.ts): verified publication and readback, an operator grant, and a conditional write at the exact head. The test uses a local `gh` stand-in. GitHub's base check is a preflight read; GitHub enforces the expected head on the write. Origin and queues requiring a separate admission path remain blocked.                     |
+| Hold and remote recovery | [Remote recovery tests](../../test/integration/remote-recovery.test.ts) replay completed work once after a restart or location eviction and report an unreachable worker's hold as unconfirmed.                                                                                                                                                                                       |
+| Native wake              | [Continuation and MCP event tests](../../test/integration/continuation.test.ts) correlate the recorded automation ID with delivered prompt metadata and disarm. Connector approval and event delivery use [OpenCode's native watch](../../test/integration/mcp-events.test.ts).                                                                                                       |
+| Terminal status          | The packed plugin opened `/pstack-status` in the real TUI attached to a separate server. Approval and verdict changes refreshed the open dialog; moving to a location without pstack cleared the previous run.                                                                                                                                                                        |
+| Benny                    | The private [MCP event test](../../test/integration/mcp-events.test.ts) confirms Benny's watch cannot be installed without a Slack push connector. This run's Benny scenario was blocked at its disposable-repository preflight. The historical Slack stand-in results below do not establish production Slack, tracker, or deployment behavior.                                      |
+
+The [Desktop status test](../../test/integration/gui-status.test.ts) renders the served bundle against a real
+OpenCode 2.4.3 managed server using a test window. No pinned Desktop app was installed, so Electron loading,
+appearance, and live refresh remain unverified.
+
+The [spawn crash test](../../test/integration/spawn-crash.test.ts) kills an isolated server after it records a
+pending worker and before it creates a native child session. On restart the worker reads as removed and Git no
+longer lists its worktree. A [denied review](../../test/integration/merge-gate.test.ts) leaves the new FAIL in force,
+so the earlier passing receipt cannot authorize a merge.
+
 ### Native interface contract
 
 | Cursor mechanism                         | OpenCode mechanism                                                                                                                                                                                               |
@@ -255,25 +296,28 @@ The default playbook selection is the 25 MVP scenarios; Benny remains separately
   the same OS account are not isolated from one another by the plugin. A provisioned host needs separate process
   and credential boundaries for work that crosses trust levels. Forge and deployment credentials must enforce their
   own limits on merge, force-push, deployment and protected branches.
+- **Held workers:** The tool hook blocks known write tools that do not request a permission, including worktree and
+  automation creation. The [authorization tests](../../test/unit/authorization.test.ts) cover the blocked tool list.
+  The [live tool tests](../../test/integration/tools.test.ts) check that a held worker creates no automation and
+  writes no file. The historical authorization row below predates this check.
 - **Unattended recovery:** Native turns are interrupted with `resume: false`. A separately launched local
   background process may outlive the turn and must be accounted for by its control adapter or process isolation.
   A host that cannot confirm the stop is reported; the two-server tests did not simulate an unreachable
   production worker or inject a crash at every spawn step. A lost worker is replaced from published evidence.
 - **Session lifecycle:** An `/undo` that removes a `/poteto-mode <task>` message does not end its run; the run stays
-  open until it completes or is stopped. A `/poteto-mode <task>` sent with `queue` delivery closes the session's
-  previous run and opens its own when the command runs, not when OpenCode delivers the queued task; only the new
-  run's compaction pointer waits for delivery. After native compaction, whose opening messages are the provider's
-  replayed window, the pointer's position is untested with a real provider.
+  open until it completes or is stopped. A `/poteto-mode <task>` sent with `queue` delivery leaves the current run
+  active until OpenCode delivers it. After native compaction, whose opening messages are the provider's replayed
+  window, the pointer's position is untested with a real provider.
 - **Idle locations:** OpenCode unloads a location after `experimental.location_idle_timeout`, 60 minutes by default,
   without session activity. Running sessions and background jobs keep it loaded; a worker on a remote host does not.
   Unloading the parent's location can pause the relay of that worker's results until a location with pstack loads
   again, so raise the timeout, or set it to `false`, for long remote runs.
 - **Warming:** OpenCode warms only top-level sessions. Independent and host workers have no parent session, so they
   are warmed when warming is on; linked workers are not.
-- **Approvals:** pstack's commands approve a skill by its ID, as the [Skills][oc-skills] page describes. For a skill an
-  MCP server provides, the native `skill` tool also checks its version, so an "always" approval given through a pstack
-  command is not asked again when that version changes. With an `ask` rule for `subagent`, a placed spawn asks twice:
-  pstack checks before it creates the checkout, and the native tool checks again.
+- **Approvals:** pstack's commands approve bundled skill IDs. OpenCode 2.4.3 gives MCP skills server-qualified IDs and
+  checks their versions through its native `skill` tool. The shipped pstack commands do not select those IDs.
+  With an `ask` rule for `subagent`, a placed spawn asks twice. pstack checks before it creates the checkout, and the
+  native tool checks again.
 - **Benny:** The marker check operates on the configured adapter's authenticated response. It does not authenticate
   Slack independently or give a worker credentials. Slack thread writes, tracker writes, existing-fix verification,
   UI media and draft-only forge policy still need the production integration checks described in the pack.

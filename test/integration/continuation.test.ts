@@ -350,6 +350,13 @@ await describe("continuation", async () => {
       if (duplicate === undefined) throw new Error("expected a duplicate call");
       expect(resultText(duplicate)).toContain("already has an armed timer");
       const auto = String(created?.state.metadata?.["automationID"]);
+      const snapshot = await pstackStatus(server, owner.id);
+      expect(snapshot.automations).toMatchObject([
+        { id: auto, state: "armed" },
+      ]);
+      expect(
+        await server.client.experimental.automation.get({ automationID: auto }),
+      ).toMatchObject({ id: auto, status: "active" });
       const run = (await requiredRun(owner.id)).id;
       await promptAndWait(
         server,
@@ -373,6 +380,9 @@ await describe("continuation", async () => {
         ),
       );
       expect(delivered.type).toBe("user");
+      expect(delivered).toMatchObject({
+        metadata: { "pstack-wake": { runID: run, automationID: auto } },
+      });
       await promptAndWait(
         server,
         owner.id,

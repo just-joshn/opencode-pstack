@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "skipLibCheck": true
+  },
+  "include": ["plugins/pstack/tui.ts"],
+  "exclude": ["node_modules", "dist"]
+}

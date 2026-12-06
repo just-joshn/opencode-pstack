@@ -191,6 +191,34 @@ await describe("mcp-events", async () => {
     ).toEqual([]);
   });
 
+  await test("without a Slack push connector Benny's report watch cannot be installed", async () => {
+    const session = await server.client.session.create({
+      ...at(server),
+      title: "Benny without Slack",
+    });
+    await promptAnswering(
+      server,
+      session.id,
+      call("execute", {
+        code: `return await tools.automation.create({
+          name: "Benny report watch",
+          trigger: { type: "event", server: "slack", event: "message.created" },
+          action: { type: "prompt", prompt: "REPLY received a report" }
+        })`,
+      }),
+      () => "once",
+    );
+    const [attempt] = await toolCalls(server, session.id, "execute");
+    if (!attempt) throw new Error("Expected an automation tool call.");
+    expect(resultText(attempt)).toMatch(/slack/i);
+    const automations = await server.client.experimental.automation.list({
+      sessionID: session.id,
+    });
+    expect(automations.some(({ name }) => name === "Benny report watch")).toBe(
+      false,
+    );
+  });
+
   await test(
     "a watch the operator approves delivers its events, pauses and resumes, and ends when its pstack run closes",
     { timeout: 120_000 },

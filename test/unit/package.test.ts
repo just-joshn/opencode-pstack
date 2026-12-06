@@ -23,6 +23,7 @@ await test("the package layout, ID and manifest", async () => {
   expect(manifest.name).toBe("@justjoshn/opencode-pstack");
   expect(manifest.license).toBe("MIT");
   expect(manifest.exports["."]).toBe("./index.ts");
+  expect(manifest.exports["./tui"]).toBe("./tui.ts");
   expect(manifest.description).toContain(
     `pstack ${revisions.upstream.components.pstack.version}`,
   );

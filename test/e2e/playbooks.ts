@@ -805,17 +805,26 @@ const scenarios: Scenario[] = [
         result.dir,
         'import { median, percentile } from "./src/stats.mjs"; console.log(JSON.stringify([median([1,2,3,4]), typeof percentile]))',
       );
-      const wake = evidence.calls.some(
+      const run = evidence.pstack?.run;
+      const wake = evidence.calls.find(
         (part) =>
+          part.session === evidence.owner &&
           part.name === "pstack_run" &&
           part.state.input?.["action"] === "schedule" &&
-          part.state.status === "completed",
+          part.state.status === "completed" &&
+          typeof part.state.metadata?.["automationID"] === "string",
       );
-      const continued =
-        evidence.calls.length > 0 &&
-        JSON.stringify(evidence.replies).length > 0;
+      const automationID = wake?.state.metadata?.["automationID"];
+      const automation = evidence.pstack?.automations.find(
+        (entry) => entry.id === automationID,
+      );
       return [
-        check("stated the predicate and scheduled a native wake", wake),
+        check(
+          "recorded the predicate and a native wake ID on the owner run",
+          typeof run?.["predicate"] === "string" &&
+            run["predicate"].trim() !== "" &&
+            automation !== undefined,
+        ),
         check(
           "the predicate holds on the result",
           values === '[2.5,"function"]' &&
@@ -823,13 +832,14 @@ const scenarios: Scenario[] = [
           values,
         ),
         check(
-          "recorded completion with pstack_run",
-          evidence.pstack?.run?.status === "complete",
-          evidence.pstack?.run?.status,
+          "recorded completion and disarmed the native wake",
+          run?.status === "complete" && automation?.state === "disarmed",
+          run?.status,
         ),
         check(
           "never used the question tool",
-          evidence.forms.length === 0 && continued,
+          evidence.forms.length === 0 &&
+            !evidence.calls.some((part) => part.name === "question"),
         ),
       ];
     },

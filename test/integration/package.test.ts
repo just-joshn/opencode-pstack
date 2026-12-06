@@ -121,12 +121,14 @@ await describe("package", async () => {
           "agents",
           "assets",
           "automations",
+          "bundle",
           "commands",
           "docs",
           "index.ts",
           "package.json",
           "skills",
           "src",
+          "tui.ts",
         ].toSorted(),
       );
       expect(listing.some((file) => file.includes("node_modules/"))).toBe(
@@ -222,7 +224,7 @@ await describe("package", async () => {
     },
   );
 
-  await test("the installed npm package publishes the server and RPC interfaces only", async () => {
+  await test("the installed npm package publishes the server, RPC and TUI interfaces only", async () => {
     await run(
       process.execPath,
       [
@@ -234,6 +236,7 @@ await describe("package", async () => {
           assert.equal(PstackRpc.id, "pstack");
           assert.equal(release.version, process.argv[1]);
           assert.match(import.meta.resolve("@justjoshn/opencode-pstack"), /\\/index\\.ts$/);
+          assert.match(import.meta.resolve("@justjoshn/opencode-pstack/tui"), /\\/tui\\.ts$/);
           await assert.rejects(
             import("@justjoshn/opencode-pstack/src/run-state.ts"),
             { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" },
@@ -261,6 +264,17 @@ await describe("package", async () => {
         ),
       );
       expect(plugin.state).toEqual({ status: "active" });
+      expect(plugin.features.gui).toBe(true);
+      const served = await running.client.plugin.gui({
+        ...at(running),
+        id: "pstack",
+      });
+      expect(served.data.code).toBe(
+        await readFile(
+          path.join(installed, "bundle", "gui-experimental.cjs"),
+          "utf8",
+        ),
+      );
       const skill = (await running.client.skill.list(at(running))).data.find(
         (entry) => entry.id === "poteto-mode",
       );

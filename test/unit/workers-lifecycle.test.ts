@@ -12,7 +12,10 @@ import path from "node:path";
 import { OpenCode } from "@opencode/client";
 import type { ToolContext } from "@opencode/plugin/promise/tool";
 import { Effect } from "effect";
-import type { Ctx } from "../../plugins/pstack/src/host-session.ts";
+import {
+  type Ctx,
+  messageID as relayMessageID,
+} from "../../plugins/pstack/src/host-session.ts";
 import { release } from "../../plugins/pstack/src/rpc.js";
 import {
   boot,
@@ -23,7 +26,6 @@ import {
   finishedRound,
   type HostOption,
   isModelRejection,
-  relayMessageID,
   type SpawnInput,
   type TranscriptMessage,
   Workers,

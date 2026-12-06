@@ -613,7 +613,7 @@ await test("verdicts need every field, an independent verifier that is a recorde
   const full = { action: "verdict", ...fields } as const;
 
   expect(await rejection(call("ses_worker", full))).toBe(
-    "The run's owner records independent verdicts from the workers' evidence.",
+    "A verifier records its own verdict. Omit verifier, or name this session.",
   );
   const missing = "verdict needs patch, head, verifier, result and evidence.";
   const incomplete: RunInput[] = [
@@ -677,7 +677,271 @@ await test("verdicts need every field, an independent verifier that is a recorde
     evidence: "tests red",
     sessionID: "ses_owner",
   });
-  expect(verdict?.id.startsWith("0123456789abcdef-")).toBe(true);
+});
+
+const HEAD = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+const MOVED_HEAD = "9".repeat(40);
+const PATCH = "0123456789abcdef0123";
+const CHECK = "node --test";
+const receipt = (extra: Partial<RunInput> = {}): RunInput => ({
+  action: "verdict",
+  patch: PATCH,
+  head: HEAD,
+  result: "PASS",
+  evidence: "check-passed",
+  ...extra,
+});
+
+async function verificationRun(
+  verify: RunInput["verify"] = { head: HEAD, check: CHECK },
+) {
+  const world = await setup({
+    sessions: [
+      { id: "ses_verifier", parentID: "ses_owner" },
+      { id: "ses_second", parentID: "ses_owner" },
+      { id: "ses_author", parentID: "ses_owner" },
+    ],
+  });
+  Object.assign(world.ctx.session, {
+    context: ({ sessionID }: { sessionID: string }) =>
+      Promise.resolve([
+        {
+          type: "assistant",
+          content: [
+            ["check-passed", 0],
+            ["check-failed", 1],
+            ["unrelated-command", 0],
+            ...(sessionID === "ses_second"
+              ? [["another-workers-check", 0]]
+              : []),
+          ].map(([id, exit]) => ({
+            type: "tool",
+            id,
+            name: "shell",
+            state: {
+              status: "completed",
+              input: { command: id === "unrelated-command" ? "true" : CHECK },
+              metadata: {
+                exit,
+                pstackVerifierHead:
+                  sessionID === "ses_second" ? MOVED_HEAD : HEAD,
+              },
+            },
+          })),
+        },
+      ]),
+  });
+  await world.call("ses_owner", { action: "update", verify });
+  for (const [id, sha] of [
+    ["ses_verifier", HEAD],
+    ["ses_second", MOVED_HEAD],
+    ["ses_author", undefined],
+  ] as const)
+    await world.store.putWorker(
+      workerRecord(world.runID, {
+        id,
+        parentID: "ses_owner",
+        ...(sha === undefined ? {} : { verifier: true, sha }),
+      }),
+    );
+  const complete = () =>
+    world.call("ses_owner", { action: "complete", reason: "all checks pass" });
+  return { ...world, complete };
+}
+
+await test("a verifier records its own verdict, and the record says so", async () => {
+  const { call, store, runID } = await verificationRun();
+
+  const result = await call("ses_verifier", receipt());
+
+  expect(result.content).toBe(
+    `Recorded PASS for patch ${PATCH} at ${HEAD} from ses_verifier in run ${runID}.`,
+  );
+  expect(await store.listVerdicts(runID)).toMatchObject([
+    {
+      verifier: "ses_verifier",
+      sessionID: "ses_verifier",
+      origin: "verifier",
+      head: HEAD,
+    },
+  ]);
+  expect((await call("ses_verifier", { action: "status" })).content).toContain(
+    "PASS (recorded by the verifier) for patch",
+  );
+  expect(
+    await rejection(call("ses_verifier", receipt({ verifier: "ses_second" }))),
+  ).toBe(
+    "A verifier records its own verdict. Omit verifier, or name this session.",
+  );
+  expect(await rejection(call("ses_verifier", receipt({ evidence: "" })))).toBe(
+    "verdict needs patch, head, result and evidence.",
+  );
+  expect(await rejection(call("ses_author", receipt()))).toBe(
+    "This worker was not spawned as a verifier.",
+  );
+  for (const evidence of [
+    "another-workers-check",
+    "check-failed",
+    "tests passed",
+  ])
+    expect(
+      await rejection(call("ses_verifier", receipt({ evidence }))),
+    ).toContain("a finished shell check from its own session");
+  expect(
+    await rejection(
+      call("ses_verifier", receipt({ evidence: "unrelated-command" })),
+    ),
+  ).toContain("shell command did not match the required check");
+  expect(
+    await rejection(call("ses_stranger", receipt({ run: runID }))),
+  ).toContain("neither the owner nor a recorded worker");
+  expect(await store.listVerdicts(runID)).toHaveLength(1);
+});
+
+await test("the owner's own record of a verdict never satisfies a required verification", async () => {
+  const { call, complete, store, runID } = await verificationRun();
+  const refusal = `Run ${runID} requires a passing verdict recorded by an independent verifier at ${HEAD}. None is on file.`;
+  expect(await rejection(complete())).toContain(refusal);
+
+  await call("ses_owner", receipt({ verifier: "ses_verifier" }));
+  expect(await rejection(complete())).toContain(refusal);
+
+  await store.putVerdict(runID, {
+    id: "forged",
+    patch: PATCH,
+    head: HEAD,
+    verifier: "ses_verifier",
+    result: "PASS",
+    evidence: "claimed by the owner",
+    sessionID: "ses_owner",
+    origin: "verifier",
+    created: Date.now(),
+  });
+  expect(await rejection(complete())).toContain(refusal);
+  expect((await store.getRun(runID))?.status).toBe("active");
+});
+
+await test("a verifier receipt completes the run only at the required head and patch", async () => {
+  const { call, complete, store, runID } = await verificationRun({
+    head: HEAD,
+    check: CHECK,
+    patch: PATCH,
+  });
+  const other = "f".repeat(40);
+
+  for (const head of [other, HEAD.slice(0, 7)])
+    expect(await rejection(call("ses_verifier", receipt({ head })))).toContain(
+      "full head of its verified checkout",
+    );
+  await call("ses_verifier", receipt({ patch: "someotherpatch" }));
+  expect(await rejection(complete())).toContain(
+    "cover another head, check, or patch",
+  );
+  expect((await store.getRun(runID))?.status).toBe("active");
+
+  await call("ses_verifier", receipt());
+  expect((await complete()).content).toContain("(complete: all checks pass)");
+});
+
+await test("a verifier's latest verdict stands and a moved head makes the old receipt stale", async () => {
+  const { call, complete, store, runID } = await verificationRun();
+  await call("ses_verifier", receipt({ result: "PASS+NOTES" }));
+  await new Promise((resolve) => setTimeout(resolve, 2));
+  await call(
+    "ses_verifier",
+    receipt({ result: "FAIL", evidence: "check-failed" }),
+  );
+  expect(await rejection(complete())).toContain(
+    `a verifier recorded FAIL at ${HEAD}`,
+  );
+
+  await new Promise((resolve) => setTimeout(resolve, 2));
+  await call("ses_verifier", receipt({ result: "PASS+NOTES" }));
+  const moved = MOVED_HEAD;
+  await call("ses_owner", {
+    action: "update",
+    verify: { head: moved, check: CHECK },
+  });
+  expect(await rejection(complete())).toContain(
+    `at ${moved}. 3 verifier verdicts cover another head, check, or patch`,
+  );
+  await call("ses_second", receipt({ head: moved }));
+  expect((await complete()).content).toContain("(complete:");
+  expect((await store.getRun(runID))?.verify?.head).toBe(moved);
+});
+
+await test("an unverified run stays lightweight, and the requirement is typed, owner-set and permanent", async () => {
+  const plain = await setup();
+  expect(
+    (await plain.call("ses_owner", { action: "complete", reason: "done" }))
+      .content,
+  ).toContain("(complete: done)");
+
+  const { call, store, runID } = await verificationRun();
+  for (const head of ["", "main", "abc12", "g".repeat(40), "a".repeat(65)])
+    expect(
+      await rejection(
+        call("ses_owner", { action: "update", verify: { head, check: CHECK } }),
+      ),
+    ).toBe("verify needs a full commit SHA.");
+  expect(
+    await rejection(
+      call("ses_verifier", {
+        action: "update",
+        verify: { head: HEAD, check: CHECK },
+      }),
+    ),
+  ).toBe("Only the run's owner sets its verification.");
+  expect(
+    await rejection(
+      call("ses_owner", {
+        action: "start",
+        verify: { head: "x", check: CHECK },
+      }),
+    ),
+  ).toContain("is still active");
+
+  await call("ses_owner", { action: "update", phase: "verify" });
+  const run = await store.getRun(runID);
+  expect(run?.verify).toEqual({ head: HEAD, check: CHECK });
+  expect((await call("ses_owner", { action: "status" })).content).toContain(
+    `verification required: head ${HEAD}`,
+  );
+});
+
+await test("start can open a run that requires verification, and legacy records without it still load", async () => {
+  const harness = toolHarness({ sessions: [{ id: "ses_owner" }] });
+  const store = new RunStore(harness.storage);
+  await registerRunTool(harness.ctx, store, makeHooks().hooks);
+  const execute = harness.tool<RunInput>();
+  const started = await execute(
+    {
+      action: "start",
+      goal: "g",
+      verify: { head: HEAD, check: CHECK, patch: PATCH },
+    },
+    toolContext("ses_owner"),
+  );
+  const runID = String(started.metadata?.["runID"]);
+  expect((await store.getRun(runID))?.verify).toEqual({
+    head: HEAD,
+    check: CHECK,
+    patch: PATCH,
+  });
+
+  const legacy = await store.createRun("ses_legacy");
+  await store.putVerdict(legacy.id, {
+    id: "old",
+    patch: "p",
+    head: "h",
+    verifier: "ses_v",
+    result: "PASS",
+    evidence: "e",
+    sessionID: "ses_owner",
+    created: 1,
+  });
+  expect((await store.getRun(legacy.id))?.verify).toBeUndefined();
+  expect(await store.listVerdicts(legacy.id)).toMatchObject([{ id: "old" }]);
 });
 
 for (const [action, status] of [

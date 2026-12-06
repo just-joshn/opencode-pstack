@@ -26,6 +26,8 @@
   "type": "module",
   "files": [
     "index.ts",
+    "tui.ts",
+    "bundle/gui-experimental.cjs",
     "src",
     "skills",
     "agents",
@@ -41,7 +43,9 @@
   ],
   "exports": {
     ".": "./index.ts",
-    "./rpc": "./src/rpc.js"
+    "./rpc": "./src/rpc.js",
+    "./tui": "./tui.ts",
+    "./gui-experimental": "./bundle/gui-experimental.cjs"
   },
   "module": "index.ts",
   "dependencies": {

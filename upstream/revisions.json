@@ -1164,6 +1164,8 @@
       "destination": "plugins/pstack/skills/poteto-mode/playbooks/autopilot-full.md",
       "rules": [
         "autopilot-full.owner",
+        "autopilot-full.merge-owner",
+        "autopilot-full.verified-merge",
         "autopilot-full.deslop",
         "autopilot-full.store",
         "autopilot-full.records",
@@ -1313,6 +1315,9 @@
         "shipping.verifier",
         "shipping.control",
         "shipping.blocked",
+        "shipping.receipt",
+        "shipping.exact-merge",
+        "shipping.next-head",
         "shipping.watcher"
       ]
     },

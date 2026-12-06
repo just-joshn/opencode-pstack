@@ -94,7 +94,7 @@ function harness(options: HarnessOptions = {}) {
     prompt: (input: PromptCall) => {
       if (options.promptError) return Promise.reject(options.promptError);
       prompts.push(input);
-      return Promise.resolve();
+      return Promise.resolve({ id: `inbox_${String(prompts.length)}` });
     },
     instructions: {
       entry: {
@@ -219,7 +219,7 @@ await test("a task starts a one-shot run, pins the skill, and publishes the role
 
   const stored = await store.getMode("ses_a");
   expect(stored).toMatchObject({ mode: "one-shot" });
-  expect(stored?.queued).toBeUndefined();
+  expect(await store.getQueued("ses_a")).toEqual([]);
   const run = await currentRun(store, "ses_a");
   expect(run).toMatchObject({ sessionID: "ses_a", status: "active" });
 
@@ -252,17 +252,132 @@ await test("a task starts a one-shot run, pins the skill, and publishes the role
   expect(await store.modelsEntrySessions()).toEqual(["ses_a"]);
 });
 
-await test("a task whose skill is already attached does not attach it twice, and queue delivery is recorded", async () => {
-  const { mode, store, prompts } = harness();
+await test("a task whose skill is already attached does not attach it twice", async () => {
+  const { mode, prompts } = harness();
   await mode.execute(
     input("later", { delivery: "queue", skills: [MODE_SKILL] }),
   );
   expect(prompts[0]?.skills).toEqual([{ id: MODE_SKILL }]);
   expect(prompts[0]?.delivery).toBe("queue");
+});
+
+/** An active run, then a queued `/poteto-mode` task that OpenCode has not delivered yet. */
+async function queuedAfterActiveRun() {
+  const fixture = harness();
+  await fixture.mode.execute(input("first"));
+  const first = await currentRun(fixture.store, "ses_a");
+  await fixture.mode.execute(input("second", { delivery: "queue" }));
+  const [task] = await fixture.store.getQueued("ses_a");
+  if (task?.inboxID === undefined)
+    throw new Error("The queued task was not recorded.");
+  return { ...fixture, first, task, inboxID: task.inboxID };
+}
+
+await test("a queued task leaves the active run and mode alone until OpenCode delivers it", async () => {
+  const { store, first, task, closed, changed } = await queuedAfterActiveRun();
+
+  expect(await currentRun(store, "ses_a")).toEqual(first);
   expect(await store.getMode("ses_a")).toMatchObject({
     mode: "one-shot",
-    queued: true,
+    runID: first.id,
   });
+  expect(closed).toEqual([]);
+  expect(changed).toEqual(["ses_a"]);
+  expect(await store.getRun(task.runID)).toMatchObject({ status: "queued" });
+});
+
+await test("delivery makes the queued task's run current and supersedes the run it waited behind", async () => {
+  const { mode, store, first, task, inboxID, closed, changed } =
+    await queuedAfterActiveRun();
+
+  await mode.taskDelivered("ses_a", inboxID);
+
+  expect((await currentRun(store, "ses_a")).id).toBe(task.runID);
+  expect(await store.getRun(first.id)).toMatchObject({
+    status: "stopped",
+    reason: "superseded by a new /poteto-mode run",
+  });
+  expect(closed.map((run) => run.id)).toEqual([first.id]);
+  expect(changed).toEqual(["ses_a", "ses_a"]);
+  expect(await store.getQueued("ses_a")).toEqual([]);
+
+  await mode.taskDelivered("ses_a", inboxID);
+  expect(closed).toHaveLength(1);
+});
+
+await test("cancelling a queued task keeps the active run and stops only the queued task's run", async () => {
+  const { mode, store, first, task, inboxID, closed, entries } =
+    await queuedAfterActiveRun();
+
+  await mode.taskCancelled("ses_a", inboxID);
+
+  expect(await currentRun(store, "ses_a")).toEqual(first);
+  expect(await store.getRun(task.runID)).toMatchObject({
+    status: "stopped",
+    reason: "its queued task was cancelled",
+  });
+  expect(await store.getQueued("ses_a")).toEqual([]);
+  expect(closed).toEqual([]);
+  expect(entryKeys(entries)).not.toContain(`remove:ses_a:${MODELS_ENTRY}`);
+});
+
+await test("cancelling a queued task in a session with no open run drops the role instructions it added", async () => {
+  const { mode, store, entries } = harness();
+  await mode.execute(input("only", { delivery: "queue" }));
+  const [task] = await store.getQueued("ses_a");
+  if (task?.inboxID === undefined)
+    throw new Error("The queued task was not recorded.");
+  expect(await store.getMode("ses_a")).toBeUndefined();
+
+  await mode.taskCancelled("ses_a", task.inboxID);
+
+  expect(entryKeys(entries)).toEqual([
+    `put:ses_a:${MODELS_ENTRY}`,
+    `remove:ses_a:${MODELS_ENTRY}`,
+  ]);
+  expect(await store.modelsEntrySessions()).toEqual([]);
+});
+
+await test("delivery in a persistent session keeps the mode persistent", async () => {
+  const { mode, store } = harness();
+  await mode.execute(input("--on"));
+  await mode.execute(input("later", { delivery: "queue" }));
+  const [task] = await store.getQueued("ses_a");
+  if (task?.inboxID === undefined)
+    throw new Error("The queued task was not recorded.");
+
+  await mode.taskDelivered("ses_a", task.inboxID);
+
+  expect(await store.getMode("ses_a")).toMatchObject({
+    mode: "persistent",
+    runID: task.runID,
+  });
+});
+
+await test("a delivered or cancelled inbox item that is not a queued task changes nothing", async () => {
+  const { mode, store, first, closed } = await queuedAfterActiveRun();
+
+  await mode.taskDelivered("ses_a", "inbox_other");
+  await mode.taskCancelled("ses_a", "inbox_other");
+
+  expect(await currentRun(store, "ses_a")).toEqual(first);
+  expect(await store.getQueued("ses_a")).toHaveLength(1);
+  expect(closed).toEqual([]);
+});
+
+await test("a queued task that OpenCode refuses is forgotten and leaves the active run alone", async () => {
+  const options: { promptError?: Error } = {};
+  const { mode, store } = harness(options);
+  await mode.execute(input("first"));
+  const first = await currentRun(store, "ses_a");
+  options.promptError = new Error("inbox full");
+
+  await expect(
+    mode.execute(input("second", { delivery: "queue" })),
+  ).rejects.toThrow("inbox full");
+
+  expect(await currentRun(store, "ses_a")).toEqual(first);
+  expect(await store.getQueued("ses_a")).toEqual([]);
 });
 
 await test("a new task supersedes the session's open run and reports the closed run", async () => {
