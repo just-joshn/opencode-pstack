@@ -26,6 +26,7 @@ import {
   promptAnswering,
   pstackStatus,
   resultText,
+  run,
   type Server,
   settle,
   startServer,
@@ -204,6 +205,200 @@ await describe("tools", async () => {
       });
       expect(rpc.run?.id).not.toBe(
         required(calls[0], "first start call").state.metadata?.["runID"],
+      );
+    },
+  );
+
+  await test(
+    "a run that requires verification completes only on a verifier's own receipt for the expected head",
+    { timeout: 120_000 },
+    async () => {
+      const owner = await newSession("verification required");
+      const head = await run(
+        "git",
+        ["rev-parse", "HEAD"],
+        server.project,
+        server.env,
+      );
+      const stale = "b".repeat(40);
+      const patch = "0123456789abcdef0123";
+      const ownerCall = async (input: Record<string, unknown>) => {
+        await promptAndWait(server, owner.id, call("pstack_run", input));
+        return required(
+          (await toolCalls(server, owner.id, "pstack_run")).at(-1),
+          "owner call",
+        );
+      };
+      const spawnWorker = async (
+        description: string,
+        prompt: string,
+        verifier = false,
+      ) => {
+        await promptAndWait(
+          server,
+          owner.id,
+          call("pstack_spawn", {
+            agent: "general",
+            worktree: true,
+            description,
+            prompt,
+            ...(verifier ? { verifier, sha: head } : {}),
+          }),
+        );
+        const spawn = required(
+          (await toolCalls(server, owner.id, "pstack_spawn")).at(-1),
+          "spawn call",
+        );
+        const id = String(spawn.state.metadata?.["sessionID"]);
+        await settle(server, [owner.id, id]);
+        return id;
+      };
+      const verdict = (extra: Record<string, unknown>) => ({
+        action: "verdict",
+        patch,
+        result: "PASS",
+        evidence: "ran the suite, 42 of 42 passed",
+        ...extra,
+      });
+      const refusal = async () => {
+        const part = await ownerCall({
+          action: "complete",
+          reason: "all checks passed",
+        });
+        expect(part.state.status).toBe("error");
+        return resultText(part);
+      };
+
+      const started = await ownerCall({
+        action: "start",
+        goal: "ship the parser fix",
+        verify: { head, check: "git rev-parse HEAD" },
+      });
+      expect(started.state.status).toBe("completed");
+
+      expect(await refusal()).toContain(
+        `requires a passing verdict recorded by an independent verifier at ${head}`,
+      );
+
+      const ghost = await spawnWorker("ghost", "REPLY standing by");
+      const manual = await ownerCall(
+        verdict({ head, verifier: ghost, evidence: "the worker said so" }),
+      );
+      expect(manual.state.status).toBe("completed");
+      expect(await refusal()).toContain("requires a passing verdict");
+      await promptAndWait(server, ghost, call("pstack_run", verdict({ head })));
+      const undesignated = required(
+        (await toolCalls(server, ghost, "pstack_run"))[0],
+        "undesignated worker",
+      );
+      expect(resultText(undesignated)).toContain("not spawned as a verifier");
+
+      const staleVerifier = await spawnWorker(
+        "stale verifier",
+        [call("pstack_run", verdict({ head: stale })), "REPLY recorded"].join(
+          "\n",
+        ),
+        true,
+      );
+      const dbg = required(
+        (await toolCalls(server, staleVerifier, "pstack_run"))[0],
+        "stale verifier call",
+      );
+      expect(dbg.state.status).toBe("error");
+      expect(resultText(dbg)).toContain("full head of its verified checkout");
+      expect(await refusal()).toContain("requires a passing verdict");
+
+      const forged = await spawnWorker(
+        "forger",
+        [
+          call("pstack_run", verdict({ head, verifier: ghost })),
+          "REPLY recorded",
+        ].join("\n"),
+        true,
+      );
+      const forgery = required(
+        (await toolCalls(server, forged, "pstack_run"))[0],
+        "forger call",
+      );
+      expect(forgery.state.status).toBe("error");
+      expect(resultText(forgery)).toContain(
+        "A verifier records its own verdict",
+      );
+      expect(await refusal()).toContain("requires a passing verdict");
+
+      const dirty = await spawnWorker(
+        "dirty verifier",
+        [
+          call("shell", { command: "echo changed > README.md" }),
+          call("shell", { command: "git rev-parse HEAD" }),
+        ].join("\n"),
+        true,
+      );
+      const dirtyCheck = required(
+        (await toolCalls(server, dirty, "shell")).at(-1),
+        "rejected dirty checkout",
+      );
+      expect(dirtyCheck.state.status).toBe("error");
+      expect(resultText(dirtyCheck)).toContain("clean tracked files");
+
+      const verifier = await spawnWorker(
+        "independent verifier",
+        [
+          call("shell", { command: "git rev-parse HEAD" }),
+          call(
+            "pstack_run",
+            verdict({
+              head,
+              evidence: "the check passed",
+            }),
+          ),
+          "REPLY recorded",
+        ].join("\n"),
+        true,
+      );
+      const check = required(
+        (await toolCalls(server, verifier, "shell"))[0],
+        "checked-out head",
+      );
+      expect(resultText(check)).toContain(head);
+      const assertion = required(
+        (await toolCalls(server, verifier, "pstack_run"))[0],
+        "unsupported verifier assertion",
+      );
+      expect(resultText(assertion)).toContain(
+        "must cite a finished shell check from its own session",
+      );
+      await promptAndWait(
+        server,
+        verifier,
+        call("pstack_run", verdict({ head, evidence: check.id })),
+      );
+      expect(
+        required(
+          (await toolCalls(server, verifier, "pstack_run")).at(-1),
+          "verifier call",
+        ).state.status,
+      ).toBe("completed");
+
+      const done = await ownerCall({
+        action: "complete",
+        reason: "verified at the expected head",
+      });
+      expect(done.state.status).toBe("completed");
+      const status = await pstackStatus(server, owner.id);
+      expect(status.run).toMatchObject({
+        status: "complete",
+        reason: "verified at the expected head",
+      });
+      expect(status.verdicts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            verifier,
+            head,
+            result: "PASS",
+            origin: "verifier",
+          }),
+        ]),
       );
     },
   );

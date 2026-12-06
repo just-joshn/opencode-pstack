@@ -1,6 +1,6 @@
 {
   "name": "@justjoshn/opencode-pstack",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "pstack for OpenCode V2.4.3: native behavioral parity port of Cursor pstack 0.15.51, with the bundled control-ui, control-cli, deslop and create-skill dependencies.",
   "keywords": [
     "opencode",
@@ -26,6 +26,8 @@
   "type": "module",
   "files": [
     "index.ts",
+    "tui.ts",
+    "bundle/gui-experimental.cjs",
     "src",
     "skills",
     "agents",
@@ -41,7 +43,9 @@
   ],
   "exports": {
     ".": "./index.ts",
-    "./rpc": "./src/rpc.js"
+    "./rpc": "./src/rpc.js",
+    "./tui": "./tui.ts",
+    "./gui-experimental": "./bundle/gui-experimental.cjs"
   },
   "module": "index.ts",
   "dependencies": {

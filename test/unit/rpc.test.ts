@@ -68,6 +68,6 @@ await test("the contract reports the package version, the pinned upstream revisi
   expect(release).toEqual({
     version: manifest.version,
     upstream: UPSTREAM_REVISION,
-    workerProtocol: 1,
+    workerProtocol: 2,
   });
 });

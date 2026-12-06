@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2025", "DOM"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "skipLibCheck": true
+  },
+  "include": ["plugins/pstack/gui.ts", "plugins/pstack/vite.config.ts"],
+  "exclude": ["node_modules", "dist"]
+}

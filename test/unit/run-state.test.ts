@@ -265,10 +265,10 @@ await test("worker, mode, automation and verdict reads refuse malformed optional
   await storage.set(keys.mode(run.sessionID), {
     mode: "one-shot",
     runID: run.id,
-    queued: "true",
     revision: run.revision,
-    updated: run.updated,
+    updated: "now",
   });
+  await storage.set(keys.queued(run.sessionID), { tasks: [{ runID: 7 }] });
   await storage.set(keys.automation(run.id, "aut_1"), {
     id: "aut_1",
     purpose: "wake",
@@ -288,6 +288,7 @@ await test("worker, mode, automation and verdict reads refuse malformed optional
   });
   expect(await store.getWorker(run.id, worker.id)).toBeUndefined();
   expect(await store.getMode(run.sessionID)).toBeUndefined();
+  expect(await store.getQueued(run.sessionID)).toEqual([]);
   expect(await store.listAutomations(run.id)).toEqual([]);
   expect(await store.listVerdicts(run.id)).toEqual([]);
 });

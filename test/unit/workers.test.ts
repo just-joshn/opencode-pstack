@@ -1,10 +1,12 @@
 import { test } from "node:test";
 import { expect } from "expect";
 import {
-  lastReply,
   newSessionID,
+  messageID as relayMessageID,
+} from "../../plugins/pstack/src/host-session.ts";
+import {
+  lastReply,
   parseWorkerOptions,
-  relayMessageID,
 } from "../../plugins/pstack/src/workers.ts";
 
 await test("a pre-recorded session ID has OpenCode's descending layout, so a retry adopts the same session", () => {

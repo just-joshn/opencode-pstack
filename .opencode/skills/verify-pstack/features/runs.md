@@ -2,9 +2,11 @@
 
 ## Sub-features
 
-- `pstack_run`: `start`, `update`, `status`, `pause`, `resume`, `block`, `complete`, `stop`, `hold`, `release`, and `verdict`. See [automations](automations.md) for `wake`, `schedule`, and `automation`.
+- `pstack_run`: `start`, `update`, `status`, `pause`, `resume`, `block`, `complete`, `stop`, `hold`, `release`, `verdict`, and `merge`. See [automations](automations.md) for `wake`, `schedule`, and `automation`.
 - `pstack_history`: `list`, `context`, and `worktrees`.
-- Public RPC `identity`, `status`, `workerTree`, and `controlWorker`.
+- Public RPC `identity`, `status`, `workerTree`, `controlWorker`, and `verifierReceipt`.
+- `/pstack-status` in the terminal shows the selected session's run, workers, pending approvals and evidence.
+- Open **Show pstack status** in Desktop for the read-only side panel. `test/integration/gui-status.test.ts` checks the served bundle and real RPC; live Desktop checks need the pinned app and a disposable profile.
 - Worktree audit, pause, and session pickup.
 
 ## How to get to it (user POV)
@@ -15,7 +17,7 @@ Start `/poteto-mode <task>` or call `pstack_run`. Ask for the run's status or us
 
 1. Run `node --test --test-timeout=300000 test/integration/00-workers.test.ts test/integration/tools.test.ts test/unit/run-tool.test.ts test/unit/history-tool.test.ts test/unit/rpc.test.ts test/unit/worktree-audit.test.ts`.
 2. Start with a known predicate. Update the phase, scope, checkpoint, and trail. Read back the run. Pause, block, resume, hold, release, and stop or complete across independent cases. Compare worker permissions and run status across each transition. Rejected transitions leave state unchanged.
-3. Record a verdict from an independent worker and check the persisted patch, head, worker, and result. Verify that an unknown worker or non-owner is refused. Use `test/unit/run-tool.test.ts` for this focused tool contract, and the live `shipping` scenario for the full journey.
+3. Require a head and shell check, then attempt completion before and after a designated verifier records its own receipt. Check the patch, head, worker, command and result. Run `test/integration/tools.test.ts`, `test/integration/remote-recovery.test.ts` (separate hosts), and `test/integration/merge-gate.test.ts` (forge stand-in, operator approval and exact-head write). Use the live `shipping` scenario with a disposable GitHub repository and a provisioned verifier to test a real merge.
 4. Compare history with native session IDs, messages, and Git worktrees. Confirm that unrelated locations are refused. Check `identity` against the installed package and `workerTree` and `controlWorker` against the actual host session's state.
 5. For `worktree-audit.sh`, `pause-safely`, `session-pickup`, and `worktree-cleanup`, use [their live scenarios](playbooks.md). Compare worktree paths and dirty state before and after, and retain the run checkpoint or resumed result.
 

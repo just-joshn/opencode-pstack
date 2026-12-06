@@ -121,20 +121,22 @@ await test("a denied, rejected or unavailable poteto-mode leaves the prompt admi
     expect(await persistentPrompt(outcome)).toEqual([]);
 });
 
-await test("a one-shot run whose task is still queued adds no pointer to the work before it", async () => {
+await test("a queued task keeps the earlier run's pointer until a turn carries the task, then takes over", async () => {
   const storage = new MemoryStorage();
   const store = new RunStore(storage);
-  const run = await store.createRun("ses_owner");
+  const earlier = await store.createRun("ses_owner");
+  await store.putMode("ses_owner", { mode: "one-shot", runID: earlier.id });
+  const queued = await store.createRun("ses_owner");
   // `/poteto-mode <task>` sent with queue delivery: OpenCode delivers the task once the current work finishes.
-  await store.putMode("ses_owner", {
-    mode: "one-shot",
-    runID: run.id,
-    queued: true,
-  });
+  await store.putQueued("ses_owner", [{ runID: queued.id }]);
+  const closed: string[] = [];
   const mode = new ModeController(fakeCtx({ storage }).ctx, {
     store,
     modelsText: () => Promise.resolve(""),
-    onRunClosed: () => Promise.resolve(),
+    onRunClosed: (run) => {
+      closed.push(run.id);
+      return Promise.resolve();
+    },
   });
   const turn = (...messages: SessionContext["messages"]): SessionContext => ({
     sessionID: Session.ID.make("ses_owner"),
@@ -148,26 +150,34 @@ await test("a one-shot run whose task is still queued adds no pointer to the wor
     agent: Agent.ID.make("general"),
     tools: {},
   });
-  const pointer = `Poteto mode run ${run.id} is still in progress`;
+  const pointer = (runID: string) =>
+    `Poteto mode run ${runID} is still in progress`;
 
-  const before = turn(Message.user("the earlier task"));
+  const before = turn(
+    Message.user("<conversation-checkpoint>summary</conversation-checkpoint>"),
+    Message.user("the earlier task"),
+  );
   await mode.contextHook(before);
-  expect(JSON.stringify(before.messages)).not.toContain(pointer);
+  expect(JSON.stringify(before.messages)).toContain(pointer(earlier.id));
+  expect((await store.getMode("ses_owner"))?.runID).toBe(earlier.id);
 
   const task = Object.assign(Message.user("the queued task"), {
-    metadata: { pstack: { runID: run.id, mode: "one-shot" } },
+    metadata: { pstack: { runID: queued.id, mode: "one-shot" } },
   });
   const delivered = turn(Message.user("the earlier task"), task);
   await mode.contextHook(delivered);
   expect(delivered.messages).toHaveLength(2);
-  expect((await store.getMode("ses_owner"))?.queued).toBeUndefined();
+  expect((await store.getMode("ses_owner"))?.runID).toBe(queued.id);
+  expect(await store.getQueued("ses_owner")).toEqual([]);
+  expect(closed).toEqual([earlier.id]);
+  expect((await store.getRun(earlier.id))?.status).toBe("stopped");
 
   const compacted = turn(
     Message.user("<conversation-checkpoint>summary</conversation-checkpoint>"),
     Message.user("next"),
   );
   await mode.contextHook(compacted);
-  expect(JSON.stringify(compacted.messages)).toContain(pointer);
+  expect(JSON.stringify(compacted.messages)).toContain(pointer(queued.id));
 });
 
 await test("any other failure of the skill check blocks admission instead of silently dropping the mode", async () => {

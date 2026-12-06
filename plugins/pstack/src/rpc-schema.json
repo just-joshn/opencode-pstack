@@ -60,6 +60,23 @@
         "additionalProperties": false
       }
     },
+    "verifierReceipt": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "sessionID": { "type": "string" },
+          "runID": { "type": "string" }
+        },
+        "required": ["sessionID", "runID"],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": { "receipt": { "type": ["object", "null"] } },
+        "required": ["receipt"],
+        "additionalProperties": false
+      }
+    },
     "status": {
       "input": {
         "type": "object",

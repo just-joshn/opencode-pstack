@@ -38,6 +38,10 @@
     ".git",
     "upstream/snapshot",
     "plugins/pstack/skills",
-    "plugins/pstack/automations"
+    "plugins/pstack/automations",
+    "plugins/pstack/tui.ts",
+    "plugins/pstack/bundle",
+    "plugins/pstack/gui.ts",
+    "plugins/pstack/vite.config.ts"
   ]
 }

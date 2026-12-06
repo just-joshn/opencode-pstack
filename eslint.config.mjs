@@ -5,7 +5,12 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default defineConfig([
-  globalIgnores(["**/dist/", "**/.test-dist/", "**/coverage/"]),
+  globalIgnores([
+    "**/dist/",
+    "**/.test-dist/",
+    "**/coverage/",
+    "plugins/pstack/bundle/",
+  ]),
   {
     name: "project/strict-typed-js-ts",
     files: ["**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"],
@@ -82,6 +87,29 @@ export default defineConfig([
             "Use ESM JavaScript or TypeScript without JSX in this Node project.",
         },
       ],
+    },
+  },
+  {
+    name: "project/tui-entry-type-project",
+    files: ["plugins/pstack/tui.ts"],
+    languageOptions: {
+      parserOptions: {
+        projectService: false,
+        project: "./tsconfig.tui.json",
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
+  },
+  {
+    name: "project/gui-entry-type-project",
+    files: ["plugins/pstack/gui.ts", "plugins/pstack/vite.config.ts"],
+    languageOptions: {
+      globals: globals.browser,
+      parserOptions: {
+        projectService: false,
+        project: "./tsconfig.gui.json",
+        tsconfigRootDir: import.meta.dirname,
+      },
     },
   },
   prettier,

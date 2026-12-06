@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.5.0 - 2026-12-06
+
+### Added
+
+- Open `/pstack-status` in the terminal or **Show pstack status** in OpenCode Desktop. Both read-only views show the run, workers, verdicts, and automations. They show pending approvals from the selected session's server.
+- Use `pstack_run` with `verify` to require a designated verifier's shell check at the pinned commit before completion. Hosted verifiers require worker protocol 2. The run owner reads their evidence through the new `verifierReceipt` RPC.
+- Use `pstack_run` with `action: "merge"` to request a guarded GitHub merge. It checks the verifier's published review, asks the operator to approve the exact head, and reads back the merge commit.
+
+### Changed
+
+- Shipping and Autopilot-full use the guarded merge action. Shipping requires a hosted verifier. Origin and required merge queues stop at merge-ready because the action cannot make a guarded write there.
+- The Autonomous run playbook tells operators and agents to confirm the native automation is armed before reporting that a run can continue unattended.
+
+### Fixed
+
+- Leave the current run in place when you queue or cancel a `/poteto-mode <task>`. Switch runs when OpenCode delivers the queued task.
+- Serialize run writes across plugin instances in the same OpenCode server to prevent one update from overwriting another.
+- Remove a recorded pending worker's worktree after a crash, even when OpenCode never created the worker session.
+- Record a verifier's new verdict before posting its GitHub review. A failed review submission cannot leave an older passing verdict current.
+
+### Development
+
+- Add the [conformance ledger](./CONFORMANCE.md) for the pinned Cursor source and OpenCode 2.4.3. It records the packaged status-view checks, native wake delivery and cleanup, and the outstanding live checks.
+- Test that missed hosted reports arrive once after an owner restart or location reload, and that holds on unreachable hosts report an unconfirmed stop.
+- Clarify the [bundled skill approval boundary](./CONFORMANCE.md#opencode-243-details). Shipped commands select bundled skill IDs. OpenCode manages approval for server-qualified MCP skill IDs.
+
 ## 0.4.0 - 2026-12-05
 
 ### Changed

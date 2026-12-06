@@ -5,7 +5,7 @@ import type {
   SessionContext,
   SessionPrompt,
 } from "@opencode/plugin/promise/session";
-import type { Ctx } from "./host-session.ts";
+import { messageID, type Ctx } from "./host-session.ts";
 import { requireTodo } from "./models.ts";
 import {
   assertSkill,
@@ -14,7 +14,12 @@ import {
   skillRefused,
   withPromptText,
 } from "./resources.ts";
-import { OPEN_STATUSES, type RunRecord, type RunStore } from "./run-state.ts";
+import {
+  OPEN_STATUSES,
+  type QueuedTask,
+  type RunRecord,
+  type RunStore,
+} from "./run-state.ts";
 import { isRecord, nonEmptyString } from "./values.ts";
 
 export const MODE_ENTRY = "pstack-mode";
@@ -136,23 +141,37 @@ export class ModeController {
 
   private async startRun(input: CommandInput, text: string) {
     const sessionID = input.sessionID;
-    const mode = await this.supersede(sessionID);
+    const queued = input.delivery === "queue";
+    const mode = queued
+      ? await this.deps.store.getMode(sessionID)
+      : await this.supersede(sessionID);
     const persistent = mode?.mode === "persistent";
-    const run = await this.deps.store.createRun(sessionID);
+    const run = await this.deps.store.createRun(
+      sessionID,
+      queued ? { status: "queued" } : {},
+    );
     const kind = persistent ? "persistent" : "one-shot";
     const prompt = withPromptText(input.prompt, text);
     const skills = prompt.skills ?? [];
+    const inboxID = queued ? messageID(run.created, run.id) : undefined;
     try {
-      await this.deps.store.putMode(sessionID, {
-        mode: kind,
-        runID: run.id,
-        ...(input.delivery === "queue" ? { queued: true } : {}),
-      });
-      this.deps.onRunChanged?.(sessionID);
+      if (inboxID !== undefined)
+        await this.deps.store.putQueued(sessionID, [
+          ...(await this.deps.store.getQueued(sessionID)),
+          { runID: run.id, inboxID },
+        ]);
+      else {
+        await this.deps.store.putMode(sessionID, {
+          mode: kind,
+          runID: run.id,
+        });
+        this.deps.onRunChanged?.(sessionID);
+      }
       await this.ensureModelsEntry(sessionID);
       await this.ctx.session.prompt({
         ...prompt,
         sessionID,
+        ...(inboxID === undefined ? {} : { id: inboxID }),
         skills: skills.some((skill) => skill.id === MODE_SKILL)
           ? skills
           : [...skills, { id: MODE_SKILL }],
@@ -165,7 +184,10 @@ export class ModeController {
         status: "stopped",
         reason: "OpenCode did not admit the task",
       }));
-      if ((await this.deps.store.getMode(sessionID))?.runID === run.id) {
+      if (queued) {
+        await this.dropQueued(sessionID, (task) => task.runID === run.id);
+        await this.releaseIdleModelsEntry(sessionID);
+      } else if ((await this.deps.store.getMode(sessionID))?.runID === run.id) {
         await this.deps.store.putMode(sessionID, {
           mode: persistent ? "persistent" : null,
         });
@@ -177,6 +199,85 @@ export class ModeController {
       }
       throw error;
     }
+  }
+
+  private async dropQueued(
+    sessionID: string,
+    matches: (task: QueuedTask) => boolean,
+  ) {
+    const tasks = await this.deps.store.getQueued(sessionID);
+    await this.deps.store.putQueued(
+      sessionID,
+      tasks.filter((task) => !matches(task)),
+    );
+    return tasks.filter(matches);
+  }
+
+  private async releaseIdleModelsEntry(sessionID: string) {
+    const mode = await this.deps.store.getMode(sessionID);
+    if (mode?.mode === "persistent") return;
+    if ((await this.deps.store.getQueued(sessionID)).length > 0) return;
+    const run = nonEmptyString(mode?.runID)
+      ? await this.deps.store.getRun(mode.runID)
+      : undefined;
+    if (run && OPEN_STATUSES.has(run.status)) return;
+    await this.ctx.session.instructions.entry
+      .remove({ sessionID, key: MODELS_ENTRY })
+      .catch((error: unknown) => {
+        if (!isSessionNotFoundError(error)) throw error;
+      });
+    await this.deps.store.clearModelsEntry(sessionID);
+  }
+
+  private async stopQueuedRun(runID: string, reason: string) {
+    await this.deps.store.updateRun(runID, (current) =>
+      current.status === "queued"
+        ? { ...current, status: "stopped", reason }
+        : current,
+    );
+  }
+
+  private deliver(sessionID: string, matches: (task: QueuedTask) => boolean) {
+    return this.deps.store.withModeChange(sessionID, async () => {
+      const task = (await this.deps.store.getQueued(sessionID)).find(matches);
+      if (!task) return;
+      const run = await this.deps.store.getRun(task.runID);
+      const current = await this.deps.store.getMode(sessionID);
+      if (
+        run &&
+        (run.status === "queued" || run.status === "active") &&
+        current?.runID !== run.id
+      ) {
+        const mode = await this.supersede(sessionID);
+        if (run.status === "queued")
+          await this.deps.store.updateRun(run.id, (state) => ({
+            ...state,
+            status: "active",
+          }));
+        await this.deps.store.putMode(sessionID, {
+          mode: mode?.mode === "persistent" ? "persistent" : "one-shot",
+          runID: run.id,
+        });
+        this.deps.onRunChanged?.(sessionID);
+      }
+      await this.dropQueued(sessionID, matches);
+    });
+  }
+
+  taskDelivered(sessionID: string, inboxID: string) {
+    return this.deliver(sessionID, (task) => task.inboxID === inboxID);
+  }
+
+  taskCancelled(sessionID: string, inboxID: string) {
+    return this.deps.store.withModeChange(sessionID, async () => {
+      const task = (await this.deps.store.getQueued(sessionID)).find(
+        (queued) => queued.inboxID === inboxID,
+      );
+      if (!task) return;
+      await this.stopQueuedRun(task.runID, "its queued task was cancelled");
+      await this.dropQueued(sessionID, (queued) => queued.inboxID === inboxID);
+      await this.releaseIdleModelsEntry(sessionID);
+    });
   }
 
   private async turnOn(input: CommandInput, rest: string) {
@@ -317,25 +418,30 @@ export class ModeController {
 
   /**
    * After compaction a one-shot run can lose the skill message. Until the run ends, add a short pointer as the second
-   * message, after the compaction checkpoint, without persisting it. It names the skill; it does not copy it. A task
-   * admitted with `queue` delivery gets no pointer until OpenCode delivers it, so the work before it stays as it was.
+   * message, after the compaction checkpoint, without persisting it. It names the skill; it does not copy it.
+   * OpenCode runs this hook before the delivered turn's first tool call.
    */
   async contextHook(event: SessionContext) {
+    const carried = new Set(
+      event.messages.flatMap((message) => {
+        const marker = message.metadata?.["pstack"];
+        return message.role === "user" &&
+          isRecord(marker) &&
+          typeof marker["runID"] === "string"
+          ? [marker["runID"]]
+          : [];
+      }),
+    );
+    for (const task of await this.deps.store.getQueued(event.sessionID))
+      if (carried.has(task.runID))
+        await this.deliver(
+          event.sessionID,
+          (queued) => queued.runID === task.runID,
+        );
     const mode = await this.deps.store.getMode(event.sessionID);
     if (mode?.mode !== "one-shot" || !nonEmptyString(mode.runID)) return;
     const run = await this.deps.store.getRun(mode.runID);
-    if (!run || !OPEN_STATUSES.has(run.status)) return;
-    const attached = event.messages.some((message) => {
-      const marker = message.metadata?.["pstack"];
-      return (
-        message.role === "user" &&
-        isRecord(marker) &&
-        marker["runID"] === run.id
-      );
-    });
-    if (attached && mode.queued === true)
-      await this.markDelivered(event.sessionID, run.id);
-    if (attached || mode.queued === true) return;
+    if (!run || !OPEN_STATUSES.has(run.status) || carried.has(run.id)) return;
     event.messages.splice(
       Math.min(1, event.messages.length),
       0,
@@ -343,14 +449,6 @@ export class ModeController {
         `Poteto mode run ${run.id} is still in progress in this session, so its instructions still apply. Load the \`${MODE_SKILL}\` skill by its ID with the skill tool and keep following it until the run ends.`,
       ),
     );
-  }
-
-  private async markDelivered(sessionID: string, runID: string) {
-    await this.deps.store.withModeChange(sessionID, async () => {
-      const current = await this.deps.store.getMode(sessionID);
-      if (current?.runID === runID && current.queued === true)
-        await this.deps.store.putMode(sessionID, { mode: current.mode, runID });
-    });
   }
 
   async forkHook(sessionID: string) {

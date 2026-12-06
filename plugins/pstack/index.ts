@@ -228,6 +228,9 @@ async function setup(ctx: Plugin.Context) {
     schedule: (run, input, context) =>
       continuation.schedule(run, input, context),
     auditWorkers: (run, signal) => workers.refreshRemoteProgress(run, signal),
+    hostedVerdict: (input, context) =>
+      workers.recordHostedVerdict(input, context),
+    hostedVerdicts: (run, signal) => workers.hostedVerdicts(run, signal),
     forget: (sessionID) => {
       authorization.forget(sessionID);
     },
@@ -264,8 +267,21 @@ async function setup(ctx: Plugin.Context) {
   });
   await ctx.tool.hook("execute.before", async (event) => {
     await authorization.checkTool(event.sessionID, event.tool, event.input);
+    if (event.tool === "shell")
+      await workers.checkVerifierCheckout(event.sessionID, event.input);
   });
   await ctx.tool.hook("execute.after", async (event) => {
+    if (event.tool === "shell" && event.status === "completed") {
+      const head = await workers.checkVerifierCheckout(
+        event.sessionID,
+        event.input,
+      );
+      if (head !== undefined)
+        event.result = {
+          ...event.result,
+          metadata: { ...event.result.metadata, pstackVerifierHead: head },
+        };
+    }
     if (event.tool !== "skill" || event.status !== "completed") return;
     const id = isRecord(event.input) ? event.input["id"] : undefined;
     if (typeof id === "string" && pstackSkills.has(id))
@@ -312,6 +328,15 @@ async function setup(ctx: Plugin.Context) {
         signal,
       );
     },
+    verifierReceipt: async (input, { signal }) => {
+      if (
+        !isRecord(input) ||
+        typeof input["sessionID"] !== "string" ||
+        typeof input["runID"] !== "string"
+      )
+        throw new Error("Expected a session ID and run ID.");
+      return workers.hostedReceipt(input["sessionID"], input["runID"], signal);
+    },
     status: async (input, { signal }) => {
       if (!isRecord(input) || typeof input["sessionID"] !== "string") {
         throw new Error("Expected a session ID.");
@@ -320,21 +345,23 @@ async function setup(ctx: Plugin.Context) {
       const record = await store.getMode(sessionID);
       const request = { signal };
       const run = await store.runForSession(ctx, sessionID, request);
-      const [runWorkers, automations, verdicts, collisions] = await Promise.all(
-        [
+      const [runWorkers, automations, verdicts, collisions, hosted] =
+        await Promise.all([
           run ? store.listWorkers(run.id) : [],
           run ? store.listAutomations(run.id) : [],
           run ? store.listVerdicts(run.id) : [],
           collisionsAt(sessionID, request),
-        ],
-      );
+          run?.verify && run.sessionID === sessionID
+            ? workers.hostedVerdicts(run, signal)
+            : undefined,
+        ]);
       const snapshot: unknown = JSON.parse(
         JSON.stringify({
           mode: record ?? null,
           run: run ?? null,
           workers: runWorkers,
           automations,
-          verdicts,
+          verdicts: [...verdicts, ...(hosted?.verdicts ?? [])],
           collisions,
         }),
       );
@@ -368,12 +395,14 @@ async function setup(ctx: Plugin.Context) {
               event.data.sessionID,
               event.data.inboxID,
             );
+            await mode.taskDelivered(event.data.sessionID, event.data.inboxID);
             continue;
           case "session.inbox.cancelled":
             continuation.wakeCancelled(
               event.data.sessionID,
               event.data.inboxID,
             );
+            await mode.taskCancelled(event.data.sessionID, event.data.inboxID);
             continue;
           case "session.execution.succeeded":
           case "session.execution.failed":

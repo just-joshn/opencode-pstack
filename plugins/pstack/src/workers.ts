@@ -1,11 +1,11 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { realpath, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { isSessionNotFoundError, OpenCode } from "@opencode/client";
+import { OpenCode } from "@opencode/client";
 import type { ToolContext } from "@opencode/plugin/promise/tool";
 import { Effect, Schema } from "effect";
 import {
@@ -16,6 +16,9 @@ import {
   type CancellableRequest,
   type Ctx,
   getSessionIfFound,
+  isMissingSession,
+  messageID,
+  newSessionID,
 } from "./host-session.ts";
 import {
   catalogFrom,
@@ -37,11 +40,19 @@ import { type RoleAgents, VARIANT_BASES, variantID } from "./role-agents.ts";
 import { PstackRpc, release } from "./rpc.js";
 import {
   boot,
+  CHECK_MISMATCH,
+  matchesVerification,
+  executedCheck,
+  publishVerdictReview,
+  isHostedReceipt,
   isWorkerRecord,
   OPEN_STATUSES,
   reportedProgress,
+  type RunInput,
   type RunRecord,
   type RunStore,
+  SHELL_CHECK_REQUIRED,
+  type VerdictRecord,
   type WorkerRecord,
   type WorkerState,
   workerBoundary,
@@ -251,39 +262,6 @@ export function parseWorkerOptions(
   return { hosts: parsed, subagentDepth: depth ?? 1 };
 }
 
-const ALPHABET =
-  "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-
-/** OpenCode's sortable identifier layout: 12 hex digits of time and counter, then 14 base62 characters. */
-function identifier(
-  timestamp: number,
-  suffix: Uint8Array,
-  descending: boolean,
-) {
-  const current = BigInt(timestamp) * 0x1000n + 1n;
-  const value = descending ? ~current : current;
-  let time = "";
-  for (let index = 0; index < 6; index++)
-    time += Number((value >> BigInt(40 - 8 * index)) & 0xffn)
-      .toString(16)
-      .padStart(2, "0");
-  return (
-    time +
-    Array.from(suffix.subarray(0, 14), (byte) => ALPHABET[byte % 62]).join("")
-  );
-}
-
-export const newSessionID = () =>
-  `ses_${identifier(Date.now(), randomBytes(14), true)}`;
-
-/**
- * A message ID derived from the event it reports. Every plugin instance computes the same ID, and the session inbox
- * keeps the first item with an ID, so a relayed report lands once however many locations observe the event.
- */
-export function relayMessageID(created: number, seed: string) {
-  return `msg_${identifier(created, createHash("sha256").update(seed).digest(), false)}`;
-}
-
 async function git(cwd: string, args: readonly string[], signal: AbortSignal) {
   const { stdout } = await exec("git", ["-C", cwd, ...args], {
     timeout: 60_000,
@@ -429,6 +407,7 @@ function pendingWorker(
     ...(input.role ? { role: input.role } : {}),
     ...(input.seat !== undefined ? { seat: input.seat } : {}),
     ...(model ? { model: formatRef(model) } : {}),
+    ...(input.verifier === true ? { verifier: true as const } : {}),
     ...(input.readOnly === true ? { readOnly: true } : {}),
     boot: boot(),
     state: "pending" as const,
@@ -443,6 +422,7 @@ function workerMarker(
   parentID: string,
   readOnly: boolean,
   directory?: string,
+  verification?: RunRecord["verify"],
 ) {
   return {
     pstack: {
@@ -450,6 +430,7 @@ function workerMarker(
       parentID,
       readOnly,
       ...(filled(directory) ? { directory } : {}),
+      ...(verification === undefined ? {} : { verifier: verification }),
     },
   };
 }
@@ -694,6 +675,10 @@ export const SpawnInput = Schema.Struct({
   sha: Schema.optionalKey(Schema.String).annotate({
     description:
       "The exact expected commit SHA. Required with host, together with the pushed ref.",
+  }),
+  verifier: Schema.optionalKey(Schema.Boolean).annotate({
+    description:
+      "Whether this fresh worker is designated by the run owner to verify its required head in a new worktree. Pass that full SHA.",
   }),
   readOnly: Schema.optionalKey(Schema.Boolean).annotate({
     description:
@@ -974,6 +959,29 @@ export class Workers {
     if (scope?.held === true)
       throw new Error("The worker is held; no workers can start or resume.");
     const run = await this.owningRun(caller, input);
+    if (input.verifier === true) {
+      if (scope || run.sessionID !== caller.id)
+        throw new Error("Only the run owner assigns an independent verifier.");
+      if (
+        filled(input.sessionID) ||
+        filled(input.directory) ||
+        input.readOnly === true
+      )
+        throw new Error(
+          "A completion verifier needs a fresh, tool-capable worktree.",
+        );
+      if (
+        run.verify === undefined ||
+        input.sha?.toLowerCase() !== run.verify.head
+      )
+        throw new Error(
+          "A verifier needs the run's required full head as sha.",
+        );
+      if (run.verify.remote === true && !filled(input.host))
+        throw new Error(
+          "This run requires its verifier on a separate host. Pass host, ref and sha; there is no local fallback.",
+        );
+    }
     if (run.mirrored || workerScope(caller.metadata)?.depth !== undefined)
       await this.assertDepth(caller.id);
     const { owner, rejected } = await this.recordExclusions(run, input);
@@ -987,7 +995,11 @@ export class Workers {
         rejected,
       });
     return this.startWorker(
-      withSpawnDefaults(input),
+      withSpawnDefaults(
+        input.verifier === true && !filled(input.host)
+          ? { ...input, worktree: true }
+          : input,
+      ),
       context,
       caller,
       owner,
@@ -1705,6 +1717,9 @@ export class Workers {
       ...withText("branch", place.branch),
       ...withText("ref", input.ref),
       sha: place.sha,
+      ...(input.verifier === true && run.verify
+        ? { verification: run.verify }
+        : {}),
       createdWorktree: place.created,
     });
     let placed: boolean;
@@ -1722,6 +1737,7 @@ export class Workers {
             caller.id,
             input.readOnly ?? false,
             place.directory,
+            input.verifier === true ? run.verify : undefined,
           ),
           permissions,
         },
@@ -1867,6 +1883,9 @@ export class Workers {
       ...withText("branch", place.branch),
       ...withText("ref", input.ref),
       ...withText("sha", place.sha),
+      ...(input.verifier === true && run.verify
+        ? { verification: run.verify }
+        : {}),
       createdWorktree: place.created,
     });
     try {
@@ -1885,6 +1904,7 @@ export class Workers {
                 caller.id,
                 input.readOnly ?? false,
                 place.directory,
+                input.verifier === true ? run.verify : undefined,
               ).pstack,
               ownerID: run.sessionID,
               depth: nextDepth,
@@ -2149,6 +2169,7 @@ export class Workers {
         ref,
         input.sha,
         signal,
+        input.verifier === true,
       );
       releaseFetchedRef = cleanup;
       signal.throwIfAborted();
@@ -2175,6 +2196,9 @@ export class Workers {
         projectID: location.project.id,
         ref,
         sha: input.sha,
+        ...(input.verifier === true && run.verify
+          ? { verification: run.verify }
+          : {}),
         createdWorktree: true,
       });
       await client.session.create(
@@ -2190,6 +2214,7 @@ export class Workers {
                 caller.id,
                 input.readOnly ?? false,
                 directory,
+                input.verifier === true ? run.verify : undefined,
               ).pstack,
               ownerID: run.sessionID,
               depth: (await this.depthOf(caller.id)) + 1,
@@ -2208,7 +2233,12 @@ export class Workers {
       );
       if (head !== input.sha)
         throw new Error(`the worker's HEAD is ${head}, expected ${input.sha}`);
-      const workerRules = await this.hostIdentity(client, directory, signal);
+      const workerRules = await this.hostIdentity(
+        client,
+        directory,
+        signal,
+        input.verifier === true,
+      );
       const { resolved, model } = await this.hostWorkerModel(
         client,
         directory,
@@ -2236,6 +2266,16 @@ export class Workers {
         throw new Error(
           "the host did not retain the worker's verified location and model",
         );
+      if (input.verifier === true) {
+        const assigned = workerScope(session.metadata);
+        if (
+          assigned?.verifierHead !== head ||
+          assigned.verifierCheck !== run.verify?.check
+        )
+          throw new Error(
+            "the host did not retain the verifier's assigned head and check",
+          );
+      }
       const effective = formatRef(session.model);
       const worker = await this.deps.store.updateWorker(
         run.id,
@@ -2417,6 +2457,7 @@ export class Workers {
     client: ReturnType<typeof OpenCode.make>,
     directory: string,
     signal: AbortSignal,
+    verifier: boolean,
   ) {
     const at = { location: { directory }, signal };
     const value = await client.rpc(PstackRpc).identity({}, at);
@@ -2424,7 +2465,8 @@ export class Workers {
       !isRecord(value) ||
       value["version"] !== release.version ||
       value["upstream"] !== release.upstream ||
-      value["workerProtocol"] !== release.workerProtocol ||
+      (value["workerProtocol"] !== release.workerProtocol &&
+        (verifier || value["workerProtocol"] !== 1)) ||
       typeof value["workerRules"] !== "string"
     )
       throw new Error(
@@ -2458,6 +2500,7 @@ export class Workers {
     ref: string,
     sha: string,
     signal: AbortSignal,
+    verifier: boolean,
   ) {
     const sessionID = newSessionID();
     const privateRef = `refs/pstack/placements/${sessionID}`;
@@ -2495,7 +2538,7 @@ export class Workers {
     try {
       const expected = repositoryKey(repository);
       await this.activateHostLocation(client, sessionID, signal);
-      await this.hostIdentity(client, directory, signal);
+      await this.hostIdentity(client, directory, signal, verifier);
       // The verification session only needs fetch endpoints; strip URL user info before recording its output.
       const listFetchRemotes = String.raw`git remote -v | sed -nE '/ \(fetch\)$/ { s#(://)[^/@[:space:]]*@#\1#; p; }'`;
       const remotes = await this.remoteShell(
@@ -2545,7 +2588,7 @@ export class Workers {
     command: string,
     signal: AbortSignal,
   ) {
-    const id = relayMessageID(
+    const id = messageID(
       Date.now(),
       `${sessionID}:${randomBytes(12).toString("hex")}`,
     );
@@ -2748,6 +2791,214 @@ export class Workers {
           ? [`${input.sessionID} descendants: ${errorText(children.reason)}`]
           : children.value),
       ],
+    };
+  }
+
+  private async verifiedHead(
+    sessionID: string,
+    runID: string,
+    signal: AbortSignal,
+  ) {
+    await this.assertHostedWorker(sessionID, runID, signal);
+    const session = await this.ctx.session.get({ sessionID }, { signal });
+    const scope = workerScope(session.metadata);
+    const assigned = scope?.verifierHead;
+    if (!filled(assigned))
+      throw new Error("This worker was not spawned as a verifier.");
+    const head = (
+      await git(
+        session.location.directory,
+        ["rev-parse", "--verify", "HEAD"],
+        signal,
+      )
+    ).toLowerCase();
+    return {
+      head,
+      assigned: assigned.toLowerCase(),
+      check: scope?.verifierCheck,
+    };
+  }
+
+  async checkVerifierCheckout(sessionID: string, input: unknown) {
+    if (!isRecord(input) || typeof input["command"] !== "string")
+      return undefined;
+    const session = await this.ctx.session.get({ sessionID });
+    const scope = workerScope(session.metadata);
+    if (
+      scope?.verifierHead === undefined ||
+      scope.verifierCheck !== input["command"].trim()
+    )
+      return undefined;
+    const head = scope.verifierHead;
+    const directory = session.location.directory;
+    const signal = AbortSignal.timeout(10_000);
+    const cwd =
+      typeof input["workdir"] === "string"
+        ? await realpath(path.resolve(directory, input["workdir"]))
+        : directory;
+    const [root, actual, changes] = await Promise.all([
+      git(cwd, ["rev-parse", "--show-toplevel"], signal),
+      git(cwd, ["rev-parse", "--verify", "HEAD"], signal),
+      git(cwd, ["status", "--porcelain", "--untracked-files=no"], signal),
+    ]);
+    if (root !== scope.directory || actual !== head || changes !== "")
+      throw new Error(
+        "The required verification check must run in its assigned checkout at the pinned head with clean tracked files.",
+      );
+    return head;
+  }
+
+  async recordHostedVerdict(input: RunInput, context: ToolContext) {
+    const { sessionID, signal } = context;
+    const session = await this.ctx.session.get({ sessionID }, { signal });
+    const scope = workerScope(session.metadata);
+    if (scope?.remote !== true || !filled(scope.runID)) return undefined;
+    if ((await this.deps.store.workerHold(sessionID))?.held ?? scope.held)
+      throw new Error("A held verifier cannot record a verdict.");
+    const { runID } = scope;
+    if (input.run !== undefined && input.run !== runID)
+      throw new Error("This verifier belongs to another run.");
+    if (input.verifier !== undefined && input.verifier !== sessionID)
+      throw new Error(
+        "A verifier records its own verdict. Omit verifier, or name this session.",
+      );
+    const { patch, result, evidence } = input;
+    if (!filled(patch) || !result || !filled(evidence))
+      throw new Error("verdict needs patch, result and evidence.");
+    const { head, assigned, check } = await this.verifiedHead(
+      sessionID,
+      runID,
+      signal,
+    );
+    if (head !== assigned)
+      throw new Error(
+        `The worktree is at ${head}, not the head this verifier was assigned.`,
+      );
+    if (filled(input.head) && input.head.trim().toLowerCase() !== head)
+      throw new Error("A verifier must report the head of its own worktree.");
+    const command = await executedCheck(
+      this.ctx,
+      sessionID,
+      evidence,
+      result,
+      head,
+      signal,
+    );
+    if (command === undefined) throw new Error(SHELL_CHECK_REQUIRED);
+    if (command !== check) throw new Error(CHECK_MISMATCH);
+    signal.throwIfAborted();
+    const id = randomUUID();
+    const receipt = {
+      id,
+      runID,
+      sessionID,
+      head,
+      check: command,
+      patch,
+      result,
+      evidence,
+      created: Date.now(),
+    };
+    await this.deps.store.putReceipt(receipt);
+    const target = scope.verifierTarget;
+    const reviewID = await publishVerdictReview(
+      this.ctx,
+      context,
+      target,
+      { id, head, result },
+      input.review,
+    );
+    if (reviewID !== undefined && target !== undefined)
+      await this.deps.store.attachReceiptReview(receipt, reviewID, target);
+    return {
+      content: `Recorded ${result} for patch ${patch} at ${head} in run ${runID} on this host. The run's owner reads it from here.`,
+    };
+  }
+
+  async hostedReceipt(sessionID: string, runID: string, signal: AbortSignal) {
+    const { head, assigned, check } = await this.verifiedHead(
+      sessionID,
+      runID,
+      signal,
+    );
+    const receipt = await this.deps.store.getReceipt(runID, sessionID);
+    const holds =
+      head === assigned &&
+      receipt?.head === head &&
+      receipt.check === check &&
+      (await executedCheck(
+        this.ctx,
+        sessionID,
+        receipt.evidence,
+        receipt.result,
+        head,
+        signal,
+      )) === receipt.check;
+    if (!holds) return { receipt: null };
+    const latest = await this.deps.store.getReceipt(runID, sessionID);
+    return { receipt: latest?.id === receipt.id ? latest : null };
+  }
+
+  async hostedVerdicts(run: RunRecord, signal: AbortSignal) {
+    const verifiers = (await this.deps.store.listWorkers(run.id)).filter(
+      (worker) =>
+        worker.verifier === true &&
+        worker.host !== undefined &&
+        matchesVerification(run, worker) &&
+        !isGone(worker),
+    );
+    const results = await Promise.allSettled(
+      verifiers.map(async (worker): Promise<VerdictRecord> => {
+        const reply = await this.remoteClient(worker)
+          .rpc(PstackRpc)
+          .verifierReceipt(
+            { sessionID: worker.id, runID: run.id },
+            {
+              ...this.remoteLocation(worker),
+              signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+            },
+          );
+        const receipt = isRecord(reply) ? reply["receipt"] : undefined;
+        if (receipt === null) throw new Error("it holds no current receipt");
+        if (
+          !isHostedReceipt(receipt) ||
+          receipt.runID !== run.id ||
+          receipt.sessionID !== worker.id ||
+          receipt.head !== worker.sha?.toLowerCase()
+        )
+          throw new Error("its receipt does not match the verified placement");
+        return {
+          id: receipt.id,
+          patch: receipt.patch,
+          head: receipt.head,
+          check: receipt.check,
+          verifier: worker.id,
+          result: receipt.result,
+          evidence: receipt.evidence,
+          ...(receipt.reviewID === undefined ||
+          receipt.reviewTarget === undefined
+            ? {}
+            : {
+                reviewID: receipt.reviewID,
+                reviewTarget: receipt.reviewTarget,
+              }),
+          sessionID: worker.id,
+          origin: "verifier",
+          created: receipt.created,
+        };
+      }),
+    );
+    return {
+      verdicts: results.flatMap((result) =>
+        result.status === "fulfilled" ? [result.value] : [],
+      ),
+      failures: results.flatMap((result, index) =>
+        result.status === "rejected"
+          ? [
+              `${String(verifiers[index]?.id)} on ${String(verifiers[index]?.host?.name)}: ${errorText(result.reason)}`,
+            ]
+          : [],
+      ),
     };
   }
 
@@ -3122,10 +3373,7 @@ export class Workers {
     const reply = round ? round.reply : lastReply(messages);
     await this.ctx.session.synthetic({
       sessionID: current.parentID,
-      id: relayMessageID(
-        origin.created,
-        `${current.runID}:${current.id}:${key}`,
-      ),
+      id: messageID(origin.created, `${current.runID}:${current.id}:${key}`),
       text: [
         `<pstack-worker-result session="${current.id}"${current.host ? ` host="${current.host.name}"` : ""} state="${state}">`,
         relayedReport(transcriptFailure, reply, error),
@@ -3157,7 +3405,7 @@ export class Workers {
   /**
    * Removes the session and created checkout of a spawn an earlier process cut short before its brief. A failure keeps
    * the record as it was, so the next start retries instead of marking a half-removed spawn as removed. Each order
-   * leaves a retry able to finish: a local record whose session is gone reads as lost, so its session goes last.
+   * leaves a retry able to finish. An already absent session is expected if the crash preceded its creation.
    */
   private async removeInterruptedSpawn(run: RunRecord, worker: WorkerRecord) {
     try {
@@ -3211,6 +3459,11 @@ export class Workers {
   }
 
   private async reconcileWorker(run: RunRecord, worker: WorkerRecord) {
+    if (worker.state === "pending" || worker.state === "placed") {
+      if (worker.boot !== boot())
+        await this.removeInterruptedSpawn(run, worker);
+      return;
+    }
     if (worker.host) {
       if (worker.state === "running" || worker.state === "idle") {
         try {
@@ -3221,8 +3474,7 @@ export class Workers {
             error,
           );
         }
-      } else if (worker.state === "pending" && worker.boot !== boot())
-        await this.removeInterruptedSpawn(run, worker);
+      }
       return;
     }
     if (!isInFlight(worker)) return;
@@ -3244,7 +3496,7 @@ export class Workers {
     try {
       messages = await this.ctx.session.context({ sessionID: worker.id });
     } catch (error) {
-      if (isSessionNotFoundError(error)) {
+      if (isMissingSession(error)) {
         await this.setState(worker, "lost", "its session is gone");
         return;
       }
@@ -3252,11 +3504,6 @@ export class Workers {
         `pstack: could not read worker ${worker.id} transcript during reconciliation`,
         error,
       );
-      return;
-    }
-    if (worker.state !== "running") {
-      if (worker.boot !== boot())
-        await this.removeInterruptedSpawn(run, worker);
       return;
     }
     if (!worker.linked) {
@@ -3321,7 +3568,7 @@ const SETTLED_STATES: Readonly<Record<string, WorkerState | undefined>> = {
 };
 
 const ignoreSessionNotFound = (error: unknown) => {
-  if (!isSessionNotFoundError(error)) throw error;
+  if (!isMissingSession(error)) throw error;
 };
 
 const appendCleanupError = (primary: unknown, cleanupError: unknown) =>
