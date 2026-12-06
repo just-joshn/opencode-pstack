@@ -12,6 +12,7 @@ import {
   historyWorker as workerRecord,
 } from "./fakes.ts";
 import { asCtx, toolContext, toolHarness } from "./recording-context.ts";
+import { errorMessage } from "./strict.ts";
 
 interface HistorySession {
   readonly id: string;
@@ -64,7 +65,6 @@ async function setup(
     readonly pageSize?: number;
     readonly inventory?: readonly string[];
     readonly inventoryAfterRefresh?: readonly string[];
-    readonly onList?: () => void;
   } = { sessions: [] },
 ) {
   const harness = toolHarness({
@@ -87,10 +87,9 @@ async function setup(
     ...harness.ctx,
     session: {
       ...harness.ctx.session,
-      list: (input: ListCall, request?: { signal?: AbortSignal }) => {
-        request?.signal?.throwIfAborted();
+      list: (input: ListCall, request: { signal: AbortSignal }) => {
+        request.signal.throwIfAborted();
         listCalls.push(input);
-        options.onList?.();
         const start = input.cursor === undefined ? 0 : Number(input.cursor);
         const page = options.sessions.slice(start, start + pageSize);
         const next = start + pageSize;
@@ -143,6 +142,7 @@ async function setup(
   return {
     store,
     harness,
+    ctx,
     listCalls,
     worktreeCalls,
     remoteContexts,
@@ -157,32 +157,16 @@ async function setup(
       return parsed;
     },
     reject: async (sessionID: string, input: HistoryInput) => {
-      try {
-        await execute(input, toolContext(sessionID));
-      } catch (error) {
-        return error instanceof Error ? error.message : String(error);
-      }
-      throw new Error("Expected the call to be rejected.");
+      const message = await errorMessage(
+        execute(input, toolContext(sessionID)),
+      );
+      if (message === "") throw new Error("Expected the call to be rejected.");
+      return message;
     },
   };
 }
 
 const caller = { id: "ses_caller", projectID: "proj_1", directory: REPO };
-
-await test("cancelling worktree history stops reading later session pages", async () => {
-  const controller = new AbortController();
-  const { run, listCalls } = await setup({
-    sessions: [caller, { ...caller, id: "ses_second" }],
-    pageSize: 1,
-    onList: () => {
-      controller.abort();
-    },
-  });
-  await expect(
-    run(caller.id, { action: "worktrees" }, controller.signal),
-  ).rejects.toHaveProperty("name", "AbortError");
-  expect(listCalls).toHaveLength(1);
-});
 
 await test("every history call asks permission for the requested directory first", async () => {
   const { run, harness } = await setup({ sessions: [caller] });
@@ -204,8 +188,10 @@ await test("every history call asks permission for the requested directory first
   ]);
 });
 
-await test("worktrees reports the inventory, every page of sessions, recorded workers of the project's runs and the latest activity per directory", async () => {
-  const { run, store, listCalls, worktreeCalls } = await setup({
+await test("worktrees reports the inventory and project activity across pages, and stops on cancellation", async ({
+  mock,
+}) => {
+  const { run, store, ctx, listCalls, worktreeCalls } = await setup({
     pageSize: 2,
     sessions: [
       { ...caller, updated: 50 },
@@ -330,6 +316,18 @@ await test("worktrees reports the inventory, every page of sessions, recorded wo
     [WORKTREE]: 90,
     "/x": 1,
   });
+
+  const controller = new AbortController();
+  const list = ctx.session.list.bind(ctx.session);
+  mock.method(ctx.session, "list", (...args: Parameters<typeof list>) => {
+    const page = list(...args);
+    controller.abort();
+    return page;
+  });
+  await expect(
+    run("ses_caller", { action: "worktrees" }, controller.signal),
+  ).rejects.toHaveProperty("name", "AbortError");
+  expect(listCalls).toHaveLength(4);
 });
 
 await test("worktrees counts a run whose owner is in the project but not in the session list, and ignores runs of other projects", async () => {

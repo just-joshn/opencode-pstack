@@ -28,6 +28,7 @@ import {
 import { RoleAgents } from "./src/role-agents.ts";
 import { PstackRpc, release } from "./src/rpc.js";
 import {
+  type CancellableRequest,
   getSessionIfFound,
   isRecord,
   OPEN_STATUSES,
@@ -191,12 +192,20 @@ async function setup(ctx: Plugin.Context) {
   await registerCommands(ctx, commands, existingCommands);
   await registerWebhookServer(ctx);
   // Collisions are read from the final registries at the caller's location, after every source's transform ran.
-  const collisionsAt = async (sessionID?: string, signal?: AbortSignal) => {
+  const collisionsAt = async (
+    sessionID?: string,
+    request?: CancellableRequest,
+  ) => {
     const directory =
       typeof sessionID === "string" && sessionID !== ""
-        ? (await getSessionIfFound(ctx, sessionID, signal))?.location.directory
+        ? (await getSessionIfFound(ctx, sessionID, request))?.location.directory
         : undefined;
-    return findCollisions(ctx, { skills, agents, commands }, directory, signal);
+    return findCollisions(
+      ctx,
+      { skills, agents, commands },
+      directory,
+      request,
+    );
   };
 
   await workers.registerTool();
@@ -227,7 +236,7 @@ async function setup(ctx: Plugin.Context) {
       await mode.refreshModelsEntries();
     },
     notes: async (sessionID, signal) =>
-      describeCollisions(await collisionsAt(sessionID, signal)),
+      describeCollisions(await collisionsAt(sessionID, { signal })),
   });
 
   await ctx.session.hook("experimental.idle", (event) =>
@@ -307,13 +316,14 @@ async function setup(ctx: Plugin.Context) {
       }
       const sessionID = input["sessionID"];
       const record = await store.getMode(sessionID);
-      const run = await store.runForSession(ctx, sessionID, signal);
+      const request = { signal };
+      const run = await store.runForSession(ctx, sessionID, request);
       const [runWorkers, automations, verdicts, collisions] = await Promise.all(
         [
           run ? store.listWorkers(run.id) : [],
           run ? store.listAutomations(run.id) : [],
           run ? store.listVerdicts(run.id) : [],
-          collisionsAt(sessionID, signal),
+          collisionsAt(sessionID, request),
         ],
       );
       const snapshot: unknown = JSON.parse(

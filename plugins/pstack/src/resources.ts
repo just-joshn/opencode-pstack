@@ -14,7 +14,7 @@ import { ConfigAgent } from "@opencode/schema/config/agent";
 import { Schema } from "effect";
 import { parse } from "yaml";
 import { formatRef, type ModelRef } from "./models.ts";
-import { type Ctx, isRecord } from "./run-state.ts";
+import { type CancellableRequest, type Ctx, isRecord } from "./run-state.ts";
 
 export const PACKAGE_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -227,13 +227,12 @@ export async function findCollisions(
     readonly commands: readonly CommandSpec[];
   },
   directory?: string,
-  signal?: AbortSignal,
+  request?: CancellableRequest,
 ): Promise<Collisions> {
   const at =
     typeof directory === "string" && directory !== ""
       ? { location: { directory } }
       : undefined;
-  const request = signal && { signal };
   const [skills, agents, commands] = await Promise.all([
     ctx.skill.list(at, request),
     ctx.agent.list(at, request),

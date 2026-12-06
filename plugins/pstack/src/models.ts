@@ -326,9 +326,9 @@ export function renderRoleFile(
 export async function writeRoleFile(
   file: string,
   text: string,
-  signal?: AbortSignal,
+  signal: AbortSignal,
 ) {
-  signal?.throwIfAborted();
+  signal.throwIfAborted();
   const directory = path.dirname(file);
   await mkdir(directory, { recursive: true });
   const existing = await lstat(file).catch((error: unknown) => {
@@ -347,7 +347,7 @@ export async function writeRoleFile(
   );
   try {
     await writeFile(temporary, text, { flag: "wx", mode: 0o644, signal });
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
     await rename(temporary, file);
   } catch (error) {
     await rm(temporary, { force: true });

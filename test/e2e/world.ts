@@ -256,6 +256,7 @@ export async function startWorld(options: WorldOptions = {}): Promise<World> {
     await writeRoleFile(
       roleFilePath(server.env),
       renderRoleFile("small", roles),
+      new AbortController().signal,
     );
   };
   let host: Server | undefined;

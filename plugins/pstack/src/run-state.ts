@@ -19,6 +19,9 @@ import { Schema } from "effect";
 import { UPSTREAM_REVISION } from "./rpc.js";
 
 export type Ctx = Plugin.Context;
+export interface CancellableRequest {
+  readonly signal: AbortSignal;
+}
 
 /**
  * Identifies this server process, so state an earlier process left behind is recognizable. OpenCode re-evaluates a
@@ -259,10 +262,10 @@ export const errorText = (error: unknown) =>
 export async function getSessionIfFound(
   ctx: Ctx,
   sessionID: string,
-  signal?: AbortSignal,
+  request?: CancellableRequest,
 ) {
   try {
-    return await ctx.session.get({ sessionID }, signal && { signal });
+    return await ctx.session.get({ sessionID }, request);
   } catch (error) {
     if (isSessionNotFoundError(error)) return undefined;
     throw error;
@@ -544,11 +547,11 @@ export class RunStore {
   async runForSession(
     ctx: Ctx,
     sessionID: string,
-    signal?: AbortSignal,
+    request?: CancellableRequest,
   ): Promise<RunRecord | undefined> {
     let current: string | undefined = sessionID;
     for (let depth = 0; current !== undefined && depth < 16; depth++) {
-      signal?.throwIfAborted();
+      request?.signal.throwIfAborted();
       const mode = await this.getMode(current);
       const modeRun = nonEmptyString(mode?.runID)
         ? await this.getRun(mode.runID)
@@ -559,7 +562,7 @@ export class RunStore {
       const session: Session | undefined = await getSessionIfFound(
         ctx,
         current,
-        signal,
+        request,
       );
       const marker = session?.metadata?.["pstack"];
       const markedRun =
@@ -567,7 +570,7 @@ export class RunStore {
           ? await this.getRun(marker["runID"])
           : undefined;
       if (markedRun) return markedRun;
-      current = session?.parentID ?? undefined;
+      current = session?.parentID;
     }
     return undefined;
   }
@@ -1160,7 +1163,9 @@ export function registerRunTool(ctx: Ctx, store: RunStore, hooks: RunHooks) {
         { sessionID: context.sessionID },
         { signal },
       );
-      const current = await store.runForSession(ctx, context.sessionID, signal);
+      const current = await store.runForSession(ctx, context.sessionID, {
+        signal,
+      });
       if (
         (current && current.sessionID !== context.sessionID) ||
         (await workerBoundary(ctx, store, session))
@@ -1230,7 +1235,7 @@ export function registerRunTool(ctx: Ctx, store: RunStore, hooks: RunHooks) {
     const runID = nonEmptyString(input.run) ? input.run : undefined;
     const run =
       runID === undefined
-        ? await store.runForSession(ctx, context.sessionID, signal)
+        ? await store.runForSession(ctx, context.sessionID, { signal })
         : await store.getRun(runID);
     if (!run)
       throw new Error(

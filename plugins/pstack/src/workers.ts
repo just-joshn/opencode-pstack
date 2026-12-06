@@ -32,6 +32,7 @@ import { type RoleAgents, VARIANT_BASES, variantID } from "./role-agents.ts";
 import { PstackRpc, release } from "./rpc.js";
 import {
   boot,
+  type CancellableRequest,
   type Ctx,
   errorText,
   getSessionIfFound,
@@ -2511,9 +2512,8 @@ export class Workers {
     return { location: { directory: worker.directory } };
   }
 
-  async remoteContext(worker: WorkerRecord, signal?: AbortSignal) {
+  async remoteContext(worker: WorkerRecord, request?: CancellableRequest) {
     const api = this.remoteClient(worker).session;
-    const request = signal && { signal };
     const session = await api.get({ sessionID: worker.id }, request);
     const marker = workerScope(session.metadata);
     if (
@@ -2529,7 +2529,8 @@ export class Workers {
   private async localTree(
     parentID: string,
     runID: string,
-    { created = 0, signal }: { created?: number; signal?: AbortSignal } = {},
+    created = 0,
+    request?: CancellableRequest,
   ) {
     const records = await this.deps.store.listWorkers(runID);
     const selected = new Map<string, WorkerRecord>();
@@ -2553,7 +2554,7 @@ export class Workers {
             limit: 100,
             ...(filled(cursor) ? { cursor } : {}),
           },
-          signal && { signal },
+          request,
         );
         for (const session of page.data) {
           if (session.parentID !== parent || session.time.created < created)
@@ -2583,12 +2584,9 @@ export class Workers {
   private async assertHostedWorker(
     sessionID: string,
     runID: string,
-    signal?: AbortSignal,
+    signal: AbortSignal,
   ) {
-    const session = await this.ctx.session.get(
-      { sessionID },
-      signal && { signal },
-    );
+    const session = await this.ctx.session.get({ sessionID }, { signal });
     const marker = workerScope(session.metadata);
     if (
       marker?.remote !== true ||
@@ -2600,13 +2598,11 @@ export class Workers {
       );
   }
 
-  async hostedTree(sessionID: string, runID: string, signal?: AbortSignal) {
+  async hostedTree(sessionID: string, runID: string, signal: AbortSignal) {
     await this.assertHostedWorker(sessionID, runID, signal);
-    const children = await this.localTree(
-      sessionID,
-      runID,
-      signal && { signal },
-    );
+    const children = await this.localTree(sessionID, runID, undefined, {
+      signal,
+    });
     const result = await this.refreshRemoteWorkers(children, runID, signal);
     return {
       workers: [...children, ...result.descendants],
@@ -2621,7 +2617,7 @@ export class Workers {
       action: "hold" | "resume";
       notice?: string;
     },
-    signal?: AbortSignal,
+    signal: AbortSignal,
   ) {
     await this.assertHostedWorker(input.sessionID, input.runID, signal);
     if (input.action === "resume") {
@@ -2629,9 +2625,10 @@ export class Workers {
       const children = await this.localTree(
         input.sessionID,
         input.runID,
-        signal && { signal },
+        undefined,
+        { signal },
       );
-      signal?.throwIfAborted();
+      signal.throwIfAborted();
       const results = await Promise.allSettled(
         children.map(async (child) => {
           if (!child.host) {
@@ -2667,7 +2664,7 @@ export class Workers {
       }
       return { failures };
     }
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
     await this.deps.store.putWorkerHold(input.sessionID, true);
     const [root, children] = await Promise.allSettled([
       this.interruptLocal(input.sessionID, input.notice ?? ""),
@@ -2687,7 +2684,7 @@ export class Workers {
     };
   }
 
-  async refreshRemoteProgress(run: RunRecord, signal?: AbortSignal) {
+  async refreshRemoteProgress(run: RunRecord, signal: AbortSignal) {
     return this.refreshRemoteWorkers(
       await this.deps.store.listWorkers(run.id),
       run.id,
@@ -2698,10 +2695,10 @@ export class Workers {
   private async refreshRemoteWorkers(
     workers: readonly WorkerRecord[],
     runID: string,
-    signal?: AbortSignal,
+    signal: AbortSignal,
   ) {
-    signal?.throwIfAborted();
-    const request = signal && { signal };
+    signal.throwIfAborted();
+    const request = { signal };
     const remote = workers.flatMap((worker) =>
       worker.host && !isGone(worker) ? [{ worker, host: worker.host }] : [],
     );
@@ -2751,7 +2748,7 @@ export class Workers {
         };
       }),
     );
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
     return {
       descendants: results.flatMap((result) =>
         result.status === "fulfilled" ? result.value.descendants : [],
@@ -2766,14 +2763,14 @@ export class Workers {
 
   async halt(run: RunRecord, notice: string) {
     return this.haltWorkers(
-      await this.localTree(run.sessionID, run.id, { created: run.created }),
+      await this.localTree(run.sessionID, run.id, run.created),
       notice,
     );
   }
 
   async interruptRunning(run: RunRecord) {
     const targets = (
-      await this.localTree(run.sessionID, run.id, { created: run.created })
+      await this.localTree(run.sessionID, run.id, run.created)
     ).filter((worker) =>
       run.status === "complete"
         ? Boolean(worker.host) || isInFlight(worker)

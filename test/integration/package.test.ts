@@ -167,14 +167,7 @@ await describe("package", async () => {
             "utf8",
           ),
         );
-        if (
-          typeof manifest !== "object" ||
-          manifest === null ||
-          !("version" in manifest) ||
-          typeof manifest.version !== "string"
-        )
-          throw new Error(`${name} has no string version`);
-        expect(manifest.version).toBe(version);
+        expect(manifest).toHaveProperty("version", version);
       }
       expect(await run("opencode", ["--version"], work, env())).toContain(
         "2.4.3",
