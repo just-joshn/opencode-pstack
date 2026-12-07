@@ -184,7 +184,7 @@ async function checkout(box: Sandbox, version: string, tagged?: "earlier") {
 async function plan(
   box: Sandbox,
   version: string,
-  github: number,
+  github: { status: number; body?: { draft: boolean } },
   tagged?: "earlier",
 ) {
   const { repo, head } = await checkout(box, version, tagged);
@@ -204,7 +204,7 @@ async function plan(
           REPOSITORY: "o/r",
           GH_TOKEN: "t",
           MOCK_FETCH: JSON.stringify({
-            [`${GH}v${version}`]: { status: github },
+            [`${GH}v${version}`]: github,
           }),
         }),
         GITHUB_SHA: head,
@@ -217,7 +217,7 @@ async function plan(
 
 await test("a corrective commit with an unchanged version releases when the earlier attempt never published", async () => {
   await inSandbox(async (box) => {
-    const result = await plan(box, "0.5.1", 404);
+    const result = await plan(box, "0.5.1", { status: 404 });
     expect(result.code).toBe(0);
     expect(result.outputs).toMatchObject({
       release: "true",
@@ -228,9 +228,23 @@ await test("a corrective commit with an unchanged version releases when the earl
   });
 });
 
+await test("a draft returned by the release lookup does not block a retry", async () => {
+  await inSandbox(async (box) => {
+    const result = await plan(box, "0.5.1", {
+      status: 200,
+      body: { draft: true },
+    });
+    expect(result.code).toBe(0);
+    expect(result.outputs["release"]).toBe("true");
+  });
+});
+
 await test("a version with a published GitHub release is not released again", async () => {
   await inSandbox(async (box) => {
-    const result = await plan(box, "0.5.1", 200);
+    const result = await plan(box, "0.5.1", {
+      status: 200,
+      body: { draft: false },
+    });
     expect(result.code).toBe(0);
     expect(result.outputs).toEqual({ release: "false" });
   });
@@ -238,38 +252,16 @@ await test("a version with a published GitHub release is not released again", as
 
 await test("a tag on another commit without a published release fails before any verification", async () => {
   await inSandbox(async (box) => {
-    const { repo } = await checkout(box, "0.5.1", "earlier");
-    const result = await capture(
-      [
-        "node",
-        "--input-type=module",
-        "--import",
-        path.join(box.dir, "mock-fetch.mjs"),
-        "-e",
-        nodeBody(run("plan", "Decide")),
-      ],
-      {
-        cwd: repo,
-        env: {
-          ...env(box, {
-            REPOSITORY: "o/r",
-            GH_TOKEN: "t",
-            MOCK_FETCH: JSON.stringify({ [`${GH}v0.5.1`]: { status: 404 } }),
-          }),
-          GITHUB_SHA: OTHER,
-          PATH: process.env["PATH"] ?? "",
-        },
-      },
-    );
+    const result = await plan(box, "0.5.1", { status: 404 }, "earlier");
     expect(result.code).toBe(1);
     expect(result.stderr).toContain("v0.5.1 points at");
-    expect(await box.outputs()).toEqual({});
+    expect(result.outputs).toEqual({});
   });
 });
 
 await test("a prerelease keeps its own dist-tag", async () => {
   await inSandbox(async (box) => {
-    const result = await plan(box, "0.6.0-beta.1", 404);
+    const result = await plan(box, "0.6.0-beta.1", { status: 404 });
     expect(result.outputs).toMatchObject({
       is_prerelease: "true",
       dist_tag: "beta",

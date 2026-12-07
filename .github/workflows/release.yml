@@ -67,8 +67,11 @@ jobs:
             const response = await fetch(`https://api.github.com/repos/${REPOSITORY}/releases/tags/${tag}`, {
               headers: { authorization: `Bearer ${GH_TOKEN}`, accept: "application/vnd.github+json" },
             })
-            if (response.status === 200) skip(`${tag} already has a published GitHub release`)
-            if (response.status !== 404) {
+            if (response.status === 200) {
+              const { draft } = await response.json()
+              if (draft === false) skip(`${tag} already has a published GitHub release`)
+              if (draft !== true) throw new Error(`GitHub did not identify the release state for ${tag}.`)
+            } else if (response.status !== 404) {
               console.error(`Looking up the ${tag} release returned HTTP ${response.status}.`)
               process.exit(1)
             }
