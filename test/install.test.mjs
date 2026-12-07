@@ -846,6 +846,16 @@ test("a leading mention ends at punctuation but not at a filename, path or longe
   }
 });
 
+test("a leading mention attaches a project skill such as a generated verification skill", async () => {
+  const dir = path.join(project, ".opencode/skills/verify-demo");
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, "SKILL.md"), "---\nname: verify-demo\ndescription: Drive the demo app.\n---\nVERIFY_DEMO_BODY\n");
+  await api("/api/location/reload", {});
+  await until(async () => (await api("/api/skill")).some(({ id }) => id === "verify-demo"), "project skill registered");
+  assert.deepEqual(await storedSkills({ text: "@poteto-mode @verify-demo PROJECT_SKILL" }), ["poteto-mode", "verify-demo"]);
+  assert.deepEqual(await storedSkills({ text: "@verify-demo @nobody PROJECT_SKILL_ONLY" }), ["verify-demo"]);
+});
+
 async function serveOn(pluginPath) {
   const dir = await mkdtemp(path.join(root, "alt-"));
   const home = path.join(dir, "home");
