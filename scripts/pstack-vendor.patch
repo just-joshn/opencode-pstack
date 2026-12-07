@@ -890,7 +890,7 @@ index 13d05372c84ca815eaedb213527cbeb3fb79342b..8ab0d8121f82268e1fb5180c26719c98
 
  The [Shipping playbook](../../skills/poteto-mode/playbooks/shipping.md) verifies each PR independently before it arms anything. One fresh agent per PR proves the behavior live, and the agent that judges a change is never the one that wrote it. Then Shipping lands only the contiguous verified run from the bottom, one PR at a time through GitHub by default or Origin when its CLI is available, and reports the first PR that breaks the chain. A verified PR sitting above an unverified one waits, because merging it would pull the gap in underneath.
 diff --git a/docs/guide/07-overnight.md b/docs/guide/07-overnight.md
-index 3f9ee8bdde67b1baa302f85e2ff0b395c05de7cc..4606b0af77a92cfebaa2188c837c80d1f765cbe7 100644
+index 3f9ee8bdde67b1baa302f85e2ff0b395c05de7cc..c7f184a346fcefef0be1658cbb0a6915b2b8737b 100644
 --- a/docs/guide/07-overnight.md
 +++ b/docs/guide/07-overnight.md
 @@ -1,6 +1,6 @@
@@ -925,7 +925,7 @@ index 3f9ee8bdde67b1baa302f85e2ff0b395c05de7cc..4606b0af77a92cfebaa2188c837c80d1
  - "fresh worktree off `<base>`" keeps the run from colliding with anything else you have open.
  - "don't ask me before committing" pre-answers the permission the agent would otherwise block on.
 -- `/loop` is Cursor's built-in wake mechanism, not a pstack skill. The [Autonomous run playbook](../../skills/poteto-mode/playbooks/autonomous-run.md) uses it to re-check the finish condition on events or a heartbeat.
-+- `/goal` is OpenCode's built-in loop, not a pstack skill. When the agent ends a turn, a reviewer checks the finish condition and sends it back to work until the condition holds or the agent reports a blocker. A skill mention inside `/goal` attaches nothing, so `@poteto-mode` goes in the handoff. Type `/goal pause` to hold the loop, `/goal resume` to restart it, and `/goal clear` to end it.
++- `/goal` is OpenCode's built-in loop, not a pstack skill. When the agent ends a turn, a reviewer checks the finish condition and sends it back to work. The goal ends when the condition holds or the agent reports a blocker. It can also pause on its own before then, such as after 50 rounds or when the reviewer cannot judge the condition, and the status bar then shows `goal paused`. A skill mention inside `/goal` attaches nothing, so `@poteto-mode` goes in the handoff. Type `/goal pause` to hold the loop, `/goal resume` to restart a paused goal, and `/goal clear` to end it.
  - The escape hatch lets it stop at a genuine dead end and write up why, which beats eight hours of creative goal reinterpretation.
 
 -Because you'll review this work after stepping away, `/poteto-mode` routes it through [`/figure-it-out`](../../skills/figure-it-out/SKILL.md), which designs the run's phases before any code and wires in the decision log.
@@ -67756,7 +67756,7 @@ aqpoS0Q^4;~?c2sW)QR$BW13BckN?>?Wq7p!
 
 diff --git a/docs/harness/opencode.md b/docs/harness/opencode.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..99bf18fe2f1ade5588d659addceae456d774bd86
+index 0000000000000000000000000000000000000000..3fabff1379f00180cf1e9ed95dec4f1f8764c665
 --- /dev/null
 +++ b/docs/harness/opencode.md
 @@ -0,0 +1,93 @@
@@ -67839,7 +67839,7 @@ index 0000000000000000000000000000000000000000..99bf18fe2f1ade5588d659addceae456
 +| Cursor cloud agents | Use local worktrees for disjoint outputs as in Subagent fields where permitted. Skip a step that needs the cloud agent itself, such as its dashboard status or its own machine. |
 +| A built-in PR tool | Use the forge command that the step gives, such as `gh pr create`. That is not a skip, so write no line. |
 +| Other Cursor commands, plugins or unavailable MCP tools | Use a separately installed, documented equivalent only if it provides the required behavior and permissions. Otherwise skip with the line. This package bundles `deslop`, `control-cli`, and `control-ui` from `cursor-team-kit`. Load them by ID. Do not invent a replacement for `/in-cloud`. |
-+| `/loop` | OpenCode's built-in `/goal <finish condition>` keeps a session working across turns. When the agent ends a turn, a reviewer checks the condition and sends it back to work until the condition holds or the agent reports a blocker. Only the user can start it, and an active goal shows as a message that begins `A goal is now active for this session.` When a step calls for `/loop` and no goal is active, tell the user once to send `/goal` with the finish condition, then keep working. Under a goal, end each turn with the condition's current state. Use an authorized OpenCode automation only for a time or event wake that `/goal` cannot express. |
++| `/loop` | OpenCode's built-in `/goal <finish condition>` keeps a session working across turns. When the agent ends a turn, a reviewer checks the condition and sends it back to work until the condition holds or the agent reports a blocker. The goal can also pause on its own, such as after 50 rounds or when its reviewer gives no verdict, and `/goal resume` restarts it. Only the user can start it, and an active goal shows as a message that begins `A goal is now active for this session.` When a step calls for `/loop` and no goal is active, tell the user once to send `/goal` with the finish condition, then keep working. Under a goal, end each turn with the condition's current state. Use an authorized OpenCode automation only for a time or event wake that `/goal` cannot express. |
 +| Custom Mode | OpenCode has no mode that keeps a skill on every turn. Tell the user to attach `@poteto-mode` at the start of each new task. |
 +| `/add-plugin`, Customize in the sidebar | Add the package to `plugins` in `opencode.json` or `opencode.jsonc`. See the [README install steps](../../README.md#install). |
 +| `make-bot-ui` | The skill needs Cursor Automations, so skip it with the line. Do not build a substitute webhook. |
@@ -68280,7 +68280,7 @@ index fb8360ac759260d643a7e66bfb97d9ed2b7d07b4..bbcd84aa877a7b55b2577d4b26d76115
  ## 2. Enforce first and delete dead prose
 
 diff --git a/skills/poteto-help/SKILL.md b/skills/poteto-help/SKILL.md
-index 62d7b73db5306800761025fd969cac52354ac6b6..932e6bc2eb0fc235d7b1975f58ddab16bf935302 100644
+index 62d7b73db5306800761025fd969cac52354ac6b6..cb753ccc37800a50b50c62aa2b343bf25299a0fe 100644
 --- a/skills/poteto-help/SKILL.md
 +++ b/skills/poteto-help/SKILL.md
 @@ -1,127 +1,127 @@
@@ -68472,7 +68472,7 @@ index 62d7b73db5306800761025fd969cac52354ac6b6..932e6bc2eb0fc235d7b1975f58ddab16
 -- `/loop` and `/create-skill` are Cursor built-ins.
 -- pstack has no `/orchestrate` skill. If the slash menu shows `/orchestrate`, another plugin provides it.
 +- `deslop`, `control-cli`, and `control-ui` come from Cursor's `cursor-team-kit` plugin. The OpenCode package bundles them as `@deslop`, `@control-cli`, and `@control-ui`.
-+- `/loop` and `/create-skill` are Cursor built-ins. In OpenCode, `/goal <finish condition>` keeps the session working until a reviewer judges the condition met. `/create-skill` has no OpenCode equivalent.
++- `/loop` and `/create-skill` are Cursor built-ins. In OpenCode, `/goal <finish condition>` keeps the session working until a reviewer judges the condition met or the agent reports a blocker. A goal can also pause on its own, such as after 50 rounds, and `/goal resume` restarts it. `/create-skill` has no OpenCode equivalent.
 +- pstack has no `orchestrate` skill. If a menu shows `/orchestrate`, another plugin provides it.
 
  ## Playbooks and principles
@@ -68553,7 +68553,7 @@ index 6b72b2e6081fdb78a3261bd77cf7334596d1ee20..4d940b883a144a6e3389cd991ad0ba2a
  - Pre-answer what the agent would stop for, such as "don't ask me before committing".
  - Ask for a decision log to audit later.
 diff --git a/skills/poteto-help/references/recipes.md b/skills/poteto-help/references/recipes.md
-index e2cebc3e0fb86c4b56c5590421b2398a614a67df..43a71de2e5bb1e72002a53852c76e56486138cf0 100644
+index e2cebc3e0fb86c4b56c5590421b2398a614a67df..80f3111c64fe9a1560a153325b2f4855344a9938 100644
 --- a/skills/poteto-help/references/recipes.md
 +++ b/skills/poteto-help/references/recipes.md
 @@ -4,50 +4,50 @@ Swap in the real paths, skills, and done checks. Informal wording works.
@@ -68635,7 +68635,7 @@ index e2cebc3e0fb86c4b56c5590421b2398a614a67df..43a71de2e5bb1e72002a53852c76e564
 -- `/poteto-mode autopilot these changes, but don't merge. i'll land them.`
 -- `/reflect capture what we learned so the next run doesn't repeat it.` Approve only edits that change a future decision.
 -- `/bro` restates the last reply in plain words.
-+- `@poteto-mode im going to bed. <goal> in a fresh worktree off <base>. done means <checks>. keep a decision log. don't ask me before committing. if you're truly stuck after a few hours, stop and write up why.` Then send `/goal <checks>` so the session keeps working until they pass.
++- `@poteto-mode im going to bed. <goal> in a fresh worktree off <base>. done means <checks>. keep a decision log. don't ask me before committing. if you're truly stuck after a few hours, stop and write up why.` Then send `/goal <checks>` so the session keeps working until they pass. If the status bar shows `goal paused` in the morning, send `/goal resume`.
 +- `@show-me-your-work catch me up on what you did last night.` Read its Attention section first.
 +- `@ketchup` catches you up on this chat since your last message and lists every call that waits on you.
 +- `@poteto-mode full autopilot on this queue. each item is independent.`
