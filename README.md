@@ -19,7 +19,7 @@ To try a local checkout, run `npm ci` there and use its absolute path in `plugin
 1. Attach [`@setup-pstack`](./skills/setup-pstack/SKILL.md) to set your budget and confirm model choices. This writes a model rule under your OpenCode configuration directory.
 2. Attach [`@poteto-mode`](./skills/poteto-mode/SKILL.md) and describe your task and how to verify it.
 
-You can attach any bundled skill by ID. Type the full id, such as `@poteto-help`. Attach several at once with `@tdd @unslop fix the retry bug`. With the plugin loaded, you can also start a headless prompt with a skill mention:
+You can attach any bundled skill by ID. Type the full id, such as `@poteto-help`. Attach several at once with `@tdd @unslop fix the retry bug`. Put every mention at the start of the prompt. A mention typed or pasted later in the prompt attaches only when you pick it from the TUI autocomplete. With the plugin loaded, you can also start a headless prompt with a skill mention:
 
 ```sh
 opencode run "@poteto-mode trace how retry state is stored"

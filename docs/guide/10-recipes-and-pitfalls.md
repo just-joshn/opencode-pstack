@@ -7,7 +7,7 @@ Prompts worth copying, then the mistakes everyone makes once. Swap in your own p
 ## Understand an unfamiliar subsystem
 
 ```text
-use @how first to understand how this initialization works. then use @why to figure out why it broke recently.
+@how @why first understand how this initialization works. then figure out why it broke recently.
 ```
 
 Mechanics first, history second. Each skill's report tells you which sources it searched, so you know what the answer is grounded in.
@@ -47,7 +47,7 @@ Ask only after the design settles. The plan is the deliverable, and it names the
 ## Get a second opinion on a design
 
 ```text
-ask @arena for a second opinion on this thread and our approach
+@arena give me a second opinion on this thread and our approach
 ```
 
 Your current design becomes one candidate among several, and the synthesis tells you whether the panel found something better or confirmed what you had. It costs little next to a design that is expensive to reverse.
@@ -71,7 +71,7 @@ The qualifiers do real work. "don't change anything yet" keeps it read-only, and
 ## Fix a bug through a failing test
 
 ```text
-@poteto-mode repro the duplicate write first. if there's a cheap test path, @tdd it. then fix and rerun.
+@poteto-mode @tdd repro the duplicate write first. if there's a cheap test path, write the failing test there. then fix and rerun.
 ```
 
 "if there's a cheap test path" matters. Forcing a test through brittle mocks proves less than running the real command, and the playbook is allowed to say so.

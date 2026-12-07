@@ -45,7 +45,7 @@ Installing changes nothing until the user attaches a skill. Only `@setup-pstack`
 
 If cost is the worry, say where the tokens go and how to spend fewer. pstack spends extra tokens on subagents and review panels. Rerun `@setup-pstack` and pick a smaller budget or cheaper models. A role set to `auto` or `inherit-parent` runs on the chat's model, which saves tokens when the chat runs on Auto or a cheaper model. A shorter panel list runs fewer subagents, one for each entry. Save `@poteto-mode` for work that needs rigor.
 
-The user types a skill as `@<name>`, such as `@poteto-mode`. In a one-shot run that is `opencode run "@poteto-mode <task>"`. The [OpenCode adapter](../../docs/harness/opencode.md) maps the Cursor names and lists the Cursor-only steps it skips.
+The user types a skill as `@<name>`, such as `@poteto-mode`. Mentions attach from the start of the prompt, so `@poteto-mode @tdd <task>` attaches both. A mention typed or pasted later in the prompt attaches only when the user picks it from the TUI autocomplete. In a one-shot run that is `opencode run "@poteto-mode <task>"`. The [OpenCode adapter](../../docs/harness/opencode.md) maps the Cursor names and lists the Cursor-only steps it skips.
 
 ## Start a task with `@poteto-mode`
 
