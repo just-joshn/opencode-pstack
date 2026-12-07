@@ -650,19 +650,24 @@ test("the installed statechart and watch-pr helpers run without writing into the
   assert.deepEqual(packaged.filter((file) => file.split(path.sep).includes("node_modules")), []);
 });
 
-test("concurrent installed statechart runs publish one cache copy", async () => {
+test("concurrent statechart runs succeed from a read-only install and write no cache", async () => {
   const scripts = path.join(pkgDir, "skills/statechart/scripts");
   const replay = path.join(scripts, "test/lean-corpus/Clean");
-  const cache = path.join(root, "statechart-parallel-cache");
-  await Promise.all(Array.from({ length: 8 }, async (_, index) => {
-    const out = path.join(root, `statechart-parallel-${index}`);
-    await run(path.join(scripts, "statechart"), [path.join(replay, "Clean.lean"), "main", "--out", out], {
-      env: { ...process.env, XDG_CACHE_HOME: cache, STATECHART_LEAN_REPLAY: replay },
-    });
-    assert.match(await readFile(path.join(out, "report.md"), "utf8"), /Clean\. Closed proof/);
-  }));
-  const copies = await readdir(path.join(cache, "pstack-statechart"), { recursive: true });
-  assert.equal(copies.filter((file) => path.basename(file) === "statechart.ts").length, 1);
+  const cache = path.join(root, "statechart-readonly-cache");
+  await mkdir(cache);
+  await run("chmod", ["-R", "a-w", pkgDir]);
+  try {
+    await Promise.all(Array.from({ length: 8 }, async (_, index) => {
+      const out = path.join(root, `statechart-readonly-${index}`);
+      await run(path.join(scripts, "statechart"), [path.join(replay, "Clean.lean"), "main", "--out", out], {
+        env: { ...process.env, XDG_CACHE_HOME: cache, STATECHART_LEAN_REPLAY: replay },
+      });
+      assert.match(await readFile(path.join(out, "report.md"), "utf8"), /Clean\. Closed proof/);
+    }));
+  } finally {
+    await run("chmod", ["-R", "u+w", pkgDir]);
+  }
+  assert.deepEqual(await readdir(cache), []);
 });
 
 test("headless prompts attach a leading mention and leave incidental mentions as text", async () => {

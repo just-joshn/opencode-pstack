@@ -7,8 +7,12 @@ while [ -L "$self" ]; do
     *) self=$(dirname "$self")/$link ;;
   esac
 done
-scripts=$(cd "$(dirname "$self")" && pwd -P)
+scripts=$(cd "$(dirname "$self")" && pwd -P) || exit 1
 entry=$scripts/statechart.ts
+installed=
+case $scripts in
+  */node_modules/*) installed=1 ;;
+esac
 version() {
   command -v "$1" >/dev/null || { echo 0; return; }
   "$1" --version 2>/dev/null | sed -n '1s/[^0-9]*\([0-9]*\)\.\([0-9]*\)\.\([0-9]*\).*/\1 \2 \3/p' | {
@@ -18,37 +22,17 @@ version() {
 }
 node=$(version node)
 if [ "$node" -ge 23006000 ] || { [ "$node" -ge 22018000 ] && [ "$node" -lt 23000000 ]; }; then
-  case $scripts in
-    */node_modules/*)
-      stamp=$(cd "$scripts" && find . -path ./test -prune -o -path ./node_modules -prune -o -type f -exec cksum {} + | sort | cksum | cut -d' ' -f1)
-      copy=${XDG_CACHE_HOME:-$HOME/.cache}/pstack-statechart/$stamp
-      if [ ! -f "$copy/statechart.ts" ]; then
-        (
-          mkdir -p "$(dirname "$copy")" || exit 1
-          staging=$(mktemp -d "$copy.XXXXXX") || exit 1
-          trap 'rm -rf "$staging"' 0
-          (cd "$scripts" && tar -cf - --exclude=./test --exclude=./node_modules .) | tar -xf - -C "$staging" || exit 1
-          node -e '
-            const { existsSync, renameSync } = require("node:fs");
-            const [, staging, copy] = process.argv;
-            try {
-              renameSync(staging, copy);
-            } catch (error) {
-              if (!existsSync(`${copy}/statechart.ts`)) throw error;
-            }
-          ' "$staging" "$copy"
-        ) || exit 1
-      fi
-      entry=$copy/statechart.ts
-      ;;
-  esac
-  exec node --disable-warning=ExperimentalWarning "$entry" "$@"
+  set -- "$entry" "$@"
+  if [ "$installed" ]; then set -- --require "$scripts/strip-types.cjs" "$@"; fi
+  exec node --disable-warning=ExperimentalWarning "$@"
 fi
 if [ "$(version bun)" -ge 1001005 ]; then
   exec bun "$entry" "$@"
 fi
 if [ "$(version deno)" -ge 2000000 ]; then
-  exec deno run --quiet --no-prompt --allow-read --allow-write --allow-run --allow-env "$entry" "$@"
+  set -- --allow-read --allow-write --allow-run --allow-env "$entry" "$@"
+  if [ "$installed" ]; then set -- --node-modules-dir=none "$@"; fi
+  exec deno run --quiet --no-prompt "$@"
 fi
 echo "statechart needs Node 22.18 to 22.x, Node 23.6 or later, Bun 1.1.5 or later, or Deno 2.0 or later." >&2
 exit 127

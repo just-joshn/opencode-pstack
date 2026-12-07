@@ -624,51 +624,98 @@ index bf64d5de06efce56152c4a6030a084213c69b228..11032da562542726cff3747832d91f91
  Keep one canonical log.
 
  ## The format
+diff --git a/skills/statechart/SKILL.md b/skills/statechart/SKILL.md
+index 700c456cc9d63e5dc29dcf25a9f1dfc4f9bccbd3..9f920e77d287baa702429d9885743ad3b7a8465c 100644
+--- a/skills/statechart/SKILL.md
++++ b/skills/statechart/SKILL.md
+@@ -10,7 +10,13 @@ Draw how a TLA+ system moves between states or how a Lean 4 proof works, in the
+
+ ## Run
+
+-`scripts/statechart` runs `scripts/statechart.ts` with Node 22.18 to 22.x, Node 23.6 or later, Bun 1.1.5 or later, or Deno 2.0 or later. On native Windows, run `node --disable-warning=ExperimentalWarning <skill dir>/scripts/statechart.ts` with Node 22.18 to 22.x, or Node 23.6 or later. The first positional argument picks TLA+ or Lean 4 mode. `--out DIR` must be new or empty in both modes.
++`scripts/statechart` runs `scripts/statechart.ts` with Node 22.18 to 22.x, Node 23.6 or later, Bun 1.1.5 or later, or Deno 2.0 or later. On native Windows, use the same supported Node versions and run:
++
++```text
++node --disable-warning=ExperimentalWarning --require "<skill dir>/scripts/strip-types.cjs" "<skill dir>/scripts/statechart.ts"
++```
++
++The first positional argument picks TLA+ or Lean 4 mode. `--out DIR` must be new or empty in both modes.
+
+ ### TLA+ models
+
 diff --git a/skills/statechart/scripts/statechart b/skills/statechart/scripts/statechart
-index 7d3aeb8c219bf20aea4cbc321892fca9cbd582f1..d919a05941c4fa64be38444c74f0951eba42bc5e 100755
+index 7d3aeb8c219bf20aea4cbc321892fca9cbd582f1..dedf4ada2c74edced646c4f85112735f71945849 100755
 --- a/skills/statechart/scripts/statechart
 +++ b/skills/statechart/scripts/statechart
-@@ -7,7 +7,8 @@ while [ -L "$self" ]; do
+@@ -7,7 +7,12 @@ while [ -L "$self" ]; do
      *) self=$(dirname "$self")/$link ;;
    esac
  done
 -entry=$(dirname "$self")/statechart.ts
-+scripts=$(cd "$(dirname "$self")" && pwd -P)
++scripts=$(cd "$(dirname "$self")" && pwd -P) || exit 1
 +entry=$scripts/statechart.ts
++installed=
++case $scripts in
++  */node_modules/*) installed=1 ;;
++esac
  version() {
    command -v "$1" >/dev/null || { echo 0; return; }
    "$1" --version 2>/dev/null | sed -n '1s/[^0-9]*\([0-9]*\)\.\([0-9]*\)\.\([0-9]*\).*/\1 \2 \3/p' | {
-@@ -17,6 +18,30 @@ version() {
+@@ -17,13 +22,17 @@ version() {
  }
  node=$(version node)
  if [ "$node" -ge 23006000 ] || { [ "$node" -ge 22018000 ] && [ "$node" -lt 23000000 ]; }; then
-+  case $scripts in
-+    */node_modules/*)
-+      stamp=$(cd "$scripts" && find . -path ./test -prune -o -path ./node_modules -prune -o -type f -exec cksum {} + | sort | cksum | cut -d' ' -f1)
-+      copy=${XDG_CACHE_HOME:-$HOME/.cache}/pstack-statechart/$stamp
-+      if [ ! -f "$copy/statechart.ts" ]; then
-+        (
-+          mkdir -p "$(dirname "$copy")" || exit 1
-+          staging=$(mktemp -d "$copy.XXXXXX") || exit 1
-+          trap 'rm -rf "$staging"' 0
-+          (cd "$scripts" && tar -cf - --exclude=./test --exclude=./node_modules .) | tar -xf - -C "$staging" || exit 1
-+          node -e '
-+            const { existsSync, renameSync } = require("node:fs");
-+            const [, staging, copy] = process.argv;
-+            try {
-+              renameSync(staging, copy);
-+            } catch (error) {
-+              if (!existsSync(`${copy}/statechart.ts`)) throw error;
-+            }
-+          ' "$staging" "$copy"
-+        ) || exit 1
-+      fi
-+      entry=$copy/statechart.ts
-+      ;;
-+  esac
-   exec node --disable-warning=ExperimentalWarning "$entry" "$@"
+-  exec node --disable-warning=ExperimentalWarning "$entry" "$@"
++  set -- "$entry" "$@"
++  if [ "$installed" ]; then set -- --require "$scripts/strip-types.cjs" "$@"; fi
++  exec node --disable-warning=ExperimentalWarning "$@"
  fi
  if [ "$(version bun)" -ge 1001005 ]; then
+   exec bun "$entry" "$@"
+ fi
+ if [ "$(version deno)" -ge 2000000 ]; then
+-  exec deno run --quiet --no-prompt --allow-read --allow-write --allow-run --allow-env "$entry" "$@"
++  set -- --allow-read --allow-write --allow-run --allow-env "$entry" "$@"
++  if [ "$installed" ]; then set -- --node-modules-dir=none "$@"; fi
++  exec deno run --quiet --no-prompt "$@"
+ fi
+ echo "statechart needs Node 22.18 to 22.x, Node 23.6 or later, Bun 1.1.5 or later, or Deno 2.0 or later." >&2
+ exit 127
+diff --git a/skills/statechart/scripts/statechart.ts b/skills/statechart/scripts/statechart.ts
+index 7ca45e769b782fb0022feca4935d59d0a9768826..3f6c3b04beb7313b7573a9e04d287f660e5a16b4 100644
+--- a/skills/statechart/scripts/statechart.ts
++++ b/skills/statechart/scripts/statechart.ts
+@@ -154,6 +154,9 @@ try {
+           "--allow-write",
+           "--allow-run",
+           "--allow-env",
++          ...(import.meta.dirname.split(path.sep).includes("node_modules")
++            ? ["--node-modules-dir=none"]
++            : []),
+         ]
+       : process.execArgv;
+     const workerArgs =
+diff --git a/skills/statechart/scripts/strip-types.cjs b/skills/statechart/scripts/strip-types.cjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e20aab46d7b4028bdf22948e01decac9ef5f2c7b
+--- /dev/null
++++ b/skills/statechart/scripts/strip-types.cjs
+@@ -0,0 +1,15 @@
++const { readFileSync } = require("node:fs");
++const { registerHooks, stripTypeScriptTypes } = require("node:module");
++const { pathToFileURL } = require("node:url");
++
++const scripts = new URL(".", pathToFileURL(__filename)).href;
++registerHooks({
++  load(url, context, nextLoad) {
++    if (!url.startsWith(scripts) || !url.endsWith(".ts")) return nextLoad(url, context);
++    return {
++      format: "module",
++      shortCircuit: true,
++      source: stripTypeScriptTypes(readFileSync(new URL(url), "utf8")),
++    };
++  },
++});
 diff --git a/skills/swarm/SKILL.md b/skills/swarm/SKILL.md
 index cf1deb77e2c7b83f9bda0551430ea166bf062977..308aa8bed3638b30df5e80709c982d6b89dd8651 100644
 --- a/skills/swarm/SKILL.md

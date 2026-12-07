@@ -154,6 +154,9 @@ try {
           "--allow-write",
           "--allow-run",
           "--allow-env",
+          ...(import.meta.dirname.split(path.sep).includes("node_modules")
+            ? ["--node-modules-dir=none"]
+            : []),
         ]
       : process.execArgv;
     const workerArgs =
