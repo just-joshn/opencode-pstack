@@ -4,9 +4,11 @@
 
 ### Changed
 
-- Package Cursor pstack's skills and agents as an OpenCode V2 plugin. The installer registers the bundled skill tree and native subagent definitions.
+- Package Cursor pstack's skills and agents as an OpenCode V2 plugin. The plugin registers the bundled skill tree and native subagents when OpenCode loads it.
 - Start a task with `@poteto-mode`. Use `@setup-pstack` to choose models from your OpenCode catalog. Setup can use choices from the previous `pstack/models.json` file as candidates for confirmation.
-- Test the npm tarball in a clean OpenCode 2.4.5 server before release. The smoke test loads the adapter, runs a native delegate on the selected model variant, and checks that the parent receives the result.
+- Document OpenCode installation and skill invocation in the README. The OpenCode adapter explains how to use the shared guide and what to do when a Cursor service is unavailable.
+- Add a maintainer script that refreshes the shared skills in place from the Claude Code tree in an external `cursor/plugins` checkout.
+- Check local documentation links, headings, skill names, and agent IDs in `npm test`. The release workflow also tests the npm tarball in a clean OpenCode 2.4.5 server.
 
 ### Upgrade notes
 
