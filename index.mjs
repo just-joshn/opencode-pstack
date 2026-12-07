@@ -15,6 +15,18 @@ async function readProfile(file) {
   return { fields, body: text.slice(frontmatter[0].length).trim() };
 }
 
+const filled = (value) => typeof value === "string" && value !== "";
+
+function validateAgent({ description, mode, permissions }) {
+  if (!filled(description)) throw new Error("missing description");
+  if (!["subagent", "primary", "all"].includes(mode)) throw new Error("mode must be subagent, primary or all");
+  if (permissions === undefined) return;
+  const valid = Array.isArray(permissions) && permissions.every((rule) =>
+    rule !== null && typeof rule === "object" && filled(rule.action) && filled(rule.resource) &&
+    ["allow", "deny", "ask"].includes(rule.effect));
+  if (!valid) throw new Error("permissions must be a list of {action, resource, effect} rules");
+}
+
 async function loadEach(entries, load) {
   const loaded = await Promise.all(entries.map(async (entry) => {
     try {
@@ -26,7 +38,7 @@ async function loadEach(entries, load) {
   return loaded.filter(Boolean);
 }
 
-const mention = /@([a-z0-9-]+)(?=$|\s|[:,;!?)"]|'s?(?![\w-])|\.(?:\.|\s|$))/iy;
+const mention = /@([a-z0-9-]+)(?=$|\s|[:,;!?)"]|'s?(?:$|\s|[:,;!?)"]|\.+(?:\s|$))|\.+(?:\s|$))/iy;
 
 function leadingMentions(text) {
   const found = [];
@@ -69,7 +81,11 @@ export default {
       (await readdir(agentsDir, { withFileTypes: true }))
         .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
         .map(({ name }) => ({ file: fileURLToPath(new URL(name, agentsDir)) })),
-      ({ file }) => readProfile(file),
+      async ({ file }) => {
+        const profile = await readProfile(file);
+        validateAgent(profile.fields);
+        return profile;
+      },
     );
 
     await ctx.skill.transform((editor) => {

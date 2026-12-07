@@ -5,6 +5,30 @@ permissions:
   - action: question
     resource: "*"
     effect: deny
+  - action: read
+    resource: "*"
+    effect: allow
+  - action: read
+    resource: "*.env"
+    effect: deny
+  - action: read
+    resource: ".env.*"
+    effect: deny
+  - action: read
+    resource: "*/.env.*"
+    effect: deny
+  - action: read
+    resource: "*.envrc"
+    effect: deny
+  - action: read
+    resource: ".envrc.*"
+    effect: deny
+  - action: read
+    resource: "*/.envrc.*"
+    effect: deny
+  - action: read
+    resource: "*.env.example"
+    effect: allow
 mode: subagent
 ---
 

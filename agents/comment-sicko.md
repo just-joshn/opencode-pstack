@@ -12,6 +12,12 @@ permissions:
     resource: "*/.ssh/*"
     effect: deny
   - action: external_directory
+    resource: "*/.aws/*"
+    effect: deny
+  - action: external_directory
+    resource: "*/.gnupg/*"
+    effect: deny
+  - action: external_directory
     resource: "*/.local/share/opencode/*"
     effect: deny
   - action: read
@@ -21,14 +27,53 @@ permissions:
     resource: "*.env"
     effect: deny
   - action: read
-    resource: "*.env.*"
+    resource: ".env.*"
+    effect: deny
+  - action: read
+    resource: "*/.env.*"
     effect: deny
   - action: read
     resource: "*.envrc"
     effect: deny
   - action: read
+    resource: ".envrc.*"
+    effect: deny
+  - action: read
+    resource: "*/.envrc.*"
+    effect: deny
+  - action: read
     resource: "*.env.example"
     effect: allow
+  - action: read
+    resource: "*.ssh/*"
+    effect: deny
+  - action: read
+    resource: "*id_rsa"
+    effect: deny
+  - action: read
+    resource: "*id_ed25519"
+    effect: deny
+  - action: read
+    resource: "*id_ecdsa"
+    effect: deny
+  - action: read
+    resource: "*id_dsa"
+    effect: deny
+  - action: read
+    resource: "*.aws/*"
+    effect: deny
+  - action: read
+    resource: "*.gnupg/*"
+    effect: deny
+  - action: read
+    resource: "*.netrc"
+    effect: deny
+  - action: read
+    resource: "*gh/hosts.yml"
+    effect: deny
+  - action: read
+    resource: "*opencode/auth.json"
+    effect: deny
   - action: glob
     resource: "*"
     effect: allow
