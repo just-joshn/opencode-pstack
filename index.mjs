@@ -63,9 +63,7 @@ export default {
     await ctx.session.hook("prompt", ({ prompt }) => {
       const match = prompt.text.match(/^\s*@([a-z0-9-]+)(?=\s|$)/);
       if (!match || !skillIDs.has(match[1])) return;
-      const id = match[1];
-      prompt.skills ??= [];
-      if (!prompt.skills.some((skill) => skill.id === id)) prompt.skills.push({ id });
+      prompt.skills = [...(prompt.skills ?? []), { id: match[1] }];
     });
   },
 };

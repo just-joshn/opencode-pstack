@@ -4,11 +4,11 @@ Run [Cursor's pstack skills and playbooks](https://github.com/cursor/plugins/tre
 
 ## Install
 
-Add the package to `plugins` in your `opencode.json` or `opencode.jsonc`. Pin the published version you want.
+Add the package to `plugins` in your `opencode.json` or `opencode.jsonc`. Pin the version so updates happen when you choose.
 
 ```jsonc
 {
-  "plugins": ["@justjoshn/opencode-pstack"]
+  "plugins": ["@justjoshn/opencode-pstack@0.7.0"]
 }
 ```
 
@@ -25,12 +25,12 @@ You can attach any bundled skill by ID. With the plugin loaded, you can also sta
 opencode run "@poteto-mode trace how retry state is stored"
 ```
 
-The plugin registers [`pstack/poteto-agent`](./agents/poteto-agent.md) for delegated work and [`pstack/comment-sicko`](./agents/comment-sicko.md) for comment review. Neither agent pins a model. The reviewer reads the scoped diff and reports findings. The parent applies accepted changes.
+The plugin registers [`pstack/poteto-agent`](./agents/poteto-agent.md) for delegated work and [`pstack/comment-sicko`](./agents/comment-sicko.md) for comment review. Neither agent pins a model. The reviewer reads the scoped diff and git history and reports findings. It cannot edit files or run other shell commands. The parent applies accepted changes.
 
-Read the [setup guide](./docs/guide/01-setup.md) for the model rule and [the shared guide](./docs/guide/README.md) for workflow examples. Some workflows use optional tooling such as `control-cli`, `control-ui`, or `deslop`. The [adapter](./docs/harness/opencode.md#cursor-only-features) explains how to handle missing tooling.
+Read the [setup guide](./docs/guide/01-setup.md) for the model rule and [the shared guide](./docs/guide/README.md) for workflow examples. The package also bundles [`@deslop`](./skills/deslop/SKILL.md), [`@control-cli`](./skills/control-cli/SKILL.md), and [`@control-ui`](./skills/control-ui/SKILL.md) from Cursor's `cursor-team-kit`, which `poteto-mode` uses before commits and when verifying a CLI or UI. Their license is in [`LICENSES/cursor-team-kit`](./LICENSES/cursor-team-kit/LICENSE). The [adapter](./docs/harness/opencode.md#cursor-only-features) explains how to handle other Cursor services.
 
 ## Source and tests
 
-The bundled skills and shared guide are a snapshot of the verified hybrid's generated OpenCode tree, based on [`cursor/plugins` at `dc596cc`](https://github.com/cursor/plugins/tree/dc596cc050ee187d0a3d67360e764e4c8238f543). The npm entry point, agent IDs, model setup, and report-only comment workflow are specific to this repo.
+The bundled skills and shared guide are a snapshot of the verified hybrid's generated OpenCode tree, based on [`cursor/plugins` at `dc596cc`](https://github.com/cursor/plugins/tree/dc596cc050ee187d0a3d67360e764e4c8238f543). The npm entry point, agent IDs, model setup, report-only comment workflow, bundled `cursor-team-kit` skills, and the installed-package fixes to the `statechart` launcher and `poteto-mode/scripts/bootstrap.ts` are specific to this repo.
 
 Run `npm ci` and `npm test`. The tests install a packed tarball in a clean OpenCode server with a scripted local model.

@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.7.0 - 2026-12-07
+
+### Changed
+
+- Rebuild the bundle from the verified hybrid of the generated `cursor/plugins` OpenCode tree at `dc596cc`. The OpenCode adapter validates model choices against the live catalog, keeps panel order, and requires explicit session IDs for transcript exports.
+- `pstack/comment-sicko` reports findings and no longer edits files. It can read the scoped diff and run `git log`, `git show`, `git blame`, and `gh pr view`. It cannot run other shell commands, write with `--output`, or redirect output to a file. `@no-comments` applies accepted findings in the parent session.
+- A prompt that starts with a bundled skill mention, such as `opencode run "@poteto-mode ..."`, attaches that skill once.
+- The `statechart` launcher runs from an installed package on Node by copying its scripts to `$XDG_CACHE_HOME/pstack-statechart`, because Node does not strip TypeScript types under `node_modules`. `watch-pr` uses the package's `commander` dependency instead of installing into the package directory.
+- The npm package excludes nested `node_modules` directories.
+
+### Removed
+
+- The agents `ci-watcher` and `thermo-nuclear-code-quality-review`.
+- The skills `check-compiler-errors`, `fix-ci`, `fix-merge-conflicts`, `get-pr-comments`, `loop-on-ci`, `make-pr-easy-to-review`, `new-branch-and-pr`, `pr-review-canvas`, `review-and-ship`, `run-smoke-tests`, `thermo-nuclear-code-quality-review`, `verify-this`, `weekly-review`, `what-did-i-get-done`, and `workflow-from-chats`. They were not part of pstack. `deslop`, `control-cli`, and `control-ui` remain because `poteto-mode` uses them.
+- The `scripts/generate-pstack-harness-tree.mjs` maintainer script.
+
+### Upgrade notes
+
+- Update the pinned version to `@justjoshn/opencode-pstack@0.7.0`. The model rule path stays `rules/pstack-models.md` under your OpenCode configuration directory.
+- If you used a removed agent or skill, install it separately before upgrading.
+
 ## 0.6.0 - 2026-12-07
 
 ### Changed

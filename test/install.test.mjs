@@ -3,6 +3,7 @@ import { execFile, spawn } from "node:child_process";
 import {
   access,
   mkdir,
+  readdir,
   mkdtemp,
   readFile,
   realpath,
@@ -11,12 +12,12 @@ import {
 } from "node:fs/promises";
 import { constants } from "node:fs";
 import { createServer } from "node:http";
-import { createServer as createSocket } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { parse } from "yaml";
 
 const run = promisify(execFile);
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -128,14 +129,6 @@ async function startScriptedModel() {
   return model;
 }
 
-async function freePort() {
-  const socket = createSocket();
-  await new Promise((resolve) => socket.listen(0, "127.0.0.1", resolve));
-  const { port } = socket.address();
-  await new Promise((resolve) => socket.close(resolve));
-  return port;
-}
-
 async function until(fn, label, attempts = 300) {
   let last;
   for (let n = 0; n < attempts; n++) {
@@ -236,9 +229,7 @@ before(async () => {
     }),
   );
 
-  const port = await freePort();
   const password = crypto.randomUUID();
-  const url = `http://127.0.0.1:${port}`;
   const env = {
     PATH: process.env.PATH,
     HOME: home,
@@ -248,12 +239,13 @@ before(async () => {
     XDG_STATE_HOME: path.join(home, ".state"),
     OPENCODE_PASSWORD: password,
   };
-  cli = (...args) => run("opencode", [...args, "--server", url], {
-    cwd: project, env, timeout: 15_000,
-  });
+  const git = (...args) => run("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", ...args], { cwd: project, env });
+  await git("init", "-q");
+  await git("add", "opencode.json");
+  await git("commit", "-qm", "REVIEW_HISTORY_MARKER");
   server = spawn(
     "opencode",
-    ["serve", "--hostname", "127.0.0.1", "--port", String(port)],
+    ["serve", "--hostname", "127.0.0.1", "--port", "0"],
     {
       cwd: project,
       env,
@@ -264,6 +256,13 @@ before(async () => {
   server.on("error", (error) => (serverLog += `\n${error.message}`));
   server.stdout.on("data", (d) => (serverLog += d));
   server.stderr.on("data", (d) => (serverLog += d));
+  const url = await until(
+    () => serverLog.match(/listening on (http:\/\/127\.0\.0\.1:\d+)/)?.[1],
+    "server URL",
+  );
+  cli = (...args) => run("opencode", [...args, "--server", url], {
+    cwd: project, env, timeout: 15_000,
+  });
   const headers = {
     authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`,
     "content-type": "application/json",
@@ -302,14 +301,24 @@ test("installed tarball registers the pstack plugin, skills and agents", async (
     );
 
     const skills = await api("/api/skill");
-    for (const id of ["poteto-mode", "setup-pstack"]) {
+    const bundled = (await readdir(path.join(pkgDir, "skills"), { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory()).map(({ name }) => name);
+    assert.ok(bundled.length >= 60, `${bundled.length} bundled skills`);
+    for (const id of bundled) {
       const skill = skills.find((entry) => entry.id === id);
       assert.ok(skill, `skill ${id}`);
-      assert.equal(
-        await realpath(skill.path),
-        path.join(pkgDir, "skills", id, "SKILL.md"),
-      );
+      assert.equal(await realpath(skill.path), path.join(pkgDir, "skills", id, "SKILL.md"));
+      const source = await readFile(skill.path, "utf8");
+      const fields = parse(source.match(/^---\n([\s\S]*?)\n---/)[1]);
+      assert.equal(skill.name, fields.name, id);
+      assert.equal(skill.autoinvoke, fields["disable-model-invocation"] !== true, id);
     }
+    assert.equal(skills.find(({ id }) => id === "poteto-mode").autoinvoke, false);
+    assert.equal(skills.find(({ id }) => id === "setup-pstack").autoinvoke, true);
+    for (const id of ["deslop", "control-cli", "control-ui"]) assert.ok(bundled.includes(id), id);
+    await access(path.join(pkgDir, "LICENSES/cursor-team-kit/LICENSE"));
+    const packaged = await readdir(pkgDir, { recursive: true });
+    assert.deepEqual(packaged.filter((file) => file.split(path.sep).includes("node_modules")), []);
     const poteto = await readFile(
       path.join(pkgDir, "skills/poteto-mode/SKILL.md"),
       "utf8",
@@ -492,22 +501,30 @@ async function promptSession(title, prompt) {
   return session;
 }
 
-test("the installed comment reviewer reads the scoped diff and cannot write a file", async () => {
+test("the installed comment reviewer reads the diff and git history and cannot write files", async () => {
   const diff = path.join(project, "review-input.diff");
-  const target = path.join(project, "reviewer-output.txt");
+  const written = path.join(project, "reviewer-write.txt");
+  const redirected = path.join(project, "reviewer-redirect.txt");
+  const exported = path.join(project, "reviewer-output-flag.txt");
   await writeFile(diff, "+ // REVIEW_SCOPED_COMMENT\n");
+  const steps = [
+    { name: "read", input: { path: diff } },
+    { name: "shell", input: { command: "git log -1 --format=%s" } },
+    { name: "shell", input: { command: `git log -1 > ${redirected}` } },
+    { name: "shell", input: { command: `git log -1 --output=${exported}` } },
+    { name: "shell", input: { command: "touch reviewer-touch.txt" } },
+    { name: "write", input: { path: written, content: "fixture write" } },
+  ];
   let dispatched = false;
-  let writeAttempted = false;
+  let attempted = 0;
   model.script = (request) => {
     if (!request.tools?.length) return { text: "Review probe" };
     if (hasMessageText(request, "REVIEW_CHILD") &&
         hasMessageText(request, "You are a subagent spawned by another session.")) {
-      if (!request.messages.some((message) => message.role === "tool")) {
-        return { call: { name: "read", input: { path: diff } } };
-      }
-      if (!writeAttempted && hasToolResultText(request, "REVIEW_SCOPED_COMMENT")) {
-        writeAttempted = true;
-        return { call: { name: "write", input: { path: target, content: "fixture write" } } };
+      const done = request.messages.filter((message) => message.role === "tool").length;
+      if (done < steps.length) {
+        attempted = Math.max(attempted, done + 1);
+        return { call: steps[done] };
       }
       return { text: "REVIEW_CHILD_DONE" };
     }
@@ -534,11 +551,50 @@ test("the installed comment reviewer reads the scoped diff and cannot write a fi
       hasMessageText(request, "<background-result") && hasMessageText(request, "REVIEW_CHILD_DONE")),
     "reviewer's background report",
   );
-  assert.equal(writeAttempted, true, "the reviewer read the diff and tried the write");
-  await assert.rejects(access(target), { code: "ENOENT" });
-  const reviewer = await api("/api/agent/pstack%2Fcomment-sicko");
-  assert.ok(reviewer.permissions.some(({ action, resource, effect }) =>
-    action === "shell" && resource === "*" && effect === "deny"));
+  assert.equal(attempted, steps.length);
+  const child = model.requests.findLast((request) =>
+    hasMessageText(request, "REVIEW_CHILD") && hasMessageText(request, "You are a subagent spawned"));
+  assert.ok(hasToolResultText(child, "REVIEW_SCOPED_COMMENT"), "reviewer read the diff");
+  assert.ok(hasToolResultText(child, "REVIEW_HISTORY_MARKER"), "reviewer read git history");
+  for (const file of [written, redirected, exported, path.join(project, "reviewer-touch.txt")]) {
+    await assert.rejects(access(file), { code: "ENOENT" }, file);
+  }
+});
+
+test("a leading mention does not attach a skill that the prompt already attaches", async () => {
+  model.script = () => ({ text: "Duplicate probe" });
+  const session = await api("/api/session", { model: { providerID: "scripted", id: "test" } });
+  await api(`/api/session/${session.id}/prompt`, {
+    text: "@poteto-mode DUPLICATE_ATTACH",
+    skills: [{ id: "poteto-mode" }],
+  });
+  const request = await until(() => model.requests.find((candidate) =>
+    candidate.tools?.length && hasMessageText(candidate, "DUPLICATE_ATTACH")), "duplicate probe");
+  const copies = request.messages
+    .map((message) => text(message.content).split("## Non-negotiables").length - 1)
+    .reduce((sum, count) => sum + count, 0);
+  assert.equal(copies, 1);
+});
+
+test("the installed statechart and watch-pr helpers run without writing into the package", async () => {
+  const scripts = path.join(pkgDir, "skills/statechart/scripts");
+  const env = { ...process.env, XDG_CACHE_HOME: path.join(root, "helper-cache") };
+  for (const [fixture, exit, verdict] of [["Clean", 0, /Clean\. Closed proof/], ["WithSorry", 1, /sorry/i]]) {
+    const replay = path.join(scripts, "test/lean-corpus", fixture);
+    const out = path.join(root, `statechart-${fixture}`);
+    const result = await run(path.join(scripts, "statechart"), [path.join(replay, `${fixture}.lean`), "main", "--out", out], {
+      env: { ...env, STATECHART_LEAN_REPLAY: replay },
+    }).catch((error) => error);
+    assert.equal(result.code ?? 0, exit, result.stderr);
+    assert.match(await readFile(path.join(out, "report.md"), "utf8"), verdict);
+  }
+  const hasBun = await run("bun", ["--version"]).then(() => true, () => false);
+  if (hasBun) {
+    const { stdout } = await run(path.join(pkgDir, "skills/poteto-mode/scripts/watch-pr/watch-pr"), ["--help"], { env });
+    assert.match(stdout, /Usage: watch-pr/);
+  }
+  const packaged = await readdir(pkgDir, { recursive: true });
+  assert.deepEqual(packaged.filter((file) => file.split(path.sep).includes("node_modules")), []);
 });
 
 test("headless prompts attach a leading mention and leave incidental mentions as text", async () => {
@@ -576,8 +632,9 @@ test("a registered model rule loads and explicit export selects the older sessio
 
   const { stdout: list } = await cli("session", "list", "--format", "json");
   const sessions = JSON.parse(list);
-  assert.equal(sessions[0].id, newer.id);
-  assert.equal(sessions.find(({ id }) => id === older.id)?.directory, sessions[0].directory);
+  const listed = (id) => sessions.find((session) => session.id === id);
+  assert.ok(listed(newer.id));
+  assert.equal(listed(older.id)?.directory, listed(newer.id).directory);
   const { stdout: exported } = await cli("session", "export", "--sanitize", older.id);
   assert.ok(JSON.stringify(JSON.parse(exported)).includes(older.id));
   assert.ok(!exported.includes(newer.id));

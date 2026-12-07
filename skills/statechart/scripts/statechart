@@ -7,7 +7,8 @@ while [ -L "$self" ]; do
     *) self=$(dirname "$self")/$link ;;
   esac
 done
-entry=$(dirname "$self")/statechart.ts
+scripts=$(cd "$(dirname "$self")" && pwd -P)
+entry=$scripts/statechart.ts
 version() {
   command -v "$1" >/dev/null || { echo 0; return; }
   "$1" --version 2>/dev/null | sed -n '1s/[^0-9]*\([0-9]*\)\.\([0-9]*\)\.\([0-9]*\).*/\1 \2 \3/p' | {
@@ -17,6 +18,19 @@ version() {
 }
 node=$(version node)
 if [ "$node" -ge 23006000 ] || { [ "$node" -ge 22018000 ] && [ "$node" -lt 23000000 ]; }; then
+  case $scripts in
+    */node_modules/*)
+      stamp=$(cd "$scripts" && find . -path ./test -prune -o -path ./node_modules -prune -o -type f -exec cksum {} + | sort | cksum | cut -d' ' -f1)
+      copy=${XDG_CACHE_HOME:-$HOME/.cache}/pstack-statechart/$stamp
+      if [ ! -f "$copy/statechart.ts" ]; then
+        mkdir -p "$(dirname "$copy")" || exit 1
+        staging=$(mktemp -d "$copy.XXXXXX") || exit 1
+        (cd "$scripts" && tar -cf - --exclude=./test --exclude=./node_modules .) | tar -xf - -C "$staging" || exit 1
+        mv "$staging" "$copy" 2>/dev/null || rm -rf "$staging"
+      fi
+      entry=$copy/statechart.ts
+      ;;
+  esac
   exec node --disable-warning=ExperimentalWarning "$entry" "$@"
 fi
 if [ "$(version bun)" -ge 1001005 ]; then
