@@ -1,6 +1,6 @@
 {
   "name": "@justjoshn/opencode-pstack",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Cursor pstack skills and agents for OpenCode V2",
   "type": "module",
   "license": "MIT",
@@ -19,6 +19,9 @@
     "docs/guide",
     "docs/harness",
     "LICENSES",
+    "!skills/statechart/scripts/dist",
+    "!skills/statechart/scripts/test/*",
+    "skills/statechart/scripts/test/lean-corpus",
     "!**/node_modules"
   ],
   "scripts": {

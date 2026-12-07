@@ -64,9 +64,14 @@ try {
       view: { type: "string" },
       out: { type: "string" },
       tactics: { type: "boolean" },
+      help: { type: "boolean", short: "h" },
     },
   });
   const flags = args.values;
+  if (flags.help) {
+    console.log(USAGE);
+    process.exit(0);
+  }
   const first = args.positionals[0];
   const isLean = first !== undefined && first.endsWith(".lean");
   if (isLean) {
@@ -101,6 +106,10 @@ const codeOf = (error: unknown) =>
   error instanceof Error && "code" in error ? error.code : undefined;
 
 try {
+  if (command.mode === "tla" && !command.specFile.endsWith(".tla"))
+    throw new Error(`Cannot check ${command.specFile}. Give a .tla spec or a .lean file.`);
+  if (command.mode === "tla" && !fs.existsSync(command.specFile))
+    throw new Error(`Cannot find the spec ${command.specFile}.`);
   if (command.mode === "tla" && !fs.existsSync(command.configFile))
     throw new Error(`Cannot find the TLC config ${command.configFile}. Pass --config FILE.`);
   if (

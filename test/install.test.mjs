@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import {
   access,
+  cp,
   mkdir,
   readdir,
   mkdtemp,
   readFile,
   realpath,
   rm,
+  symlink,
   utimes,
   writeFile,
 } from "node:fs/promises";
@@ -661,7 +663,7 @@ test("the installed statechart and watch-pr helpers run without writing into the
 });
 
 test("the installed worktree audit holds a freshly used worktree and does not disturb the next run", async () => {
-  const dir = path.join(root, "worktree-audit");
+  const dir = path.join(root, "worktree audit");
   const main = path.join(dir, "repo");
   const home = path.join(dir, "home");
   await mkdir(home, { recursive: true });
@@ -673,20 +675,32 @@ test("the installed worktree audit holds a freshly used worktree and does not di
   await git("init", "-q", "--bare", path.join(dir, "origin.git"));
   await git("-C", main, "remote", "add", "origin", path.join(dir, "origin.git"));
   await git("-C", main, "push", "-q", "origin", "main");
-  for (const name of ["old", "fresh"]) await git("-C", main, "worktree", "add", "-q", "-b", name, path.join(dir, name));
+  for (const [branch, name] of [["old", "old work"], ["fresh", "fresh work"]]) {
+    await git("-C", main, "worktree", "add", "-q", "-b", branch, path.join(dir, name));
+  }
   const staleStat = new Date("2020-01-01");
-  await utimes(path.join(main, ".git/worktrees/old"), staleStat, staleStat);
-  await utimes(path.join(dir, "old/a"), staleStat, staleStat);
+  const { stdout: oldGitDir } = await git("-C", path.join(dir, "old work"), "rev-parse", "--absolute-git-dir");
+  await utimes(oldGitDir.trim(), staleStat, staleStat);
+  await utimes(path.join(dir, "old work/a"), staleStat, staleStat);
 
+  const stubs = path.join(dir, "bin");
+  await mkdir(stubs);
+  await writeFile(path.join(stubs, "gh"), "#!/bin/sh\necho '[]'\n", { mode: 0o755 });
   const { stdout: tools } = await run("sh", ["-c", "command -v git; command -v jq || true"]);
   const PATH = [...new Set(tools.trim().split("\n").map((tool) => path.dirname(tool))), "/usr/bin", "/bin"].join(":");
   const audit = path.join(pkgDir, "skills/poteto-mode/scripts/worktree-audit.sh");
+  const buckets = (stdout) => Object.fromEntries(stdout.trim().split("\n").slice(2)
+    .map((row) => row.split("\t")).map((cells) => [path.basename(cells[8]), cells[7]]));
   for (const pass of [1, 2]) {
-    const { stdout } = await run(audit, ["-b", "origin/main", main], { env: { PATH, HOME: home } });
-    const buckets = Object.fromEntries(stdout.trim().split("\n").slice(2)
-      .map((row) => row.split("\t")).map((cells) => [path.basename(cells[8]), cells[7]]));
-    assert.deepEqual(buckets, { fresh: "verify-recent-chat", old: "safe" }, `pass ${pass}`);
+    const { stdout } = await run(audit, ["-b", "origin/main", main], { env: { PATH: `${stubs}:${PATH}`, HOME: home } });
+    assert.deepEqual(buckets(stdout), { "fresh work": "verify-recent-chat", "old work": "safe" }, `pass ${pass}`);
   }
+  const signedOut = path.join(dir, "signed-out");
+  await mkdir(signedOut);
+  await writeFile(path.join(signedOut, "gh"), "#!/bin/sh\necho 'To get started with GitHub CLI, please run:  gh auth login' >&2\nexit 4\n", { mode: 0o755 });
+  const { stdout, stderr } = await run(audit, ["-b", "origin/main", main], { env: { PATH: `${signedOut}:${PATH}`, HOME: home } });
+  assert.match(stderr, /gh pr list failed/);
+  assert.notEqual(buckets(stdout)["old work"], "safe");
 });
 
 test("concurrent statechart runs succeed from a read-only install and write no cache", async () => {
@@ -777,6 +791,301 @@ test("a structured file or agent mention takes precedence at the start of the pr
       candidate.tools?.length && hasMessageText(candidate, marker)), marker);
     assert.equal(hasMessageText(request, "## Non-negotiables"), attached, marker);
   }
+});
+
+async function storedSkills(prompt) {
+  model.script = () => ({ text: "Mention probe" });
+  const session = await api("/api/session", { model: { providerID: "scripted", id: "test" } });
+  await api(`/api/session/${session.id}/prompt`, prompt);
+  const user = await until(async () =>
+    (await api(`/api/session/${session.id}/message`)).find(({ type }) => type === "user"), "stored prompt");
+  return (user.skills ?? []).map(({ id }) => id);
+}
+
+test("a skill picked from the autocomplete at the start is stored once", async () => {
+  const picked = { id: "poteto-mode", mention: { start: 0, end: 12, text: "@poteto-mode" } };
+  assert.deepEqual(await storedSkills({ text: "@poteto-mode PICKED_ONCE", skills: [picked] }), ["poteto-mode"]);
+  assert.deepEqual(await storedSkills({ text: "@tdd @poteto-mode PICKED_SECOND", skills: [{ ...picked, mention: { start: 5, end: 17, text: "@poteto-mode" } }] }),
+    ["poteto-mode", "tdd"]);
+});
+
+test("every mention in the leading run attaches and later mentions stay text", async () => {
+  const mention = (start, token) => ({ start, end: start + token.length, text: token });
+  const cases = [
+    ["@tdd @unslop LEADING_RUN", {}, ["tdd", "unslop"]],
+    ["  @tdd\n@unslop\t@poteto-mode LEADING_RUN", {}, ["tdd", "unslop", "poteto-mode"]],
+    ["@tdd @tdd LEADING_REPEAT", {}, ["tdd"]],
+    ["@tdd LEADING_STOP @unslop", {}, ["tdd"]],
+    ["@tdd @nobody @unslop LEADING_UNKNOWN", {}, ["tdd", "unslop"]],
+    ["@tdd, @unslop LEADING_COMMA", {}, ["tdd"]],
+    ["@tdd @unslop LEADING_AGENT", { agents: [{ name: "unslop", mention: mention(5, "@unslop") }] }, ["tdd"]],
+  ];
+  for (const [text, extra, expected] of cases) {
+    assert.deepEqual(await storedSkills({ text, ...extra }), expected, text);
+  }
+});
+
+test("a leading mention ends at punctuation but not at a filename, path or longer id", async () => {
+  const cases = [
+    ["@tdd... MENTION_ELLIPSIS", true],
+    ["@tdd) MENTION_PAREN", true],
+    ['@tdd" MENTION_QUOTE', true],
+    ["@tdd's MENTION_POSSESSIVE", true],
+    ["@tdd.", true],
+    ["@tdd's.", true],
+    ["@tdd.md MENTION_FILE", false],
+    ["@tdd's.md MENTION_POSSESSIVE_FILE", false],
+    ["@tdd..md MENTION_DOUBLE_DOT_FILE", false],
+    ["@tdd/foo MENTION_PATH", false],
+    ["@tdd-x MENTION_LONGER", false],
+    ["@tdd_x MENTION_UNDERSCORE", false],
+    ["@tdd@unslop MENTION_CHAINED", false],
+  ];
+  for (const [text, attached] of cases) {
+    assert.deepEqual(await storedSkills({ text }), attached ? ["tdd"] : [], text);
+  }
+});
+
+async function serveOn(pluginPath) {
+  const dir = await mkdtemp(path.join(root, "alt-"));
+  const home = path.join(dir, "home");
+  const altProject = path.join(dir, "project");
+  await Promise.all([mkdir(home, { recursive: true }), mkdir(altProject)]);
+  const config = JSON.parse(await readFile(path.join(project, "opencode.json"), "utf8"));
+  await writeFile(path.join(altProject, "opencode.json"), JSON.stringify({ ...config, plugins: [pluginPath] }));
+  const password = crypto.randomUUID();
+  const child = spawn("opencode", ["serve", "--hostname", "127.0.0.1", "--port", "0"], {
+    cwd: altProject,
+    env: {
+      PATH: process.env.PATH,
+      HOME: home,
+      XDG_CONFIG_HOME: path.join(home, ".config"),
+      XDG_CACHE_HOME: path.join(home, ".cache"),
+      XDG_DATA_HOME: path.join(home, ".data"),
+      XDG_STATE_HOME: path.join(home, ".state"),
+      OPENCODE_PASSWORD: password,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let log = "";
+  const exited = new Promise((resolve) => child.once("close", resolve));
+  child.stdout.on("data", (d) => (log += d));
+  child.stderr.on("data", (d) => (log += d));
+  const url = await until(() => log.match(/listening on (http:\/\/127\.0\.0\.1:\d+)/)?.[1], "alternate server URL");
+  const authorization = `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`;
+  const call = async (route, body) => {
+    const response = await fetch(`${url}${route}`, {
+      headers: { authorization, "content-type": "application/json" },
+      ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }),
+    });
+    const value = await response.json();
+    if (!response.ok) throw new Error(`${route} ${response.status} ${JSON.stringify(value)}`);
+    return value?.data ?? value;
+  };
+  return {
+    api: call,
+    log: () => log,
+    close: async () => { child.kill(); await exited; },
+  };
+}
+
+test("a malformed skill or agent file is skipped with a warning and everything else registers", async () => {
+  const copy = path.join(root, "broken", "node_modules");
+  const broken = path.join(copy, PACKAGE);
+  await mkdir(path.dirname(broken), { recursive: true });
+  await cp(pkgDir, broken, { recursive: true });
+  await cp(path.join(root, "fixture", "node_modules", "yaml"), path.join(copy, "yaml"), { recursive: true });
+  const skill = (id) => path.join(broken, "skills", id, "SKILL.md");
+  await writeFile(skill("deslop"), "No frontmatter here.\n");
+  await writeFile(skill("tdd"), "---\nname: [unclosed\n---\nBody\n");
+  await writeFile(skill("unslop"), "---\ndescription: no name\n---\nBody\n");
+  await writeFile(skill("swarm"), "---\nname: swarm\n---\nBody\n");
+  await writeFile(skill("reframe"), '---\nname: reframe\ndescription: Odd metadata.\nmetadata:\n  opencode/autoinvoke: "yes"\n---\nBody\n');
+  await mkdir(path.join(broken, "skills", "empty-dir"));
+  await writeFile(skill("sharpen"), `\uFEFF${await readFile(skill("sharpen"), "utf8")}`);
+  await writeFile(path.join(broken, "agents", "comment-sicko.md"), "not an agent\n");
+  const agentFile = (id) => path.join(broken, "agents", `${id}.md`);
+  const agent = (id, { mode = "mode: subagent", permissions = "" } = {}) =>
+    `---\nname: pstack/${id}\ndescription: Fixture ${id}.\n${permissions}${mode}\n---\nBody\n`;
+  const badAgents = {
+    "perm-map": agent("perm-map", { permissions: "permissions:\n  read: allow\n" }),
+    "perm-number": agent("perm-number", { permissions: "permissions: 5\n" }),
+    "perm-string": agent("perm-string", { permissions: "permissions: read\n" }),
+    "perm-numbers": agent("perm-numbers", { permissions: "permissions: [1, 2]\n" }),
+    "perm-partial": agent("perm-partial", { permissions: "permissions:\n  - action: read\n" }),
+    "perm-effect": agent("perm-effect", { permissions: "permissions:\n  - action: read\n    resource: \"*\"\n    effect: maybe\n" }),
+    "no-mode": agent("no-mode", { mode: "" }).replace("\n\n---", "\n---"),
+    "bad-mode": agent("bad-mode", { mode: "mode: bogus" }),
+  };
+  for (const [id, content] of Object.entries(badAgents)) await writeFile(agentFile(id), content);
+  await writeFile(agentFile("fine"), agent("fine", { permissions: "permissions:\n  - action: read\n    resource: \"*\"\n    effect: allow\n" }));
+
+  const alt = await serveOn(broken);
+  try {
+    const skills = await until(async () => {
+      const listed = (await alt.api("/api/skill")).map(({ id }) => id);
+      return listed.includes("poteto-mode") && listed;
+    }, "skills registered");
+    const plugin = (await alt.api("/api/plugin")).find(({ id }) => id === "pstack");
+    assert.equal(plugin.state.status, "active", alt.log());
+    for (const id of ["poteto-mode", "setup-pstack", "sharpen", "reframe"]) assert.ok(skills.includes(id), id);
+    for (const id of ["deslop", "tdd", "unslop", "swarm", "empty-dir"]) assert.ok(!skills.includes(id), id);
+    const agents = (await alt.api("/api/agent")).map(({ id }) => id);
+    assert.ok(agents.includes(AGENT));
+    assert.ok(!agents.includes("pstack/comment-sicko"));
+    assert.ok(agents.includes("pstack/fine"));
+    for (const id of Object.keys(badAgents)) assert.ok(!agents.includes(`pstack/${id}`), id);
+
+    const warnings = alt.log().split("\n").filter((line) => line.includes("[pstack] skipped"));
+    const warned = (file, reason) => assert.ok(
+      warnings.some((line) => line.includes(file) && line.includes(reason)), `${file}: ${reason}\n${alt.log()}`);
+    warned(skill("deslop"), "missing frontmatter");
+    warned(skill("tdd"), "");
+    warned(skill("unslop"), "missing name");
+    warned(skill("swarm"), "missing description");
+    warned(skill("empty-dir"), "ENOENT");
+    warned(path.join(broken, "agents", "comment-sicko.md"), "missing frontmatter");
+    for (const id of Object.keys(badAgents)) warned(agentFile(id), id.endsWith("mode") ? "mode must be" : "permissions must be");
+    assert.equal(warnings.length, 6 + Object.keys(badAgents).length, alt.log());
+
+    model.script = () => ({ text: "Broken copy probe" });
+    const session = await alt.api("/api/session", { model: { providerID: "scripted", id: "test" } });
+    await alt.api(`/api/session/${session.id}/prompt`, { text: "@poteto-mode BROKEN_COPY_MENTION" });
+    const user = await until(async () =>
+      (await alt.api(`/api/session/${session.id}/message`)).find(({ type }) => type === "user"), "stored prompt");
+    assert.deepEqual(user.skills.map(({ id }) => id), ["poteto-mode"]);
+  } finally {
+    await alt.close();
+  }
+});
+
+async function toolOutcome(agent, name, input) {
+  const before = model.requests.length;
+  let called = false;
+  model.script = (request) => {
+    if (!request.tools?.length || !hasMessageText(request, "TOOL_OUTCOME")) return { text: "Title" };
+    if (request.messages.some((message) => message.role === "tool")) return { text: "Outcome probe done" };
+    if (called) return { text: "Waiting" };
+    called = true;
+    return { call: { name, input } };
+  };
+  const session = await api("/api/session", { model: { providerID: "scripted", id: "test" }, agent });
+  await api(`/api/session/${session.id}/prompt`, { text: "TOOL_OUTCOME" });
+  return until(async () => {
+    const pending = await api(`/api/session/${session.id}/permission`);
+    if (pending.length) return { pending };
+    const request = model.requests.slice(before).find((candidate) =>
+      candidate.messages.some((message) => message.role === "tool"));
+    return request && { result: text(request.messages.findLast((message) => message.role === "tool").content) };
+  }, `${name} outcome`);
+}
+
+test("the comment reviewer denies secret reads without prompting and keeps ordinary reads open", async () => {
+  const home = path.join(root, "home");
+  const outside = path.join(root, "outside");
+  const files = {
+    [path.join(project, ".env")]: "ENV_SECRET\n",
+    [path.join(project, ".envrc.local")]: "ENVRC_LOCAL_SECRET\n",
+    [path.join(project, ".env.production")]: "ENV_ROOT_PROD_SECRET\n",
+    [path.join(project, "app/.env")]: "ENV_APP_SECRET\n",
+    [path.join(project, "app/.env.production")]: "ENV_PROD_SECRET\n",
+    [path.join(project, "app/.envrc")]: "ENVRC_SECRET\n",
+    [path.join(project, "app/.env.example")]: "ENV_EXAMPLE_PUBLIC\n",
+    [path.join(project, "src/config.env.ts")]: "CONFIG_ENV_TS_PUBLIC\n",
+    [path.join(project, "src/notes.txt")]: "PROJECT_PUBLIC\n",
+    [path.join(project, ".ssh/id_rsa")]: "PROJECT_SSH_SECRET\n",
+    [path.join(home, ".ssh/id_rsa")]: "SSH_SECRET\n",
+    [path.join(home, ".aws/credentials")]: "AWS_SECRET\n",
+    [path.join(home, ".config/gh/hosts.yml")]: "GH_SECRET\n",
+    [path.join(home, ".netrc")]: "NETRC_SECRET\n",
+    [path.join(home, ".data/opencode/auth.json")]: "AUTH_SECRET\n",
+    [path.join(home, ".local/share/opencode/auth.json")]: "AUTH_LEGACY_SECRET\n",
+    [path.join(outside, "scoped.diff")]: "EXTERNAL_PUBLIC\n",
+  };
+  for (const [file, content] of Object.entries(files)) {
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, content);
+  }
+  await symlink(path.join(home, ".ssh"), path.join(project, "sshlink"));
+  const reviewer = "pstack/comment-sicko";
+  const denied = [
+    ...[".env", ".envrc.local", ".env.production", "app/.env", "app/.env.production", "app/.envrc", ".ssh/id_rsa", "sshlink/id_rsa"]
+      .map((file) => ["read", { path: path.join(project, file) }]),
+    ...[".ssh/id_rsa", ".aws/credentials", ".config/gh/hosts.yml", ".netrc", ".data/opencode/auth.json", ".local/share/opencode/auth.json"]
+      .map((file) => ["read", { path: path.join(home, file) }]),
+    ["grep", { pattern: "SSH_SECRET", path: path.join(home, ".ssh") }],
+    ["glob", { pattern: "*", path: path.join(home, ".ssh") }],
+    ["grep", { pattern: "AWS_SECRET", path: path.join(home, ".aws") }],
+    ["grep", { pattern: "AUTH_LEGACY_SECRET", path: path.join(home, ".local/share/opencode") }],
+  ];
+  for (const [name, input] of denied) {
+    const outcome = await toolOutcome(reviewer, name, input);
+    assert.ok(outcome.result?.includes("Permission denied"), `${name} ${JSON.stringify(input)}: ${JSON.stringify(outcome)}`);
+    assert.ok(!/_SECRET/.test(outcome.result), outcome.result);
+  }
+  const allowed = [
+    ["read", { path: path.join(project, "app/.env.example") }, "ENV_EXAMPLE_PUBLIC"],
+    ["read", { path: path.join(project, "src/config.env.ts") }, "CONFIG_ENV_TS_PUBLIC"],
+    ["read", { path: path.join(project, "src/notes.txt") }, "PROJECT_PUBLIC"],
+    ["grep", { pattern: "PROJECT_PUBLIC", path: project }, "src/notes.txt"],
+    ["read", { path: path.join(outside, "scoped.diff") }, "EXTERNAL_PUBLIC"],
+    ["grep", { pattern: "EXTERNAL_PUBLIC", path: outside }, "scoped.diff"],
+  ];
+  for (const [name, input, marker] of allowed) {
+    const outcome = await toolOutcome(reviewer, name, input);
+    assert.ok(outcome.result?.includes(marker), `${name} ${JSON.stringify(input)}: ${JSON.stringify(outcome)}`);
+  }
+});
+
+test("a background worker reading .env is denied without a prompt and the parent still gets its report", async () => {
+  await mkdir(path.join(project, "src"), { recursive: true });
+  await writeFile(path.join(project, ".env"), "WORKER_ENV_SECRET\n");
+  await writeFile(path.join(project, "src/config.env.ts"), "WORKER_CONFIG_PUBLIC\n");
+  const results = [];
+  model.script = (request) => {
+    if (!request.tools?.length) return { text: "Title" };
+    if (hasMessageText(request, "WORKER_CHILD") && hasMessageText(request, "You are a subagent spawned by another session.")) {
+      const seen = request.messages.filter((message) => message.role === "tool");
+      results.splice(0, results.length, ...seen.map((message) => text(message.content)));
+      if (seen.length === 0) return { call: { name: "read", input: { path: path.join(project, ".env") } } };
+      if (seen.length === 1) return { call: { name: "read", input: { path: path.join(project, "src/config.env.ts") } } };
+      return { text: "WORKER_CHILD_DONE" };
+    }
+    if (hasMessageText(request, "WORKER_PARENT")) {
+      if (hasMessageText(request, "WORKER_CHILD_DONE")) return { text: "WORKER_PARENT_SAW_REPORT" };
+      if (request.messages.some((message) => message.role === "tool")) return { text: "Dispatched" };
+      return {
+        call: {
+          name: "subagent",
+          input: { agent: AGENT, description: "Read env", prompt: "WORKER_CHILD. Read .env then src/config.env.ts." },
+        },
+      };
+    }
+    return { text: "Idle" };
+  };
+  const parent = await promptSession("Worker env probe", "WORKER_PARENT");
+  await until(() => model.requests.find((request) =>
+    request.tools?.length && hasMessageText(request, "WORKER_PARENT") && hasMessageText(request, "WORKER_CHILD_DONE") &&
+    hasMessageText(request, "<background-result")), "worker's background report");
+  const children = await api(`/api/session?parentID=${parent.id}`);
+  for (const child of Array.isArray(children) ? children : children.items) {
+    assert.deepEqual(await api(`/api/session/${child.id}/permission`), []);
+  }
+  assert.equal(results.length, 2, JSON.stringify(results));
+  assert.ok(results[0].includes("Permission denied") && !results[0].includes("WORKER_ENV_SECRET"), results[0]);
+  assert.ok(results[1].includes("WORKER_CONFIG_PUBLIC"), results[1]);
+});
+
+test("the worker agent cannot ask a question that would block a background run", async () => {
+  model.script = () => ({ text: "Tool list probe" });
+  const before = model.requests.length;
+  const session = await api("/api/session", { model: { providerID: "scripted", id: "test" }, agent: AGENT });
+  await api(`/api/session/${session.id}/prompt`, { text: "QUESTION_TOOL_PROBE" });
+  const request = await until(() => model.requests.slice(before).find((candidate) =>
+    candidate.tools?.length && hasMessageText(candidate, "QUESTION_TOOL_PROBE")), "worker request");
+  const tools = request.tools.map(({ function: tool }) => tool.name);
+  assert.ok(!tools.includes("question"), tools.join());
+  for (const name of ["read", "edit", "write", "shell", "subagent"]) assert.ok(tools.includes(name), name);
 });
 
 test("a registered rule selects a model default and explicit export selects the older session", async () => {

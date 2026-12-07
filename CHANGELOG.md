@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.8.0 - 2026-12-07
+
+### Fixed
+
+- A malformed `SKILL.md` or agent file no longer disables the whole plugin or breaks the agent list. The plugin skips that file, logs `[pstack] skipped <path>: <reason>` to the server log, and registers everything else. An agent file must have a `name`, a `description`, a `mode` of `subagent`, `primary`, or `all`, and `permissions` as a list of `{action, resource, effect}` rules. A file with a UTF-8 byte order mark now loads.
+- A skill picked from the TUI autocomplete at the start of a prompt is stored once, not twice.
+- Every skill mention in the leading run of a prompt attaches, so `@tdd @unslop fix the bug` attaches both. A mention may now end with `...`, `)`, `"`, or `'s`. A filename such as `@how.md`, `@how's.md`, or `@how..md`, a path such as `@how/x`, and a longer id such as `@how-x` do not attach.
+- `pstack/comment-sicko` denies reads of `.env`, `.env.*`, `.envrc`, and `.envrc.*` files instead of asking, so an unattended review no longer stalls on a permission prompt or gets cancelled by `opencode run`. It also cannot read SSH keys, `.aws`, `.gnupg`, `.netrc`, GitHub CLI tokens, or OpenCode's `auth.json`, including through a project path or symlink and under a custom `XDG_DATA_HOME`. `.env.example` and source files such as `config.env.ts` stay readable. Files under a `.env.d` directory stay denied.
+- `pstack/poteto-agent` denies `.env` reads instead of inheriting OpenCode's default prompt, and it can no longer call the `question` tool. Either one blocked a background delegate forever.
+- `worktree-audit.sh` handles worktree paths that contain spaces. When `gh` or `jq` is missing or `gh` is signed out, it prints a warning, shows `?` in the PR column, and buckets no worktree `safe`.
+- `watch-pr` stops at once with "gh is not authenticated" instead of retrying for about 12 minutes. It prints a clear error when Bun or `gh` is missing, and it never runs `bun install` inside the package.
+- `statechart --help` and `log.sh --help` print usage and exit 0. `statechart` names a missing spec file instead of its TLC config.
+- The guide, skills, and descriptions told you to type `/poteto-mode`, `/setup-pstack`, and other slash commands, which do nothing in OpenCode. They now use `@<skill>`. Guide page 5 no longer says `@deslop` is missing from the package.
+- Skills and guide pages that pointed at `~/.cursor/rules/pstack-models.mdc`, `.cursor/skills/`, or Cursor transcripts now give the OpenCode paths and commands. `poteto-help` describes OpenCode installation and use.
+
+### Changed
+
+- `npm test` checks every shipped Markdown file for broken links and fails on any `/<bundled-skill>` mention outside a path or URL, including inside bold, emphasis, links, and HTML.
+- The adapter covers Custom Mode, `/add-plugin`, `make-bot-ui`, Origin, and Project workers. Its setup section says where to find the `models` tool, recommends `inherit-parent` for a role with no available default, and has setup print the rule instead of writing it when it cannot ask you to confirm.
+- The README lists OpenCode behavior the plugin cannot change and the limit of the reviewer's secret guard. OpenCode checks `grep` against the search pattern, so a `grep` over a folder that contains a secret file, such as the project or your home folder, can still return its lines.
+- The npm package leaves out the `statechart` build output and test suites except the Lean replay fixtures. It drops from 685 files to 252.
+
+### Upgrade notes
+
+- Update the pinned version to `@justjoshn/opencode-pstack@0.8.0`.
+- If you upgrade from 0.5.0 or earlier, rerun `@setup-pstack`. Nothing reads `<config>/pstack/models.json` anymore.
+- `watch-pr` needs [Bun](https://bun.sh). Outside an npm install, run `bun install --cwd <package>/skills/poteto-mode/scripts` once.
+
 ## 0.7.0 - 2026-12-07
 
 ### Changed

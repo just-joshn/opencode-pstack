@@ -3,8 +3,15 @@
 # Usage: log.sh <logfile> <phase> <decision> <why> <evidence> <result>
 set -euo pipefail
 
+usage='usage: log.sh <logfile> <phase> <decision> <why> <evidence> <result>'
+case "${1-}" in
+-h | --help)
+	printf '%s\n' "$usage"
+	exit 0
+	;;
+esac
 if [ "$#" -ne 6 ]; then
-	printf 'usage: log.sh <logfile> <phase> <decision> <why> <evidence> <result>\n' >&2
+	printf '%s\n' "$usage" >&2
 	exit 1
 fi
 
