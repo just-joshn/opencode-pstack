@@ -21,7 +21,7 @@
     "LICENSES"
   ],
   "scripts": {
-    "test": "node --test test/install.test.mjs"
+    "test": "node scripts/check-pstack-docs.mjs && node --test test/install.test.mjs"
   },
   "dependencies": {
     "yaml": "2.9.1"

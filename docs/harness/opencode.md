@@ -1,8 +1,8 @@
 # pstack in OpenCode V2
 
-pstack skills use Cursor tool names and fields. Read this file once per OpenCode session, including child sessions that execute pstack skills. `<pstack>` is the absolute path to the installed package containing `skills/` and `docs/`. These mappings take precedence over Cursor instructions in the skills and their supporting files. The current OpenCode tool schema, available models, permissions, and policies take precedence over the mappings. Never pass a Cursor model slug directly to OpenCode.
+pstack's shared skills and guide use Cursor names. Read this adapter once per OpenCode session, including child sessions that execute pstack skills. `<pstack>` is the absolute path to the installed package containing `skills/` and `docs/`. Apply these mappings before following Cursor instructions or giving a user a prompt to copy. The current OpenCode tool schema, available models, permissions, and policies take precedence. Never pass a Cursor model slug directly to OpenCode.
 
-This adapter targets OpenCode V2, not the V1 `task`, `bash`, `permission`, or `variant` configuration interfaces. If Code Mode is active, use the tool's advertised namespace and schema through `execute`; otherwise use its direct name. Do not invent tool names or bypass a denied action through a different tool.
+This adapter targets OpenCode V2. Call direct tools by their advertised names. For tools listed in the Code Mode catalog, use their advertised namespaces and schemas through `execute`. Do not bypass a denied action through another tool.
 
 ## Tools
 
@@ -23,7 +23,7 @@ This adapter targets OpenCode V2, not the V1 `task`, `bash`, `permission`, or `v
 | --- | --- |
 | `subagent_type: generalPurpose` | `agent: "general"`. |
 | `poteto-agent`, `comment-sicko` | `agent: "pstack/poteto-agent"` and `agent: "pstack/comment-sicko"`. Use the actual registered IDs if a local configuration overrides them. Preserve the specialized agent instructions. |
-| The `model:` line in `poteto-agent`'s file | It is a Cursor model preference. Convert it with Models before use. A native agent can have a validated V2 `model` in its definition. For per-call overrides, supply the resolved `model` only when the user explicitly requested or confirmed that model selection and the tool allows it. Never forward the Cursor slug or a separate `effort` field. |
+| Cursor agent `model:` fields | The bundled OpenCode agents have no model pin. For a per-call override, supply a resolved `model` only when the user requested or confirmed it and the tool allows it. Never forward a Cursor slug or a separate `effort` field. |
 | `readonly: true` | `agent: "explore"` for a read-only exploration task. It can execute shell commands, so tell it not to change files or other state and compare `git status --short` before and after. For enforced read-only work, use a custom subagent with explicit permissions as described below. Do not replace a required specialized agent with `explore` if doing so would discard its instructions; use a read-only definition of that agent instead. |
 | `readonly: false` | `agent: "general"` or the required specialized agent. The child uses its own configured permissions, including any MCP tool access. |
 | `environment: "cloud"` | No cloud flag. When local isolation is an acceptable substitute, create a separate Git worktree and move the child session to it. See Worktree isolation. Report that the worker runs locally. If remote execution is required, skip the step. |
@@ -45,7 +45,7 @@ Use the configured subagent IDs. For a fresh call that inherits the parent's mod
 }
 ```
 
-The npm package registers the bundled agents with `mode: subagent`. For a manual install, place the same definitions under `.opencode/agents/pstack/` or `~/.config/opencode/agents/pstack/`. Pass the absolute path to `skills/poteto-mode/SKILL.md` in the poteto agent's brief. If a required specialized agent is missing, report it.
+The npm package registers the [bundled agent profiles](../../agents/) with `mode: subagent`. For a manual install, copy the profiles into a project or global OpenCode `agents` directory. Keep each profile's `name` field, which sets its agent ID. Pass the absolute path to `skills/poteto-mode/SKILL.md` in the poteto agent's brief. If a required specialized agent is missing, report it.
 
 For strict read-only work, use a separate subagent with the required agent body and [OpenCode permissions](https://opencode.ai/docs/permissions/#agents) that allow only the necessary reads. Agent rules apply after ordinary global permissions, so preserve narrower denies and use [hard policies](https://opencode.ai/docs/permissions/#policies) for restrictions that must never be overridden. The built-in `explore` agent and a clean Git status are not security boundaries. By default, subagent nesting is limited to one level. Do not increase `experimental.subagent_depth` without authorization.
 
@@ -57,7 +57,7 @@ For a local replacement for a Cursor cloud task, use OpenCode's `opencode.worktr
 git worktree add -b <unique-branch> <absolute-worktree-path> <base-ref>
 ```
 
-Use a distinct directory and branch for each independent writer. Give the child the absolute path, base commit, and scope. Instruct the child to use the V2 `opencode.session.move` utility with `directory` to move its own session into that worktree (direct tool name `opencode_session_move` when Code Mode is disabled). The move takes effect at a safe boundary. In a later call, verify the child's working directory and Git HEAD before any edits. If session relocation is unavailable, use explicitly scoped absolute file paths and worktree-scoped shell commands only if they provide sufficient isolation. If safe isolation cannot be established, skip the isolated task. Preserve worktrees with uncommitted work; do not force-remove them.
+Use a distinct directory and branch for each independent writer. Give the child the absolute path, base commit, and scope. A native child starts in the parent's location. If the session move utility is available, instruct the child to move to its worktree before editing. In a later tool call, verify the child's location and Git HEAD. If session relocation is unavailable, use explicit absolute paths and worktree-scoped shell commands only when those meet the isolation requirement. A worktree separates checkouts. It does not restrict filesystem access. If safe isolation cannot be established, skip the isolated task. Preserve worktrees with uncommitted work.
 
 ## Models
 
@@ -66,7 +66,7 @@ Use a distinct directory and branch for each independent writer. Give the child 
 | `claude-<family>-<version>-<effort>[-fast]` | Resolve the exact family and release to an available `provider/model` ID and a supported reasoning variant. Use `model: "provider/model#variant"` for an authorized override or native agent definition. Do not assume the Cursor `-fast` suffix has an equivalent; omit it unless an exact available model or variant implements that behavior. Report the difference. |
 | `gemini-*` or another non-Claude slug | Resolve it against the available chat-model catalog, using the appropriate provider and variant. V2 is not limited to Claude. If there is no verified match, request a choice or use the authorized inheritance fallback and report it. |
 | `auto` or `inherit-parent` | Treat these as pstack aliases, not OpenCode model IDs. Keep the specialized agent and omit the per-call `model`. The bundled agent definitions have no configured model, so they inherit the parent's model. If a local override sets an agent model, use an otherwise identical definition without a model, or explicitly pass the confirmed parent model and variant when authorized. |
-| The rule `~/.cursor/rules/pstack-models.mdc` | Use `~/.config/opencode/rules/pstack-models.md`, or the equivalent path under the actual OpenCode config directory. Register this file in the global `instructions` array. If absent from context, read it. Missing roles use the skill's defaults after resolving them against the catalog. |
+| The rule `~/.cursor/rules/pstack-models.mdc` | Use `rules/pstack-models.md` under the OpenCode config directory. Register it in the global `instructions` array. If the rule is absent from context, read it when permitted. Treat upstream defaults as suggestions for model setup. Without an authorized role choice, use the configured agent model or inherit the parent model. |
 | A role value `<model> <effort>` | Normalize to `provider/model#variant` (or `provider/model` when there is no selected variant). Separate `effort` and `variant` fields do not belong in the V2 `subagent` call. |
 
 The model override syntax is `providerID/modelID#variant`. Discover chat models using the advertised `models` tool or `opencode api get /api/model`. In the API result, use `providerID` and `modelID` from enabled chat models and check `variants` for the supported variant IDs. A model ID alone does not establish variant availability.
@@ -113,16 +113,17 @@ swarm workers: <opus-high>
 interrogate reviewers: <fable-high>, <opus-high>, <gemini-xhigh>
 ```
 
-After writing, read the rule and confirm the actual references, budget, and registration. Configured local instructions are loaded with `AGENTS.md` and can update when they change. If registration has not reached the current session, reload configuration or start a new session. Never claim that the Markdown rule changes OpenCode's model by itself; pstack applies it when selecting subagents.
+After writing, read the rule and confirm the references, budget, and registration. If the rule has not reached the current session, use `/reload` and check again. The rule gives the agent instructions for choosing subagent models. The plugin does not change the current chat model or independently apply the rule.
 
 ## Paths
 
 | Cursor | OpenCode V2 |
 | --- | --- |
 | `.cursor/skills/`, `~/.cursor/skills/` | `.opencode/skills/`, `~/.config/opencode/skills/`. For a separate pstack directory, register its `skills/` path in the V2 `skills` array. |
-| `.cursor/agents/`, `~/.cursor/agents/` | `.opencode/agents/`, `~/.config/opencode/agents/`. Place the pstack agents under `pstack/` to obtain IDs such as `pstack/poteto-agent`. |
+| `.cursor/agents/`, `~/.cursor/agents/` | `.opencode/agents/`, `~/.config/opencode/agents/`. Keep the bundled `name` fields to register the same IDs as the npm plugin. |
 | Cursor slash commands | `.opencode/commands/<name>.md`, `~/.config/opencode/commands/<name>.md`, or the V2 `commands` config. Registered skills use `@<skill-id>`; a slash command must exist separately. |
-| `~/.cursor/plugins/`, `.cursor-plugin/plugin.json` | Configure `@justjoshn/opencode-pstack` in `plugins` in `opencode.json(c)`. OpenCode loads the package's server entry point, which registers the bundled skills and agents. The Cursor manifest does not load in OpenCode. |
+| `/add-plugin pstack` or Cursor's Customize menu | Follow the [OpenCode installation instructions](../../README.md#install). Do not give Cursor installation instructions to OpenCode users. |
+| `~/.cursor/plugins/`, `.cursor-plugin/plugin.json` | Follow the [versioned OpenCode installation](../../README.md#install). OpenCode loads the package's server entry point, which registers the bundled skills and agents. OpenCode does not use the Cursor manifest. |
 | `.cursor/rules/*.mdc`, always-applied rules | Project `AGENTS.md`, global `~/.config/opencode/AGENTS.md`, or files explicitly registered in `instructions`. Convert Markdown content rather than copying Cursor rule metadata. The dedicated model rule is defined above. |
 | `https://github.com/cursor/plugins/blob/main/pstack/<path>` | Use `<pstack>/<path>` when it exists, including local `skills/`, `docs/guide/`, and `README.md`. Read the local version. Give the upstream URL when the user needs a link. |
 | Transcripts in `~/.cursor/projects/<slug>/agent-transcripts/` | Use `opencode session list --format json` to find candidate sessions and `opencode session export <sessionID>` to obtain a JSON transcript. Prefer `--sanitize` for sharing. Identify the correct session and its workspace before exporting. Use returned child IDs or V2 `GET /api/session?parentID=<sessionID>` to identify children and `GET /api/session/<sessionID>/message` for paginated messages if needed. Restrict access to this workspace and its relevant child sessions. Do not infer a session from timestamps alone or assume the Cursor JSONL layout. |
@@ -146,6 +147,7 @@ When a step requires a Cursor service with no configured equivalent, report `Ski
 | --- | --- |
 | Cursor Automations: routines, `update_state` calls, `api2.cursor.sh/automations` webhooks, routine wakes, and `SendToUser` secret requests | No documented drop-in compatibility with these Cursor APIs. Skip with the line. `opencode run` supports scripts and CI, but does not implement the Cursor routine protocol. Use a separately configured automation integration only when the required behavior is available and authorized. |
 | Cursor `/loop` | Use a native OpenCode automation when the runtime exposes one and the user authorizes unattended execution. Carry over the finish condition, interval or event, and stop rule. Otherwise skip the unattended part and perform any independent checks in the active turn. |
+| Cursor Custom Mode, including Option+Enter and Alt+Enter | Attach `@poteto-mode` to the task. Attach it again for a new task. The package does not provide a persistent mode or `--on`. |
 | Bugbot | Treat existing Bugbot review comments as ordinary forge review threads and use the skill's forge command to triage them. Skip a step that starts, waits for, or configures Bugbot when no authorized Bugbot integration supports it. |
 | Cursor cloud agents | Use a local worktree only for steps where local execution is sufficient, as described above. Skip steps that depend on Cursor's hosted machine, remote dashboard, cloud status, or secrets. A local child session is not a Cursor cloud agent. |
 | `/visualize` and the built-in `/create-skill` | Use Mermaid or a configured chart tool for `/visualize`. For `/create-skill`, use a registered authoring skill if available, or write a native `SKILL.md` under `.opencode/skills/` as documented in [OpenCode Skills](https://opencode.ai/docs/skills/). |
@@ -159,7 +161,7 @@ The installed-package smoke test uses OpenCode 2.4.5. See the [installation guid
 - [Cursor setup-pstack skill](https://github.com/cursor/plugins/blob/main/pstack/skills/setup-pstack/SKILL.md)
 - [Cursor poteto-agent definition](https://github.com/cursor/plugins/blob/main/pstack/agents/poteto-agent.md)
 - [OpenCode V2 tools](https://opencode.ai/docs/tools/)
-- [OpenCode V2 subagent source](https://github.com/anomalyco/opencode/blob/dev/packages/core/src/tool/plugin/subagent.ts)
+- [OpenCode 2.4.5 subagent source](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/core/src/tool/plugin/subagent.ts)
 - [OpenCode V2 agents](https://opencode.ai/docs/agents/)
 - [OpenCode V2 models](https://opencode.ai/docs/models/)
 - [OpenCode V2 skills](https://opencode.ai/docs/skills/)
