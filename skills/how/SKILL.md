@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # How
 
-Read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before following this skill. Its mappings apply to the Cursor instructions below and in supporting files.
+In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
 
 Explore the codebase to answer "how does X work?" questions.
 

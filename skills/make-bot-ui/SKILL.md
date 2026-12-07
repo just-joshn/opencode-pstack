@@ -8,7 +8,7 @@ disable-model-invocation: true
 ---
 # How to make a bot UI
 
-Read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before following this skill. Its mappings apply to the Cursor instructions below and in supporting files.
+In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
 
 Build a page the user clicks. A server on this computer POSTs JSON to a webhook routine. The bot wakes with that JSON. Keep the sender key on the server. Do not put the sender key in the browser, in chat, or in this skill.
 

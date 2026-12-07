@@ -98,7 +98,7 @@ continue
 keep going until done
 ```
 
-Short follow-ups work while the conversation holds the goal and playbook. Attach `@poteto-mode` for a new task. [Set up pstack](./01-setup.md#run-your-first-task) shows the OpenCode invocation.
+Short works because the playbook holds the structure, and a Custom Mode keeps `/poteto-mode` in context on every turn. [Set up pstack](./01-setup.md#run-your-first-task) shows how to start one. Your words carry the intent, and the skill carries the rigor.
 
 ## Switch tasks with "new task"
 
