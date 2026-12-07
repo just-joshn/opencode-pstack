@@ -2,12 +2,12 @@
 
 Prompts worth copying, then the mistakes everyone makes once. Swap in your own paths and finish conditions. The recipes are deliberately informal. That's how they get typed in practice, and the skills read intent fine.
 
-![She tastes a finished dish while robots cook from a recipe box, with pinned cards reading @how, @tdd, and /loop above the counter.](./images/recipes.jpg)
+![She tastes a finished dish while robots cook from a recipe box, with pinned cards reading @how, @tdd, and /goal above the counter.](./images/recipes.jpg)
 
 ## Understand an unfamiliar subsystem
 
 ```text
-use @how first to understand how this initialization works. then use @why to figure out why it broke recently.
+@how @why first understand how this initialization works. then figure out why it broke recently.
 ```
 
 Mechanics first, history second. Each skill's report tells you which sources it searched, so you know what the answer is grounded in.
@@ -47,7 +47,7 @@ Ask only after the design settles. The plan is the deliverable, and it names the
 ## Get a second opinion on a design
 
 ```text
-ask @arena for a second opinion on this thread and our approach
+@arena give me a second opinion on this thread and our approach
 ```
 
 Your current design becomes one candidate among several, and the synthesis tells you whether the panel found something better or confirmed what you had. It costs little next to a design that is expensive to reverse.
@@ -71,7 +71,7 @@ The qualifiers do real work. "don't change anything yet" keeps it read-only, and
 ## Fix a bug through a failing test
 
 ```text
-@poteto-mode repro the duplicate write first. if there's a cheap test path, @tdd it. then fix and rerun.
+@poteto-mode @tdd repro the duplicate write first. if there's a cheap test path, write the failing test there. then fix and rerun.
 ```
 
 "if there's a cheap test path" matters. Forcing a test through brittle mocks proves less than running the real command, and the playbook is allowed to say so.
@@ -79,7 +79,7 @@ The qualifiers do real work. "don't change anything yet" keeps it read-only, and
 ## Repro and fix a report with proof
 
 ```text
-@poteto-mode repro this with /verify-<app>. if it repros on main, fix it and show me a video as proof.
+@poteto-mode @verify-<app> repro this in the app. if it repros on main, fix it and show me a video as proof.
 ```
 
 "if it repros on main" lets the run stop early when the bug is already gone. The video lets you check the fix before you read the diff.
@@ -163,7 +163,7 @@ To watch the catch-up instead, run [`@ketchup-video`](../../skills/ketchup-video
 ## The pitfalls
 
 - **Enumerating skills in the prompt.** "use @architect then @arena then @interrogate" reorders steps the playbook already sequences. State the goal and constraints. Name a skill only to override a default.
-- **A vague finish condition.** "make it better" gives `/loop` nothing to check. Give a command or artifact that can pass or fail.
+- **A vague finish condition.** "make it better" gives `/goal` nothing to check. Give a command or artifact that can pass or fail.
 - **Leading with your theory of the cause.** The agent searches wherever you pointed. Ask it to restate the problem first, then share your hunch.
 - **Taking the first design.** One attempt locks in the first shape the model thought of. Ask for prototypes or `@architect` and pick from evidence.
 - **Polishing an abstract plan.** Adversarial review of a plan with no code behind it invents risks that will never happen. Settle the open questions with prototypes, then review what got built.

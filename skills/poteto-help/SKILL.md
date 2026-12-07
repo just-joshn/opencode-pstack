@@ -26,14 +26,14 @@ Infer the need from the message and the conversation. A named situation, such as
 
 Check the state that changes the answer, and mention it only when it does:
 
-- No `<config>/rules/pstack-models.md` (see the adapter's Paths) means `@setup-pstack` hasn't run for this user, so every role uses its default model.
+- No `<config>/rules/pstack-models.md` (see the adapter's Paths) means `@setup-pstack` hasn't run for this user. OpenCode passes a subagent model only when the user chose it, so every role runs on the chat's model, and each review panel runs all its seats on that one model.
 - No `verify-*` skill or other app harness in the project means agents have no scripted way to drive the app. Mention `@create-verification-skill` when the question is about proving a change works.
 - No formal verification skill in the project means no property is checked past what tests reach. Mention `@create-formal-verification-skill` when the question is about a race, an invariant, or another case tests rarely hit. When one exists and the code it covers changed after the commit it records as last in sync, mention `@maintain-formal-verification-skill` if the question touches that code.
 
 When the model rule is missing and it matters, ask whether the user wants to pick a model for each role and a reasoning budget now. It matters when the user is new, the question is about setup or cost, or the answer depends on which models run. Ask at most once per chat. If the need is also unclear, ask both questions together. Offer two choices:
 
 - Now: give them `@setup-pstack` to type, and answer their question too.
-- Later: answer their question, and add one line saying every role keeps its default model until they run `@setup-pstack`.
+- Later: answer their question, and add one line saying every role runs on the chat's model until they run `@setup-pstack`.
 
 ## Get set up
 
@@ -45,7 +45,7 @@ Installing changes nothing until the user attaches a skill. Only `@setup-pstack`
 
 If cost is the worry, say where the tokens go and how to spend fewer. pstack spends extra tokens on subagents and review panels. Rerun `@setup-pstack` and pick a smaller budget or cheaper models. A role set to `auto` or `inherit-parent` runs on the chat's model, which saves tokens when the chat runs on Auto or a cheaper model. A shorter panel list runs fewer subagents, one for each entry. Save `@poteto-mode` for work that needs rigor.
 
-The user types a skill as `@<name>`, such as `@poteto-mode`. In a one-shot run that is `opencode run "@poteto-mode <task>"`. The [OpenCode adapter](../../docs/harness/opencode.md) maps the Cursor names and lists the Cursor-only steps it skips.
+The user types a skill as `@<name>`, such as `@poteto-mode`. Mentions attach from the start of the prompt, so `@poteto-mode @tdd <task>` attaches both. A mention typed or pasted later in the prompt attaches only when the user picks it from the TUI autocomplete. In a one-shot run that is `opencode run "@poteto-mode <task>"`. The [OpenCode adapter](../../docs/harness/opencode.md) maps the Cursor names and lists the Cursor-only steps it skips.
 
 ## Start a task with `@poteto-mode`
 
@@ -116,7 +116,7 @@ Close calls:
 Not in pstack:
 
 - `deslop`, `control-cli`, and `control-ui` come from Cursor's `cursor-team-kit` plugin. The OpenCode package bundles them as `@deslop`, `@control-cli`, and `@control-ui`.
-- `/loop` and `/create-skill` are Cursor built-ins. OpenCode has no equivalent slash command.
+- `/loop` and `/create-skill` are Cursor built-ins. In OpenCode, `/goal <finish condition>` keeps the session working until a reviewer judges the condition met or the agent reports a blocker. A goal can also pause on its own, such as after 50 rounds, and `/goal resume` restarts it. `/create-skill` has no OpenCode equivalent.
 - pstack has no `orchestrate` skill. If a menu shows `/orchestrate`, another plugin provides it.
 
 ## Playbooks and principles

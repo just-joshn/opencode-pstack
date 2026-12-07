@@ -695,6 +695,28 @@ test("the installed worktree audit holds a freshly used worktree and does not di
     const { stdout } = await run(audit, ["-b", "origin/main", main], { env: { PATH: `${stubs}:${PATH}`, HOME: home } });
     assert.deepEqual(buckets(stdout), { "fresh work": "verify-recent-chat", "old work": "safe" }, `pass ${pass}`);
   }
+  const withChild = path.join(dir, "with-child");
+  await mkdir(withChild);
+  await writeFile(path.join(withChild, "gh"), "#!/bin/sh\necho '[]'\n", { mode: 0o755 });
+  const now = Date.now();
+  const parent = { id: "ses_parent", directory: main, updated: now };
+  const child = { id: "ses_child", parentID: parent.id, directory: path.join(dir, "old work"), updated: now };
+  const asApi = ({ directory, updated, ...session }) => ({ ...session, location: { directory }, time: { updated } });
+  await writeFile(path.join(withChild, "opencode"), [
+    "#!/bin/sh",
+    'case "$1 $2" in',
+    `"api get") case "$3" in`,
+    `*cursor=page2) cat <<'EOF'\n${JSON.stringify({ data: [asApi(child)], cursor: { next: "page3" } })}\nEOF\n;;`,
+    `*cursor=page3) echo '{"data":[],"cursor":{"next":"page3"}}' ;;`,
+    `*) cat <<'EOF'\n${JSON.stringify({ data: [asApi(parent)], cursor: { next: "page2" } })}\nEOF\n;;`,
+    "esac ;;",
+    "*) exit 1 ;;",
+    "esac",
+    "",
+  ].join("\n"), { mode: 0o755 });
+  const { stdout: delegated } = await run(audit, ["-b", "origin/main", main], { env: { PATH: `${withChild}:${PATH}`, HOME: home } });
+  assert.equal(buckets(delegated)["old work"], "verify-recent-chat", "a delegated session working in the worktree");
+
   const signedOut = path.join(dir, "signed-out");
   await mkdir(signedOut);
   await writeFile(path.join(signedOut, "gh"), "#!/bin/sh\necho 'To get started with GitHub CLI, please run:  gh auth login' >&2\nexit 4\n", { mode: 0o755 });
@@ -844,6 +866,26 @@ test("a leading mention ends at punctuation but not at a filename, path or longe
   for (const [text, attached] of cases) {
     assert.deepEqual(await storedSkills({ text }), attached ? ["tdd"] : [], text);
   }
+});
+
+test("a leading mention attaches a project skill such as a generated verification skill", async () => {
+  const ids = ["verify-demo", "VerifyDemo", "verify_demo", "verify.demo"];
+  for (const id of ids) {
+    const dir = path.join(project, ".opencode/skills", id);
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, "SKILL.md"), `---\nname: ${id}\ndescription: Drive the demo app.\n---\nVERIFY_DEMO_BODY\n`);
+  }
+  await api("/api/location/reload", {});
+  await until(async () => {
+    const registered = (await api("/api/skill")).map(({ id }) => id);
+    return ids.every((id) => registered.includes(id));
+  }, "project skills registered");
+  assert.deepEqual(await storedSkills({ text: "@poteto-mode @verify-demo PROJECT_SKILL" }), ["poteto-mode", "verify-demo"]);
+  assert.deepEqual(await storedSkills({ text: "@verify-demo @nobody PROJECT_SKILL_ONLY" }), ["verify-demo"]);
+  for (const id of ids.slice(1)) {
+    assert.deepEqual(await storedSkills({ text: `@${id} PROJECT_SKILL_ID` }), [id], id);
+  }
+  assert.deepEqual(await storedSkills({ text: "@verify.demo." }), ["verify.demo"], "a sentence-ending period");
 });
 
 async function serveOn(pluginPath) {

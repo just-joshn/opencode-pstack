@@ -105,14 +105,23 @@ slug=$(printf '%s' "$main_wt" | sed 's#^/##; s#/#-#g')
 transcripts="$HOME/.cursor/projects/$slug/agent-transcripts"
 now=$(date +%s)
 
-# OpenCode sessions of every worktree of this repo, fetched once as
-# [{directory, updated}] with updated in epoch ms. Empty without opencode.
+# OpenCode sessions of every worktree of this repo, delegated child sessions
+# included, fetched once as [{directory, updated}] with updated in epoch ms.
+# `opencode session list` omits child sessions, so page through the API.
 sessions=$(mktemp)
-if [ "$have_jq" = yes ] && command -v opencode >/dev/null 2>&1 &&
-	raw=$(cd "$main_wt" && opencode session list --format json 2>/dev/null); then
-	printf '%s' "$raw" | jq '[.[] | {directory, updated}]' >"$sessions" 2>/dev/null
+echo "[]" >"$sessions"
+if [ "$have_jq" = yes ] && command -v opencode >/dev/null 2>&1; then
+	route="/api/session?limit=1000"
+	while page=$(cd "$main_wt" && opencode api get "$route" 2>/dev/null) &&
+		printf '%s' "$page" | jq -s '.[0] + [.[1].data[] | {directory: .location.directory, updated: .time.updated}]' \
+			"$sessions" - >"$sessions.page" 2>/dev/null; do
+		mv "$sessions.page" "$sessions"
+		next=$(printf '%s' "$page" | jq -r 'if (.data | length) > 0 then .cursor.next // empty else empty end')
+		[ -n "$next" ] || break
+		route="/api/session?cursor=$next"
+	done
+	rm -f "$sessions.page"
 fi
-[ -s "$sessions" ] || echo "[]" >"$sessions"
 
 echo "# base: $base"
 printf "SIZE\tAGE\tMERGED\tDIRTY\tREMOTE\tPR\tLAST_CHAT\tBUCKET\tWORKTREE\n"

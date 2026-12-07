@@ -1,6 +1,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
+import { leadingMentions } from "./mentions.mjs";
 
 const skillsDir = new URL("./skills/", import.meta.url);
 const agentsDir = new URL("./agents/", import.meta.url);
@@ -36,24 +37,6 @@ async function loadEach(entries, load) {
     }
   }));
   return loaded.filter(Boolean);
-}
-
-const mention = /@([a-z0-9-]+)(?=$|\s|[:,;!?)"]|'s?(?:$|\s|[:,;!?)"]|\.+(?:\s|$))|\.+(?:\s|$))/iy;
-
-function leadingMentions(text) {
-  const found = [];
-  let at = 0;
-  for (;;) {
-    const gap = text.slice(at).search(/\S/);
-    if (gap < 0) return found;
-    at += gap;
-    if (text[at] !== "@") return found;
-    mention.lastIndex = at;
-    const match = mention.exec(text);
-    if (!match) return found;
-    found.push({ id: match[1].toLowerCase(), start: at });
-    at = mention.lastIndex;
-  }
 }
 
 export default {
@@ -105,13 +88,18 @@ export default {
       }
     });
 
-    const skillIDs = new Set(skills.map(({ id }) => id));
-    await ctx.session.hook("prompt", ({ prompt }) => {
+    await ctx.session.hook("prompt", async ({ prompt }) => {
+      const mentions = leadingMentions(prompt.text);
+      if (!mentions.length) return;
+      const skillIDs = (await ctx.skill.list()).data.map(({ id }) => id);
+      const resolve = (typed) => skillIDs.find((id) => id === typed) ??
+        skillIDs.find((id) => id.toLowerCase() === typed.toLowerCase());
       const attachments = [...(prompt.files ?? []), ...(prompt.agents ?? [])];
       const attached = new Set((prompt.skills ?? []).map(({ id }) => id));
       const added = [];
-      for (const { id, start } of leadingMentions(prompt.text)) {
-        if (!skillIDs.has(id) || attached.has(id)) continue;
+      for (const { id: typed, start } of mentions) {
+        const id = resolve(typed);
+        if (!id || attached.has(id)) continue;
         if (attachments.some(({ mention }) => mention?.start === start)) continue;
         attached.add(id);
         added.push({ id });

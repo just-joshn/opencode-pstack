@@ -1,6 +1,6 @@
 {
   "name": "@justjoshn/opencode-pstack",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Cursor pstack skills and agents for OpenCode V2",
   "type": "module",
   "license": "MIT",
@@ -14,6 +14,7 @@
   "files": [
     "CHANGELOG.md",
     "index.mjs",
+    "mentions.mjs",
     "agents",
     "skills",
     "docs/guide",

@@ -63,11 +63,11 @@ It writes `.opencode/skills/verify-<app>/`, agent-facing instructions with exact
 From then on, "verify it in the app" is a step any agent can execute, in this repo, with no setup conversation. Name it in the prompt when you want the proof in a specific form:
 
 ```text
-@poteto-mode build the bulk-archive action. use /verify-<app> to verify your changes and show me a video and screenshots as proof.
+@poteto-mode @verify-<app> build the bulk-archive action. verify your changes in the app and show me a video and screenshots as proof.
 ```
 
 ```text
-@poteto-mode repro this with /verify-<app>. if it repros on main, fix it and show me a video as proof.
+@poteto-mode @verify-<app> repro this in the app. if it repros on main, fix it and show me a video as proof.
 ```
 
 Once the verify skill works, a [`@swarm`](../../skills/swarm/SKILL.md) can split a full pass by feature-map entry and aggregate the results. A swarm of verifiers also confirms a perf win over a big enough sample, or fuzzes the app for regressions before a PR ships.

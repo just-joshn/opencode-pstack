@@ -8,7 +8,7 @@ Add the package to `plugins` in your `opencode.json` or `opencode.jsonc`. Pin th
 
 ```jsonc
 {
-  "plugins": ["@justjoshn/opencode-pstack@0.8.0"]
+  "plugins": ["@justjoshn/opencode-pstack@0.8.1"]
 }
 ```
 
@@ -19,7 +19,7 @@ To try a local checkout, run `npm ci` there and use its absolute path in `plugin
 1. Attach [`@setup-pstack`](./skills/setup-pstack/SKILL.md) to set your budget and confirm model choices. This writes a model rule under your OpenCode configuration directory.
 2. Attach [`@poteto-mode`](./skills/poteto-mode/SKILL.md) and describe your task and how to verify it.
 
-You can attach any bundled skill by ID. Type the full id, such as `@poteto-help`. Attach several at once with `@tdd @unslop fix the retry bug`. With the plugin loaded, you can also start a headless prompt with a skill mention:
+You can attach any bundled skill by ID. Type the full id, such as `@poteto-help`. Attach several at once with `@tdd @unslop fix the retry bug`. Put every mention at the start of the prompt. A mention typed or pasted later in the prompt attaches only when you pick it from the TUI autocomplete. With the plugin loaded, you can also start a headless prompt with a skill mention:
 
 ```sh
 opencode run "@poteto-mode trace how retry state is stored"
@@ -37,7 +37,7 @@ Read the [setup guide](./docs/guide/01-setup.md) for the model rule and [the sha
 
 - The plugin installs no slash commands. Type `@<skill>`. A skill name after `/` is plain text and attaches nothing.
 - `opencode mini` lists no skills in its autocomplete, so type the full id. In the TUI, an agent with the same name as a skill wins the autocomplete.
-- Only this plugin's bundled skills attach from typed text. An unknown mention gets no feedback.
+- A leading mention attaches any registered skill, including a project skill such as the `verify-<app>` skill that `@create-verification-skill` writes. An unknown mention gets no feedback.
 - List the plugin twice and the first entry wins. The second shows `Duplicate plugin ID` only in `/api/plugin`.
 - A background subagent that hits an `ask` permission waits for you in the TUI. `opencode run` rejects the request automatically, so the subagent is cancelled. Both bundled agents deny `.env` reads instead of asking, so OpenCode's default `.env` prompt never stops them.
 - The Babysit playbook's PR watcher, `watch-pr`, needs [Bun](https://bun.sh).
