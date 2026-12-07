@@ -19,19 +19,32 @@ To try a local checkout, run `npm ci` there and use its absolute path in `plugin
 1. Attach [`@setup-pstack`](./skills/setup-pstack/SKILL.md) to set your budget and confirm model choices. This writes a model rule under your OpenCode configuration directory.
 2. Attach [`@poteto-mode`](./skills/poteto-mode/SKILL.md) and describe your task and how to verify it.
 
-You can attach any bundled skill by ID. With the plugin loaded, you can also start a headless prompt with a skill mention:
+You can attach any bundled skill by ID. Type the full id, such as `@poteto-help`. Attach several at once with `@tdd @unslop fix the retry bug`. With the plugin loaded, you can also start a headless prompt with a skill mention:
 
 ```sh
 opencode run "@poteto-mode trace how retry state is stored"
 ```
 
-The plugin registers [`pstack/poteto-agent`](./agents/poteto-agent.md) for delegated work and [`pstack/comment-sicko`](./agents/comment-sicko.md) for comment review. Neither agent pins a model. The parent supplies the scoped diff and any relevant history. The reviewer can read and search files. The parent applies accepted changes.
+If you are stuck, attach `@poteto-help` with a question.
+
+If you upgrade from 0.5.0 or earlier, rerun `@setup-pstack`. Those versions kept role choices in `<config>/pstack/models.json`, and nothing reads that file now. Setup offers the old choices as candidates.
+
+The plugin registers [`pstack/poteto-agent`](./agents/poteto-agent.md) for delegated work and [`pstack/comment-sicko`](./agents/comment-sicko.md) for comment review. Neither agent pins a model. The parent supplies the scoped diff and any relevant history. The reviewer can read and search files. It cannot read `.env` or `.envrc` files, `~/.ssh`, or OpenCode's data folder. OpenCode checks `grep` against the search pattern rather than the file, so a `grep` can still return lines from a secret file that is not gitignored. The parent applies accepted changes.
 
 Read the [setup guide](./docs/guide/01-setup.md) for the model rule and [the shared guide](./docs/guide/README.md) for workflow examples. The package also bundles [`@deslop`](./skills/deslop/SKILL.md), [`@control-cli`](./skills/control-cli/SKILL.md), and [`@control-ui`](./skills/control-ui/SKILL.md) from Cursor's `cursor-team-kit`, which `poteto-mode` uses before commits and when verifying a CLI or UI. Their license is in [`LICENSES/cursor-team-kit`](./LICENSES/cursor-team-kit/LICENSE). The [adapter](./docs/harness/opencode.md#cursor-only-features) explains how to handle other Cursor services.
 
+## Known OpenCode behavior
+
+- The plugin installs no slash commands. Type `@<skill>`. A skill name after `/` is plain text and attaches nothing.
+- `opencode mini` lists no skills in its autocomplete, so type the full id. In the TUI, an agent with the same name as a skill wins the autocomplete.
+- Only this plugin's bundled skills attach from typed text. An unknown mention gets no feedback.
+- List the plugin twice and the first entry wins. The second shows `Duplicate plugin ID` only in `/api/plugin`.
+- A background subagent that hits an `ask` permission waits for you in the TUI. `opencode run` rejects the request automatically, so the subagent is cancelled.
+- The Babysit playbook's PR watcher, `watch-pr`, needs [Bun](https://bun.sh).
+
 ## Source and tests
 
-The bundle is based on [`cursor/plugins` at `dc596cc`](https://github.com/cursor/plugins/tree/dc596cc050ee187d0a3d67360e764e4c8238f543). [`scripts/vendor-pstack.mjs`](./scripts/vendor-pstack.mjs) reads the pinned source files and applies [`scripts/pstack-vendor.patch`](./scripts/pstack-vendor.patch) to reproduce this repo's OpenCode version of the skills, agents, guide, adapter, and licenses.
+The bundle is based on [`cursor/plugins` at `dc596cc`](https://github.com/cursor/plugins/tree/dc596cc050ee187d0a3d67360e764e4c8238f543). [`scripts/vendor-pstack.mjs`](https://github.com/just-joshn/opencode-pstack/blob/main/scripts/vendor-pstack.mjs) reads the pinned source files and applies [`scripts/pstack-vendor.patch`](https://github.com/just-joshn/opencode-pstack/blob/main/scripts/pstack-vendor.patch) to reproduce this repo's OpenCode version of the skills, agents, guide, adapter, and licenses.
 
 Use a local `cursor/plugins` checkout that contains the pinned commit. The command uses that commit regardless of which branch the checkout is on.
 

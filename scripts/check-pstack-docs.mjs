@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
@@ -9,11 +9,23 @@ const link = /\]\(<?([^)\s>]+)>?(?:\s+"[^"]*")?\)/g;
 const skills = new Set(readdirSync(join(root, "skills")).filter((name) =>
   existsSync(join(root, "skills", name, "SKILL.md")),
 ));
-const docs = [
+const adapter = "docs/harness/opencode.md";
+const named = [
   "README.md",
-  "docs/harness/opencode.md",
+  adapter,
   ...readdirSync(join(root, guide)).filter((name) => name.endsWith(".md")).map((name) => `${guide}/${name}`),
 ];
+
+function markdown(dir) {
+  return readdirSync(join(root, dir)).flatMap((name) => {
+    if (name === "node_modules") return [];
+    const path = `${dir}/${name}`;
+    if (statSync(join(root, path)).isDirectory()) return markdown(path);
+    return name.endsWith(".md") ? [path] : [];
+  });
+}
+
+const docs = [...new Set([...named, ...markdown("skills"), ...markdown("agents"), ...markdown("docs")])];
 const agentNames = new Map(readdirSync(join(root, "agents"))
   .filter((name) => name.endsWith(".md"))
   .map((name) => {
@@ -60,13 +72,12 @@ for (const file of docs) {
       fail(match.index, `missing heading ${href}`);
     }
   }
-  if (file === "docs/harness/opencode.md") continue;
   for (const match of text.matchAll(/(?<=^|[\s`(|"'>])([@/])([a-z][a-z0-9-]*)(?![\w/<-])/gm)) {
     const [, sigil, name] = match;
-    if (name === "skill-name") continue;
-    if (sigil === "/" && externalCommands.has(name)) continue;
-    if (!skills.has(name)) fail(match.index, `unknown ${sigil}${name}`);
-    else if (file === "README.md" && sigil === "/") fail(match.index, `use @${name} to attach the skill`);
+    if (sigil === "/" && skills.has(name)) fail(match.index, `use @${name} to attach the skill`);
+    else if (file === adapter || !named.includes(file) || name === "skill-name") continue;
+    else if (sigil === "/" && externalCommands.has(name)) continue;
+    else if (!skills.has(name)) fail(match.index, `unknown ${sigil}${name}`);
   }
 }
 
@@ -76,4 +87,4 @@ for (const [file, name] of agentNames) {
 }
 for (const problem of problems) console.error(problem);
 if (problems.length) process.exitCode = 1;
-else console.log("pstack docs: local links, headings, skill names, and agent IDs passed.");
+else console.log("pstack docs: links, headings, skill mentions, and agent IDs passed.");

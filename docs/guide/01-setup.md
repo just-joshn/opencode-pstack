@@ -10,6 +10,8 @@ Attach [`@setup-pstack`](../../skills/setup-pstack/SKILL.md). Choose a budget, r
 
 Setup writes `rules/pstack-models.md` under the directory returned by `opencode debug paths config`. It registers the rule in your global `instructions` array. The [adapter's setup section](../harness/opencode.md#setup-pstack) explains the rule format.
 
+If you upgrade from 0.5.0 or earlier, rerun `@setup-pstack`. Those versions stored role choices in `<config>/pstack/models.json`, and nothing reads that file now. Setup offers your old choices as candidates and leaves the file in place.
+
 ## Accept the verification offers, or don't
 
 At the end of setup, `@setup-pstack` looks for a way to prove app behavior in your project, either a `verify-*` skill or an existing harness. If it finds neither, it offers once to generate one with [`@create-verification-skill`](../../skills/create-verification-skill/SKILL.md).
@@ -39,6 +41,6 @@ Attach `@poteto-mode` and give it a goal you can check.
 @poteto-mode add a --json flag to this command. keep the text output byte-identical. verify both.
 ```
 
-Attach the skill again for a new task. In the rest of the shared guide, translate Cursor slash commands to `@` skill mentions where the skill is bundled. Use the [OpenCode adapter](../harness/opencode.md) for Cursor tools, models, and services.
+Attach the skill again for a new task. The rest of the guide mentions skills with `@` too. Use the [OpenCode adapter](../harness/opencode.md) for Cursor tools, models, and services.
 
 Next, [route work through Poteto mode](./02-poteto-mode.md).
