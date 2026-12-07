@@ -695,8 +695,11 @@ test("the installed worktree audit holds a freshly used worktree and does not di
     const { stdout } = await run(audit, ["-b", "origin/main", main], { env: { PATH: `${stubs}:${PATH}`, HOME: home } });
     assert.deepEqual(buckets(stdout), { "fresh work": "verify-recent-chat", "old work": "safe" }, `pass ${pass}`);
   }
-  const { stdout, stderr } = await run(audit, ["-b", "origin/main", main], { env: { PATH, HOME: home } });
-  assert.match(stderr, /gh not found/);
+  const signedOut = path.join(dir, "signed-out");
+  await mkdir(signedOut);
+  await writeFile(path.join(signedOut, "gh"), "#!/bin/sh\necho 'To get started with GitHub CLI, please run:  gh auth login' >&2\nexit 4\n", { mode: 0o755 });
+  const { stdout, stderr } = await run(audit, ["-b", "origin/main", main], { env: { PATH: `${signedOut}:${PATH}`, HOME: home } });
+  assert.match(stderr, /gh pr list failed/);
   assert.notEqual(buckets(stdout)["old work"], "safe");
 });
 
