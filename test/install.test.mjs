@@ -8,6 +8,7 @@ import {
   readFile,
   realpath,
   rm,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import { constants } from "node:fs";
@@ -648,6 +649,36 @@ test("the installed statechart and watch-pr helpers run without writing into the
   }
   const packaged = await readdir(pkgDir, { recursive: true });
   assert.deepEqual(packaged.filter((file) => file.split(path.sep).includes("node_modules")), []);
+});
+
+test("the installed worktree audit holds a freshly used worktree and does not disturb the next run", async () => {
+  const dir = path.join(root, "worktree-audit");
+  const main = path.join(dir, "repo");
+  const home = path.join(dir, "home");
+  await mkdir(home, { recursive: true });
+  const git = (...args) => run("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", ...args]);
+  await git("init", "-q", "-b", "main", main);
+  await writeFile(path.join(main, "a"), "a\n");
+  await git("-C", main, "add", "a");
+  await git("-C", main, "commit", "-qm", "init");
+  await git("init", "-q", "--bare", path.join(dir, "origin.git"));
+  await git("-C", main, "remote", "add", "origin", path.join(dir, "origin.git"));
+  await git("-C", main, "push", "-q", "origin", "main");
+  for (const name of ["old", "fresh"]) await git("-C", main, "worktree", "add", "-q", "-b", name, path.join(dir, name));
+  // An idle worktree whose file stat is stale, so a plain git status would rewrite its index.
+  const idle = new Date("2020-01-01");
+  await utimes(path.join(main, ".git/worktrees/old"), idle, idle);
+  await utimes(path.join(dir, "old/a"), idle, idle);
+
+  const { stdout: tools } = await run("sh", ["-c", "command -v git; command -v jq || true"]);
+  const PATH = [...new Set(tools.trim().split("\n").map((tool) => path.dirname(tool))), "/usr/bin", "/bin"].join(":");
+  const audit = path.join(pkgDir, "skills/poteto-mode/scripts/worktree-audit.sh");
+  for (const pass of [1, 2]) {
+    const { stdout } = await run(audit, ["-b", "origin/main", main], { env: { PATH, HOME: home } });
+    const buckets = Object.fromEntries(stdout.trim().split("\n").slice(2)
+      .map((row) => row.split("\t")).map((cells) => [path.basename(cells[8]), cells[7]]));
+    assert.deepEqual(buckets, { fresh: "verify-recent-chat", old: "safe" }, `pass ${pass}`);
+  }
 });
 
 test("concurrent statechart runs succeed from a read-only install and write no cache", async () => {

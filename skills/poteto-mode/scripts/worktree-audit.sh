@@ -74,11 +74,24 @@ slug=$(printf '%s' "$main_wt" | sed 's#^/##; s#/#-#g')
 transcripts="$HOME/.cursor/projects/$slug/agent-transcripts"
 now=$(date +%s)
 
+# OpenCode sessions of every worktree of this repo, fetched once as
+# [{directory, updated}] with updated in epoch ms. Empty without opencode.
+sessions=$(mktemp)
+if command -v opencode >/dev/null 2>&1 \
+	&& raw=$(cd "$main_wt" && opencode session list --format json 2>/dev/null); then
+	printf '%s' "$raw" | jq '[.[] | {directory, updated}]' > "$sessions" 2>/dev/null
+fi
+[ -s "$sessions" ] || echo "[]" > "$sessions"
+
 echo "# base: $base"
 printf "SIZE\tAGE\tMERGED\tDIRTY\tREMOTE\tPR\tLAST_CHAT\tBUCKET\tWORKTREE\n"
 
 git worktree list --porcelain | awk '/^worktree /{print $2}' | while read -r wt; do
 	[ "$wt" = "$main_wt" ] && continue
+
+	# Git activity: the admin dir's mtime moves on commit, checkout and index
+	# refresh. Read it before any other command touches this worktree.
+	git_ts=$(stat "${stat_fmt[@]}" "$(git -C "$wt" rev-parse --absolute-git-dir 2>/dev/null)" 2>/dev/null | awk '{print $1}')
 
 	size=$(du -sh "$wt" 2>/dev/null | awk '{print $1}')
 	head=$(git -C "$wt" rev-parse HEAD 2>/dev/null)
@@ -90,7 +103,7 @@ git worktree list --porcelain | awk '/^worktree /{print $2}' | while read -r wt;
 	git merge-base --is-ancestor "$head" "$base" 2>/dev/null && merged=YES || merged=no
 
 	# Distinguish real WIP (tracked edits) from disposable untracked scratch.
-	porcelain=$(git -C "$wt" status --porcelain 2>/dev/null)
+	porcelain=$(git -C "$wt" --no-optional-locks status --porcelain 2>/dev/null)
 	if [ -z "$porcelain" ]; then dirty=clean
 	elif printf '%s\n' "$porcelain" | grep -qv '^??'; then
 		dirty="wip:$(printf '%s\n' "$porcelain" | grep -cv '^??')"
@@ -114,10 +127,16 @@ git worktree list --porcelain | awk '/^worktree /{print $2}' | while read -r wt;
 	if [ -d "$transcripts" ]; then
 		f=$(rg -l -e "${wt}/" -e "${wt}\"" "$transcripts" 2>/dev/null \
 			| xargs stat "${stat_fmt[@]}" 2>/dev/null | sort -rn | head -1)
-		if [ -n "$f" ]; then last_ts=$(echo "$f" | awk '{print $1}')
-			last=$(fmt_day "$last_ts" 2>/dev/null); fi
+		[ -n "$f" ] && last_ts=$(echo "$f" | awk '{print $1}')
 	fi
-	recent=$([ "$last_ts" -gt 0 ] 2>/dev/null && [ $(( (now - last_ts) / 86400 )) -le 4 ] && echo yes || echo no)
+	oc_ts=$(jq -r --arg wt "$wt" '[.[] | select(.directory == $wt or (.directory | startswith($wt + "/"))) | .updated / 1000 | floor] | max // 0' "$sessions" 2>/dev/null)
+	[ "${oc_ts:-0}" -gt "$last_ts" ] 2>/dev/null && last_ts=$oc_ts
+	[ "$last_ts" -gt 0 ] && last=$(fmt_day "$last_ts" 2>/dev/null)
+	# A recent chat or recent git activity both mean the worktree may be in use.
+	recent=no
+	for ts in "$last_ts" "${git_ts:-0}"; do
+		[ "$ts" -gt 0 ] 2>/dev/null && [ $(( (now - ts) / 86400 )) -le 4 ] && recent=yes
+	done
 
 	case "$dirty" in wip:*) bucket=hold-wip ;; *)
 		case "$pr" in */open|*/draft) bucket=hold-open-pr ;; *)
@@ -131,4 +150,4 @@ git worktree list --porcelain | awk '/^worktree /{print $2}' | while read -r wt;
 		"$size" "$age" "$merged" "$dirty" "$remote" "$pr" "$last" "$bucket" "$wt"
 done | sort -t$'\t' -k1,1 -rh
 
-rm -f "$prs"
+rm -f "$prs" "$sessions"
