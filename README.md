@@ -37,7 +37,7 @@ Read the [setup guide](./docs/guide/01-setup.md) for the model rule and [the sha
 
 - The plugin installs no slash commands. Type `@<skill>`. A skill name after `/` is plain text and attaches nothing.
 - `opencode mini` lists no skills in its autocomplete, so type the full id. In the TUI, an agent with the same name as a skill wins the autocomplete.
-- Only this plugin's bundled skills attach from typed text. An unknown mention gets no feedback.
+- A leading mention attaches any registered skill, including a project skill such as the `verify-<app>` skill that `@create-verification-skill` writes. An unknown mention gets no feedback.
 - List the plugin twice and the first entry wins. The second shows `Duplicate plugin ID` only in `/api/plugin`.
 - A background subagent that hits an `ask` permission waits for you in the TUI. `opencode run` rejects the request automatically, so the subagent is cancelled. Both bundled agents deny `.env` reads instead of asking, so OpenCode's default `.env` prompt never stops them.
 - The Babysit playbook's PR watcher, `watch-pr`, needs [Bun](https://bun.sh).

@@ -79,7 +79,7 @@ The qualifiers do real work. "don't change anything yet" keeps it read-only, and
 ## Repro and fix a report with proof
 
 ```text
-@poteto-mode repro this with /verify-<app>. if it repros on main, fix it and show me a video as proof.
+@poteto-mode @verify-<app> repro this in the app. if it repros on main, fix it and show me a video as proof.
 ```
 
 "if it repros on main" lets the run stop early when the bug is already gone. The video lets you check the fix before you read the diff.

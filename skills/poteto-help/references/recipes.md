@@ -17,7 +17,7 @@ Swap in the real paths, skills, and done checks. Informal wording works.
 ## Build
 
 - Bug: `@poteto-mode <symptom>. repro first, then fix and verify.`
-- Bug in an app: `@poteto-mode repro this with /verify-<app>. if it repros on main, fix it and show me a video as proof.`
+- Bug in an app: `@poteto-mode @verify-<app> repro this in the app. if it repros on main, fix it and show me a video as proof.`
 - Bug with a cheap test: `@poteto-mode @tdd repro <bug> first. if there's a cheap test path, write the failing test there. then fix and rerun.`
 - Feature: `@poteto-mode add <behavior>. <current output> stays byte-identical. verify both.`
 - Refactor: `@poteto-mode move <code> into one module, zero behavior change. record the current output first and prove it's unchanged after.`

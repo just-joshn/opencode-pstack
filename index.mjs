@@ -88,12 +88,14 @@ export default {
       }
     });
 
-    const skillIDs = new Set(skills.map(({ id }) => id));
-    await ctx.session.hook("prompt", ({ prompt }) => {
+    await ctx.session.hook("prompt", async ({ prompt }) => {
+      const mentions = leadingMentions(prompt.text);
+      if (!mentions.length) return;
+      const skillIDs = new Set((await ctx.skill.list()).data.map(({ id }) => id));
       const attachments = [...(prompt.files ?? []), ...(prompt.agents ?? [])];
       const attached = new Set((prompt.skills ?? []).map(({ id }) => id));
       const added = [];
-      for (const { id, start } of leadingMentions(prompt.text)) {
+      for (const { id, start } of mentions) {
         if (!skillIDs.has(id) || attached.has(id)) continue;
         if (attachments.some(({ mention }) => mention?.start === start)) continue;
         attached.add(id);

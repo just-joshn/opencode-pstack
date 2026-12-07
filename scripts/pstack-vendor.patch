@@ -735,7 +735,7 @@ index ce191d1150b567e96d5487de5af8b4132780b171..5307b74baa6d9a1aedd039da076e4bc9
  **Pitfall:** cleanup is not optional polish. A diff with narrating comments and defensive dead weight reads as unfinished to reviewers, and the extra code is where the next bug hides. If the diff feels padded, say `deslop it` before you commit, not after review calls it out.
 
 diff --git a/docs/guide/06-verify-and-ship.md b/docs/guide/06-verify-and-ship.md
-index 13d05372c84ca815eaedb213527cbeb3fb79342b..c1f9f664a00feb48dc3791acb8bb58ed3e3bbd34 100644
+index 13d05372c84ca815eaedb213527cbeb3fb79342b..8ab0d8121f82268e1fb5180c26719c984b2429b5 100644
 --- a/docs/guide/06-verify-and-ship.md
 +++ b/docs/guide/06-verify-and-ship.md
 @@ -11,7 +11,7 @@ Verification is the slowest step in most agent work, because it's the step that
@@ -795,12 +795,12 @@ index 13d05372c84ca815eaedb213527cbeb3fb79342b..c1f9f664a00feb48dc3791acb8bb58ed
 
  ```text
 -/poteto-mode build the bulk-archive action. use /verify-<app> to verify your changes and show me a video and screenshots as proof.
-+@poteto-mode build the bulk-archive action. use /verify-<app> to verify your changes and show me a video and screenshots as proof.
++@poteto-mode @verify-<app> build the bulk-archive action. verify your changes in the app and show me a video and screenshots as proof.
  ```
 
  ```text
 -/poteto-mode repro this with /verify-<app>. if it repros on main, fix it and show me a video as proof.
-+@poteto-mode repro this with /verify-<app>. if it repros on main, fix it and show me a video as proof.
++@poteto-mode @verify-<app> repro this in the app. if it repros on main, fix it and show me a video as proof.
  ```
 
 -Once the verify skill works, a [`/swarm`](../../skills/swarm/SKILL.md) can split a full pass by feature-map entry and aggregate the results. A swarm of verifiers also confirms a perf win over a big enough sample, or fuzzes the app for regressions before a PR ships.
@@ -1178,7 +1178,7 @@ index b43de185adc5aa5bcd6f3d1ef04bd1755a7471c8..cdd834271fbdaeacf651f8fa310fbafa
  **Pitfall:** don't edit a skill mid-task because it's misbehaving. Fix it in its own PR and keep the task moving. A skill edit that ships tangled into feature work is invisible to review and impossible to evaluate.
 
 diff --git a/docs/guide/10-recipes-and-pitfalls.md b/docs/guide/10-recipes-and-pitfalls.md
-index 3f339a80a99eac2b618f8deb30c3edfa8919432c..a5962eaedbd545b6921350cf0554770fc378b274 100644
+index 3f339a80a99eac2b618f8deb30c3edfa8919432c..4ff14b4d7b1cf33f91fd5c07b88999841907d152 100644
 --- a/docs/guide/10-recipes-and-pitfalls.md
 +++ b/docs/guide/10-recipes-and-pitfalls.md
 @@ -2,12 +2,12 @@
@@ -1274,7 +1274,7 @@ index 3f339a80a99eac2b618f8deb30c3edfa8919432c..a5962eaedbd545b6921350cf0554770f
 
  ```text
 -/poteto-mode repro this with /verify-<app>. if it repros on main, fix it and show me a video as proof.
-+@poteto-mode repro this with /verify-<app>. if it repros on main, fix it and show me a video as proof.
++@poteto-mode @verify-<app> repro this in the app. if it repros on main, fix it and show me a video as proof.
  ```
 
  "if it repros on main" lets the run stop early when the bug is already gone. The video lets you check the fix before you read the diff.
@@ -2224,7 +2224,7 @@ index 6b72b2e6081fdb78a3261bd77cf7334596d1ee20..4d940b883a144a6e3389cd991ad0ba2a
  - Pre-answer what the agent would stop for, such as "don't ask me before committing".
  - Ask for a decision log to audit later.
 diff --git a/skills/poteto-help/references/recipes.md b/skills/poteto-help/references/recipes.md
-index e2cebc3e0fb86c4b56c5590421b2398a614a67df..253068008484d58c2d5a5aa0f369f2d0fd3f39e2 100644
+index e2cebc3e0fb86c4b56c5590421b2398a614a67df..43a71de2e5bb1e72002a53852c76e56486138cf0 100644
 --- a/skills/poteto-help/references/recipes.md
 +++ b/skills/poteto-help/references/recipes.md
 @@ -4,50 +4,50 @@ Swap in the real paths, skills, and done checks. Informal wording works.
@@ -2259,7 +2259,7 @@ index e2cebc3e0fb86c4b56c5590421b2398a614a67df..253068008484d58c2d5a5aa0f369f2d0
 -- Refactor: `/poteto-mode move <code> into one module, zero behavior change. record the current output first and prove it's unchanged after.`
 -- Perf: `/poteto-mode <operation> takes <time> on <fixture>. trace it, fix the measured cause, show me before and after.`
 +- Bug: `@poteto-mode <symptom>. repro first, then fix and verify.`
-+- Bug in an app: `@poteto-mode repro this with /verify-<app>. if it repros on main, fix it and show me a video as proof.`
++- Bug in an app: `@poteto-mode @verify-<app> repro this in the app. if it repros on main, fix it and show me a video as proof.`
 +- Bug with a cheap test: `@poteto-mode @tdd repro <bug> first. if there's a cheap test path, write the failing test there. then fix and rerun.`
 +- Feature: `@poteto-mode add <behavior>. <current output> stays byte-identical. verify both.`
 +- Refactor: `@poteto-mode move <code> into one module, zero behavior change. record the current output first and prove it's unchanged after.`
