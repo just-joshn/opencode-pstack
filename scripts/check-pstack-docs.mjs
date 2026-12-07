@@ -100,7 +100,7 @@ function examplePrompts(text) {
 for (const file of [...named, ...markdown("skills/poteto-help")]) {
   const text = readFileSync(join(root, file), "utf8");
   for (const [index, prompt] of examplePrompts(text)) {
-    const leading = new Set(leadingMentions(prompt).map(({ id }) => id));
+    const leading = new Set(leadingMentions(prompt).map(({ id }) => id.toLowerCase()));
     for (const [, id] of prompt.matchAll(/(?<![\w@./-])@([a-z][a-z0-9-]*)(?![\w/-])/g)) {
       if (skills.has(id) && !leading.has(id)) {
         problems.push(`${file}:${text.slice(0, index).split("\n").length} @${id} must lead the example prompt; typed later in a prompt it attaches nothing`);

@@ -1,4 +1,4 @@
-const mention = /@([a-z0-9-]+)(?=$|\s|[:,;!?)"]|'s?(?:$|\s|[:,;!?)"]|\.+(?:\s|$))|\.+(?:\s|$))/iy;
+const mention = /@([\w.-]*[\w-])(?=$|\s|[:,;!?)"]|'s?(?:$|\s|[:,;!?)"]|\.+(?:\s|$))|\.+(?:\s|$))/y;
 
 export function leadingMentions(text) {
   const found = [];
@@ -11,7 +11,7 @@ export function leadingMentions(text) {
     mention.lastIndex = at;
     const match = mention.exec(text);
     if (!match) return found;
-    found.push({ id: match[1].toLowerCase(), start: at });
+    found.push({ id: match[1], start: at });
     at = mention.lastIndex;
   }
 }
