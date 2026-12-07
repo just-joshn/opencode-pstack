@@ -35,7 +35,6 @@ jobs:
       - name: Decide whether this push releases a version
         id: plan
         env:
-          BEFORE: ${{ github.event.before }}
           REPOSITORY: ${{ github.repository }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -43,10 +42,8 @@ jobs:
             import { execFileSync } from "node:child_process"
             import fs from "node:fs"
 
-            const { BEFORE, GITHUB_SHA, REPOSITORY, GH_TOKEN } = process.env
+            const { GITHUB_SHA, REPOSITORY, GH_TOKEN } = process.env
             const manifest = "plugins/pstack/package.json"
-            const workflow = ".github/workflows/release.yml"
-            const git = (...args) => execFileSync("git", args, { encoding: "utf8" })
             const output = (values) => {
               for (const [key, value] of Object.entries(values)) {
                 fs.appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${value}\n`)
@@ -61,12 +58,6 @@ jobs:
             const version = JSON.parse(fs.readFileSync(manifest, "utf8")).version
             const tag = `v${version}`
 
-            if (!/^0+$/.test(BEFORE)) {
-              const previous = JSON.parse(git("show", `${BEFORE}:${manifest}`)).version
-              const workflowChanged = git("diff", "--name-only", BEFORE, GITHUB_SHA, "--", workflow).trim() !== ""
-              if (previous === version && !workflowChanged) skip(`${manifest} version and ${workflow} are unchanged`)
-            }
-
             const semverRe = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/
             if (!semverRe.test(tag)) {
               console.error(`Tag "${tag}" is not a valid v-prefixed SemVer tag (expected vMAJOR.MINOR.PATCH[-prerelease]).`)
@@ -79,6 +70,15 @@ jobs:
             if (response.status === 200) skip(`${tag} already has a published GitHub release`)
             if (response.status !== 404) {
               console.error(`Looking up the ${tag} release returned HTTP ${response.status}.`)
+              process.exit(1)
+            }
+
+            let tagCommit = ""
+            try {
+              tagCommit = execFileSync("git", ["rev-parse", "-q", "--verify", `refs/tags/${tag}^{commit}`], { encoding: "utf8" }).trim()
+            } catch {}
+            if (tagCommit !== "" && tagCommit !== GITHUB_SHA) {
+              console.error(`Tag ${tag} points at ${tagCommit}, not the release commit ${GITHUB_SHA}.`)
               process.exit(1)
             }
 
@@ -302,15 +302,27 @@ jobs:
             exit 1
           fi
 
-          existing="$(gh api --paginate "repos/$REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$TAG\") | [.draft, .target_commitish] | @tsv")"
-          if [[ "$existing" == $'true\t'"$GITHUB_SHA" ]]; then
-            echo "Updating assets for existing draft release $TAG."
+          release_target() {
+            gh api --paginate "repos/$REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$TAG\") | [.draft, .target_commitish] | @tsv"
+          }
+          existing="$(release_target)"
+          if [ -n "$existing" ]; then
+            if [ "$(wc -l <<< "$existing")" -ne 1 ] || [[ "$existing" != $'true\t'* ]]; then
+              echo "Release $TAG is published or listed more than once; refusing to change it." >&2
+              exit 1
+            fi
+            echo "Retargeting existing draft release $TAG to $GITHUB_SHA and replacing its assets."
+            args=(release edit "$TAG" --target "$GITHUB_SHA" --title "$TAG" "--prerelease=$IS_PRERELEASE")
+            if [ "$HAS_CHANGELOG" = "true" ]; then
+              args+=(--notes-file "$RUNNER_TEMP/notes.md")
+            fi
+            gh "${args[@]}"
+            if [[ "$(release_target)" != $'true\t'"$GITHUB_SHA" ]]; then
+              echo "GitHub did not confirm the corrected draft target for $TAG." >&2
+              exit 1
+            fi
             gh release upload "$TAG" "$TARBALL" "$CHECKSUMS" --clobber
             exit 0
-          fi
-          if [ -n "$existing" ]; then
-            echo "Release $TAG already exists or its draft targets another commit." >&2
-            exit 1
           fi
           args=(release create "$TAG" "$TARBALL" "$CHECKSUMS" --draft --target "$GITHUB_SHA" --title "$TAG")
           if [ "$IS_PRERELEASE" = "true" ]; then
@@ -327,6 +339,8 @@ jobs:
         id: npm
         env:
           VERSION: ${{ needs.plan.outputs.version }}
+          IS_PRERELEASE: ${{ needs.plan.outputs.is_prerelease }}
+          DIST_TAG: ${{ needs.plan.outputs.dist_tag }}
           TARBALL: ${{ runner.temp }}/package/${{ needs.pack.outputs.tarball }}
         run: |
           node --input-type=module -e '
@@ -334,38 +348,48 @@ jobs:
             import crypto from "node:crypto"
             import fs from "node:fs"
 
-            const { VERSION, TARBALL } = process.env
+            const { VERSION, IS_PRERELEASE, DIST_TAG, TARBALL } = process.env
             const { name } = JSON.parse(execFileSync("tar", ["-xzOf", TARBALL, "package/package.json"], { encoding: "utf8" }))
-            const response = await fetch(`https://registry.npmjs.org/${encodeURIComponent(name)}/${VERSION}`)
-            if (response.status === 404) {
-              console.log(`${name}@${VERSION} is not on npm.`)
-              fs.appendFileSync(process.env.GITHUB_OUTPUT, "published=false\n")
-              process.exit(0)
-            }
-            if (response.status !== 200) {
-              console.error(`npm registry lookup for ${name}@${VERSION} returned HTTP ${response.status}.`)
+            const response = await fetch(`https://registry.npmjs.org/${encodeURIComponent(name)}`, {
+              headers: { accept: "application/vnd.npm.install-v1+json" },
+            })
+            let versions = {}
+            if (response.status === 200) versions = (await response.json()).versions ?? {}
+            else if (response.status !== 404) {
+              console.error(`npm registry lookup for ${name} returned HTTP ${response.status}.`)
               process.exit(1)
             }
-            const published = (await response.json()).dist?.integrity
+
+            const published = versions[VERSION]?.dist?.integrity
             const local = `sha512-${crypto.createHash("sha512").update(fs.readFileSync(TARBALL)).digest("base64")}`
-            if (published !== local) {
+            if (published !== undefined && published !== local) {
               console.error(`${name}@${VERSION} is on npm with integrity ${published}, but this commit packs ${local}.`)
               process.exit(1)
             }
-            console.log(`${name}@${VERSION} is already on npm with the same tarball; skipping publish.`)
-            fs.appendFileSync(process.env.GITHUB_OUTPUT, "published=true\n")
+
+            // npm refuses an implicit latest for a stable version below the highest stable one.
+            const parts = (value) => value.split("+", 1)[0].split(".").map(Number)
+            const above = (a, b) => parts(a).reduce((diff, part, index) => diff || Math.sign(part - parts(b)[index]), 0) > 0
+            const isStable = (value) => /^\d+\.\d+\.\d+(?:\+[0-9A-Za-z.-]+)?$/.test(value)
+            const backport = IS_PRERELEASE !== "true" && Object.keys(versions).some((other) => isStable(other) && above(other, VERSION))
+            const [major, minor] = parts(VERSION)
+            const publishTag = IS_PRERELEASE === "true" ? DIST_TAG : backport ? `release-${major}.${minor}` : ""
+            const githubLatest = IS_PRERELEASE !== "true" && !backport
+
+            if (published === undefined) console.log(`${name}@${VERSION} is not on npm; publishing${publishTag === "" ? " as latest" : ` with tag ${publishTag}`}.`)
+            else console.log(`${name}@${VERSION} is already on npm with the same tarball; skipping publish.`)
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `published=${published !== undefined}\npublish_tag=${publishTag}\ngithub_latest=${githubLatest}\n`)
           '
 
       - name: Publish to npm via Trusted Publishing
         if: steps.npm.outputs.published == 'false'
         env:
           TARBALL: ${{ runner.temp }}/package/${{ needs.pack.outputs.tarball }}
-          IS_PRERELEASE: ${{ needs.plan.outputs.is_prerelease }}
-          DIST_TAG: ${{ needs.plan.outputs.dist_tag }}
+          PUBLISH_TAG: ${{ steps.npm.outputs.publish_tag }}
         run: |
           args=(publish "$TARBALL" --ignore-scripts)
-          if [ "$IS_PRERELEASE" = "true" ]; then
-            args+=(--tag "$DIST_TAG")
+          if [ -n "$PUBLISH_TAG" ]; then
+            args+=(--tag "$PUBLISH_TAG")
           fi
           npm "${args[@]}"
 
@@ -373,12 +397,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.plan.outputs.tag }}
-          IS_PRERELEASE: ${{ needs.plan.outputs.is_prerelease }}
+          GITHUB_LATEST: ${{ steps.npm.outputs.github_latest }}
         run: |
-          args=(release edit "$TAG" --draft=false)
-          if [ "$IS_PRERELEASE" = "true" ]; then
-            args+=(--latest=false)
-          else
-            args+=(--latest)
-          fi
+          args=(release edit "$TAG" --draft=false "--latest=$GITHUB_LATEST")
           gh "${args[@]}"

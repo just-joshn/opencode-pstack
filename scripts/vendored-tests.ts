@@ -11,19 +11,25 @@ import path from "node:path";
 const ROOT = path.resolve(import.meta.dirname, "..");
 const TSC = path.join(ROOT, "node_modules", "typescript", "bin", "tsc");
 type Command = readonly [string, ...string[]];
+/** A command that runs with the suite's pinned Node first on PATH. */
+interface PinnedNode {
+  readonly pinnedNode: Command;
+}
 
 interface Suite {
   readonly name: string;
   readonly source: string;
   readonly cwd: string;
   readonly lockfile?: string;
-  readonly commands: readonly Command[];
+  /** A checked-in `package.json` and `package-lock.json` whose bin is the Node the pinned commands use. */
+  readonly nodeToolchain?: {
+    readonly directory: string;
+    readonly version: string;
+  };
+  readonly commands: readonly (Command | PinnedNode)[];
 }
 
-const statechartNode =
-  process.platform === "darwin" && process.arch === "arm64"
-    ? "node-bin-darwin-arm64"
-    : `node-${process.platform}-${process.arch}`;
+const LOCKS = path.join(ROOT, "scripts", "locks");
 
 const SUITES: readonly Suite[] = [
   {
@@ -56,20 +62,38 @@ const SUITES: readonly Suite[] = [
       ],
       // Node 26.14.0 prints an extra ESM source line when a view throws null.
       // Run upstream's unchanged test command with the last unaffected Node release.
-      [
-        "npm",
-        "exec",
-        "--yes",
-        "--ignore-scripts",
-        `--package=${statechartNode}@26.13.1`,
-        "--",
-        "sh",
-        "-c",
-        "node --version && npm test --ignore-scripts",
-      ],
+      {
+        pinnedNode: [
+          "sh",
+          "-c",
+          'test "$(node --version)" = "v$STATECHART_NODE_VERSION" && node --version && npm test --ignore-scripts',
+        ],
+      },
     ],
+    nodeToolchain: { directory: "statechart-node", version: "26.13.1" },
   },
 ];
+
+const isPinned = (step: Command | PinnedNode): step is PinnedNode =>
+  "pinnedNode" in step;
+
+/** Installs the checked-in toolchain lock, which carries each tarball's integrity, and returns its bin folder. */
+async function installToolchain(
+  directory: string,
+  work: string,
+  env: NodeJS.ProcessEnv,
+) {
+  const toolchain = path.join(work, "toolchain");
+  await mkdir(toolchain);
+  for (const file of ["package.json", "package-lock.json"])
+    await copyFile(
+      path.join(LOCKS, directory, file),
+      path.join(toolchain, file),
+    );
+  const code = await exec(["npm", "ci", "--ignore-scripts"], toolchain, env);
+  if (code !== 0) throw new Error(`npm ci failed for ${directory}`);
+  return path.join(toolchain, "node_modules", ".bin");
+}
 
 function exec(
   [command, ...args]: Command,
@@ -106,10 +130,22 @@ async function main() {
           path.join(cwd, "package-lock.json"),
         );
       }
+      const pinned =
+        suite.nodeToolchain === undefined
+          ? undefined
+          : {
+              ...env,
+              PATH: `${await installToolchain(suite.nodeToolchain.directory, work, env)}${path.delimiter}${process.env["PATH"] ?? ""}`,
+              STATECHART_NODE_VERSION: suite.nodeToolchain.version,
+            };
       let code = 0;
-      for (const command of suite.commands) {
+      for (const step of suite.commands) {
+        const command = isPinned(step) ? step.pinnedNode : step;
+        const stepEnv = isPinned(step) ? pinned : env;
+        if (stepEnv === undefined)
+          throw new Error(`${suite.name} has no Node toolchain`);
         console.log(`\n== ${suite.name}: ${command.join(" ")}`);
-        code = await exec(command, cwd, env);
+        code = await exec(command, cwd, stepEnv);
         if (code !== 0) break;
       }
       results.push({ name: suite.name, code });

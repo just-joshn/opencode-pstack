@@ -78,5 +78,13 @@ The [release workflow](./.github/workflows/release.yml) runs the checks and publ
 through [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/). GitHub publishes the release with the
 tarball and its checksum and creates the `v<version>` tag at the merged commit.
 
+Any push to `main` finishes a version that has no published GitHub release, so a corrective commit recovers a failed
+run. A draft left by an earlier attempt is retargeted to the new commit and its assets are replaced, but only while no
+tag for the version exists on another commit. A published release and the bytes on npm are never changed. A run
+fails if the version is on npm with different bytes.
+
+A stable version below the highest one on npm is a backport. It publishes with the `release-<major>.<minor>` npm tag and
+is not marked as the GitHub latest release. Prereleases keep their own tag and are never latest.
+
 If a run fails after uploading to npm, rerun it to finish publishing the GitHub release.
 If the release artifact has expired, rerun all jobs to rebuild and verify it.

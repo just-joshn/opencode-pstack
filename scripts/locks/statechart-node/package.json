@@ -1,0 +1,11 @@
+{
+  "name": "statechart-node-toolchain",
+  "private": true,
+  "description": "Node 26.13.1 for the statechart suite. Node 26.14.0 prints an extra ESM source line when a view throws null.",
+  "optionalDependencies": {
+    "node-bin-darwin-arm64": "26.13.1",
+    "node-darwin-x64": "26.13.1",
+    "node-linux-arm64": "26.13.1",
+    "node-linux-x64": "26.13.1"
+  }
+}
