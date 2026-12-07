@@ -647,6 +647,15 @@ test("the installed statechart and watch-pr helpers run without writing into the
     const { stdout } = await run(path.join(pkgDir, "skills/poteto-mode/scripts/watch-pr/watch-pr"), ["--help"], { env });
     assert.match(stdout, /Usage: watch-pr/);
   }
+  const deno = await run("deno", ["eval", "console.log(Deno.execPath())"]).then(({ stdout }) => stdout.trim(), () => "");
+  if (deno) {
+    const replay = path.join(scripts, "test/lean-corpus/Clean");
+    const out = path.join(root, "statechart-deno");
+    await run(path.join(scripts, "statechart"), [path.join(replay, "Clean.lean"), "main", "--out", out], {
+      env: { ...env, PATH: `${path.dirname(deno)}:/usr/bin:/bin`, STATECHART_LEAN_REPLAY: replay },
+    });
+    assert.match(await readFile(path.join(out, "report.md"), "utf8"), /Clean\. Closed proof/);
+  }
   const packaged = await readdir(pkgDir, { recursive: true });
   assert.deepEqual(packaged.filter((file) => file.split(path.sep).includes("node_modules")), []);
 });
