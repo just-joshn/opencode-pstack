@@ -5,7 +5,7 @@ description: Configure which models pstack uses per role and at what reasoning b
 
 # Setup pstack
 
-Read the [OpenCode setup substitutions](../../docs/harness/opencode.md#setup-pstack) before following this skill. They take precedence over the Cursor paths, model syntax, and tool names below.
+In OpenCode, read the [OpenCode setup instructions](../../docs/harness/opencode.md#setup-pstack) before following these steps. Use the adapter's model catalog, rule path, and configuration instructions.
 
 Write `~/.cursor/rules/pstack-models.mdc`, an always-applied rule that sets pstack's model per role.
 

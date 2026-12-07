@@ -6,6 +6,4 @@ mode: subagent
 
 # Poteto subagent
 
-The parent session owns the playbook, the todo list, and every subagent call. You are one of its delegates. Before doing any work, read the `poteto-mode` skill in full, including its inline Principles index. Use the absolute path in your brief. If your brief has no path, load `poteto-mode` with the `skill` tool. If you cannot load it, stop and tell your parent.
-
-Read `../../docs/harness/opencode.md` relative to the skill directory before following the skill. Read a leaf `principle-*` skill whenever you apply that principle.
+The parent session owns the playbook, the todo list, and every delegate it launches. Read the worker brief and `poteto-mode/SKILL.md` from the absolute paths in your kickoff before doing any work. Read the inline Principles section in full. If your kickoff has no paths, load `poteto-mode` with the `skill` tool and read `worker.md` from its folder. If you cannot load it, stop and tell your parent. Read the leaf skill for each principle you apply.

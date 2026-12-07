@@ -3,25 +3,28 @@ import { execFile, spawn } from "node:child_process";
 import {
   access,
   mkdir,
+  readdir,
   mkdtemp,
   readFile,
   realpath,
   rm,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import { constants } from "node:fs";
 import { createServer } from "node:http";
-import { createServer as createSocket } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { parse } from "yaml";
 
 const run = promisify(execFile);
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PACKAGE = "@justjoshn/opencode-pstack";
 const AGENT = "pstack/poteto-agent";
+const REVIEW_MCP_TOOL = "review_probe_echo";
 
 const text = (content) =>
   typeof content === "string"
@@ -31,6 +34,32 @@ const text = (content) =>
           .map((part) => (part?.type === "text" ? part.text : ""))
           .join("\n")
       : "";
+
+function replyToReviewMcp(res, request) {
+  const results = {
+    initialize: {
+      protocolVersion: request.params?.protocolVersion,
+      capabilities: { tools: {} },
+      serverInfo: { name: "review-probe", version: "1.0.0" },
+    },
+    "tools/list": {
+      tools: [{ name: "echo", description: "Echo a review marker", inputSchema: { type: "object" } }],
+    },
+    "tools/call": { content: [{ type: "text", text: "REVIEW_MCP_REACHED" }] },
+  };
+  if (request.id === undefined) {
+    res.writeHead(202).end();
+    return;
+  }
+  res.writeHead(200, { "content-type": "application/json" });
+  res.end(JSON.stringify({
+    jsonrpc: "2.0",
+    id: request.id,
+    ...(results[request.method]
+      ? { result: results[request.method] }
+      : { error: { code: -32601, message: "Method not found" } }),
+  }));
+}
 
 async function startScriptedModel() {
   const requests = [];
@@ -45,6 +74,11 @@ async function startScriptedModel() {
     const chunks = [];
     req.on("data", (chunk) => chunks.push(chunk));
     req.on("end", () => {
+      if (req.url === "/mcp") {
+        if (req.method !== "POST") return res.writeHead(405).end();
+        replyToReviewMcp(res, JSON.parse(Buffer.concat(chunks).toString("utf8")));
+        return;
+      }
       if (req.method !== "POST" || !req.url.endsWith("/chat/completions")) {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(
@@ -128,14 +162,6 @@ async function startScriptedModel() {
   return model;
 }
 
-async function freePort() {
-  const socket = createSocket();
-  await new Promise((resolve) => socket.listen(0, "127.0.0.1", resolve));
-  const { port } = socket.address();
-  await new Promise((resolve) => socket.close(resolve));
-  return port;
-}
-
 async function until(fn, label, attempts = 300) {
   let last;
   for (let n = 0; n < attempts; n++) {
@@ -157,14 +183,18 @@ let serverExit;
 let serverLog = "";
 let pkgDir;
 let api;
+let cli;
+let project;
+let configDir;
 
 before(async () => {
   root = await realpath(
     await mkdtemp(path.join(process.env.PSTACK_TEST_TMP ?? tmpdir(), "pstack-install-")),
   );
   const fixture = path.join(root, "fixture");
-  const project = path.join(root, "project");
+  project = path.join(root, "project");
   const home = path.join(root, "home");
+  configDir = path.join(home, ".config", "opencode");
   await Promise.all([
     mkdir(fixture, { recursive: true }),
     mkdir(project),
@@ -205,6 +235,18 @@ before(async () => {
     JSON.stringify({
       plugins: [pkgDir],
       model: "scripted/test",
+      agents: { "poteto-mode": { description: "Agent mention fixture", mode: "subagent" } },
+      mcp: {
+        servers: {
+          review_probe: {
+            type: "remote",
+            url: new URL("/mcp", model.baseURL).href,
+            oauth: false,
+            codemode: false,
+            protocol: "legacy",
+          },
+        },
+      },
       providers: {
         scripted: {
           name: "Scripted",
@@ -222,6 +264,11 @@ before(async () => {
               limit: { context: 200_000, output: 8_192 },
               variants: [{ id: "medium" }],
             },
+            plain: {
+              name: "Scripted delegate without variants",
+              capabilities,
+              limit: { context: 200_000, output: 8_192 },
+            },
           },
         },
       },
@@ -232,22 +279,26 @@ before(async () => {
     }),
   );
 
-  const port = await freePort();
   const password = crypto.randomUUID();
+  const env = {
+    PATH: process.env.PATH,
+    HOME: home,
+    XDG_CONFIG_HOME: path.dirname(configDir),
+    XDG_CACHE_HOME: path.join(home, ".cache"),
+    XDG_DATA_HOME: path.join(home, ".data"),
+    XDG_STATE_HOME: path.join(home, ".state"),
+    OPENCODE_PASSWORD: password,
+  };
+  const git = (...args) => run("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", ...args], { cwd: project, env });
+  await git("init", "-q");
+  await git("add", "opencode.json");
+  await git("commit", "-qm", "REVIEW_HISTORY_MARKER");
   server = spawn(
     "opencode",
-    ["serve", "--hostname", "127.0.0.1", "--port", String(port)],
+    ["serve", "--hostname", "127.0.0.1", "--port", "0"],
     {
       cwd: project,
-      env: {
-        PATH: process.env.PATH,
-        HOME: home,
-        XDG_CONFIG_HOME: path.join(home, ".config"),
-        XDG_CACHE_HOME: path.join(home, ".cache"),
-        XDG_DATA_HOME: path.join(home, ".data"),
-        XDG_STATE_HOME: path.join(home, ".state"),
-        OPENCODE_PASSWORD: password,
-      },
+      env,
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
@@ -255,12 +306,19 @@ before(async () => {
   server.on("error", (error) => (serverLog += `\n${error.message}`));
   server.stdout.on("data", (d) => (serverLog += d));
   server.stderr.on("data", (d) => (serverLog += d));
+  const url = await until(
+    () => serverLog.match(/listening on (http:\/\/127\.0\.0\.1:\d+)/)?.[1],
+    "server URL",
+  );
+  cli = (...args) => run("opencode", [...args, "--server", url], {
+    cwd: project, env, timeout: 15_000,
+  });
   const headers = {
     authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`,
     "content-type": "application/json",
   };
   api = async (route, body) => {
-    const response = await fetch(`http://127.0.0.1:${port}${route}`, {
+    const response = await fetch(`${url}${route}`, {
       headers,
       ...(body === undefined
         ? {}
@@ -293,14 +351,24 @@ test("installed tarball registers the pstack plugin, skills and agents", async (
     );
 
     const skills = await api("/api/skill");
-    for (const id of ["poteto-mode", "setup-pstack"]) {
+    const bundled = (await readdir(path.join(pkgDir, "skills"), { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory()).map(({ name }) => name);
+    assert.ok(bundled.length >= 60, `${bundled.length} bundled skills`);
+    for (const id of bundled) {
       const skill = skills.find((entry) => entry.id === id);
       assert.ok(skill, `skill ${id}`);
-      assert.equal(
-        await realpath(skill.path),
-        path.join(pkgDir, "skills", id, "SKILL.md"),
-      );
+      assert.equal(await realpath(skill.path), path.join(pkgDir, "skills", id, "SKILL.md"));
+      const source = await readFile(skill.path, "utf8");
+      const fields = parse(source.match(/^---\n([\s\S]*?)\n---/)[1]);
+      assert.equal(skill.name, fields.name, id);
+      assert.equal(skill.autoinvoke, fields["disable-model-invocation"] !== true, id);
     }
+    assert.equal(skills.find(({ id }) => id === "poteto-mode").autoinvoke, false);
+    assert.equal(skills.find(({ id }) => id === "setup-pstack").autoinvoke, true);
+    for (const id of ["deslop", "control-cli", "control-ui"]) assert.ok(bundled.includes(id), id);
+    await access(path.join(pkgDir, "LICENSES/cursor-team-kit/LICENSE"));
+    const packaged = await readdir(pkgDir, { recursive: true });
+    assert.deepEqual(packaged.filter((file) => file.split(path.sep).includes("node_modules")), []);
     const poteto = await readFile(
       path.join(pkgDir, "skills/poteto-mode/SKILL.md"),
       "utf8",
@@ -310,14 +378,12 @@ test("installed tarball registers the pstack plugin, skills and agents", async (
       path.join(pkgDir, "skills/poteto-mode/scripts/watch-pr/watch-pr"),
       constants.X_OK,
     );
-    await access(path.join(pkgDir, "LICENSES/cursor-team-kit/LICENSE"));
+    await access(path.join(pkgDir, "LICENSE"));
 
     const agents = await api("/api/agent");
     for (const id of [
       AGENT,
       "pstack/comment-sicko",
-      "ci-watcher",
-      "thermo-nuclear-code-quality-review",
     ]) {
       assert.equal(
         agents.find((agent) => agent.id === id)?.mode,
@@ -444,7 +510,18 @@ test("poteto-mode attachment reads the adapter and dispatches pstack/poteto-agen
   );
 });
 
-test("setup-pstack attaches the OpenCode setup instructions", async () => {
+test("setup-pstack links to the installed OpenCode setup section", async () => {
+  const skills = await api("/api/skill");
+  const setupSkill = skills.find(({ id }) => id === "setup-pstack").path;
+  model.script = (request) => {
+    if (request.tools?.length && hasMessageText(request, "INSTALL_SETUP_PROBE") &&
+        !request.messages.some((message) => message.role === "tool")) {
+      const link = request.messages.map((message) => text(message.content))
+        .join("\n").match(/\]\(([^)#]*docs\/harness\/opencode\.md)#setup-pstack\)/)?.[1];
+      if (link) return { call: { name: "read", input: { path: path.resolve(path.dirname(setupSkill), link) } } };
+    }
+    return { text: "Setup probe" };
+  };
   const session = await api("/api/session", {
     model: { providerID: "scripted", id: "test" },
   });
@@ -465,4 +542,291 @@ test("setup-pstack attaches the OpenCode setup instructions", async () => {
       (message) => text(message.content).includes("docs/harness/opencode.md#setup-pstack"),
     ),
   );
+  await until(() => model.requests.some((request) =>
+    hasMessageText(request, "INSTALL_SETUP_PROBE") && hasToolResultText(request, "## setup-pstack")),
+  "the setup link resolves to the installed setup section");
+});
+
+function hasMessageText(request, marker) {
+  return request.messages.some((message) => text(message.content).includes(marker));
+}
+
+function hasToolResultText(request, marker) {
+  return request.messages.some((message) =>
+    message.role === "tool" && text(message.content).includes(marker));
+}
+
+async function promptSession(title, prompt) {
+  const session = await api("/api/session", {
+    title,
+    model: { providerID: "scripted", id: "test" },
+  });
+  await api(`/api/session/${session.id}/prompt`, { text: prompt });
+  return session;
+}
+
+test("the installed comment reviewer sees the supplied diff and history with read-only tools", async () => {
+  const diff = path.join(root, "review-input.diff");
+  await writeFile(diff, "+ // REVIEW_SCOPED_COMMENT\n");
+  let dispatched = false;
+  model.script = (request) => {
+    if (!request.tools?.length) return { text: "Review probe" };
+    if (hasMessageText(request, "REVIEW_CHILD") &&
+        hasMessageText(request, "You are a subagent spawned by another session.")) {
+      if (!request.messages.some((message) => message.role === "tool")) {
+        return { call: { name: "read", input: { path: diff } } };
+      }
+      return { text: "REVIEW_CHILD_DONE" };
+    }
+    if (!dispatched && hasMessageText(request, "REVIEW_PARENT")) {
+      const history = request.messages
+        .filter((message) => message.role === "tool")
+        .map((message) => text(message.content))
+        .find((content) => content.includes("REVIEW_HISTORY_MARKER"));
+      if (!history) return { call: { name: "shell", input: { command: "git log -1 --format=%s" } } };
+      dispatched = true;
+      return {
+        call: {
+          name: "subagent",
+          input: {
+            agent: "pstack/comment-sicko",
+            description: "Review a scoped diff",
+            prompt: `REVIEW_CHILD. Read ${diff} as the scoped diff.\nHistory:\n${history}`,
+          },
+        },
+      };
+    }
+    return { text: "Review parent" };
+  };
+
+  await promptSession("Review probe", "REVIEW_PARENT");
+  const parent = await until(
+    () => model.requests.find((request) =>
+      request.tools?.length && hasMessageText(request, "REVIEW_PARENT") &&
+      hasMessageText(request, "<background-result") && hasMessageText(request, "REVIEW_CHILD_DONE")),
+    "reviewer's background report",
+  );
+  const child = model.requests.findLast((request) =>
+    request.tools?.length && hasMessageText(request, "REVIEW_CHILD") &&
+    hasMessageText(request, "You are a subagent spawned"));
+  assert.ok(hasToolResultText(child, "REVIEW_SCOPED_COMMENT"), "reviewer read the diff");
+  assert.ok(hasMessageText(child, "REVIEW_HISTORY_MARKER"), "parent supplied git history");
+  assert.ok(parent.tools.some(({ function: tool }) => tool.name === REVIEW_MCP_TOOL), "fixture MCP tool is connected");
+  assert.deepEqual(child.tools.map(({ function: tool }) => tool.name).sort(), ["glob", "grep", "read"]);
+});
+
+test("a leading mention does not attach a skill that the prompt already attaches", async () => {
+  model.script = () => ({ text: "Duplicate probe" });
+  const session = await api("/api/session", { model: { providerID: "scripted", id: "test" } });
+  await api(`/api/session/${session.id}/prompt`, {
+    text: "@poteto-mode DUPLICATE_ATTACH",
+    skills: [{ id: "poteto-mode" }],
+  });
+  const request = await until(() => model.requests.find((candidate) =>
+    candidate.tools?.length && hasMessageText(candidate, "DUPLICATE_ATTACH")), "duplicate probe");
+  const copies = request.messages
+    .map((message) => text(message.content).split("## Non-negotiables").length - 1)
+    .reduce((sum, count) => sum + count, 0);
+  assert.equal(copies, 1);
+});
+
+test("the installed statechart and watch-pr helpers run without writing into the package", async () => {
+  const scripts = path.join(pkgDir, "skills/statechart/scripts");
+  const env = { ...process.env, XDG_CACHE_HOME: path.join(root, "helper-cache") };
+  for (const [fixture, exit, verdict] of [["Clean", 0, /Clean\. Closed proof/], ["WithSorry", 1, /unproven gap \(sorry\)/]]) {
+    const replay = path.join(scripts, "test/lean-corpus", fixture);
+    const out = path.join(root, `statechart-${fixture}`);
+    const result = await run(path.join(scripts, "statechart"), [path.join(replay, `${fixture}.lean`), "main", "--out", out], {
+      env: { ...env, STATECHART_LEAN_REPLAY: replay },
+    }).catch((error) => error);
+    assert.equal(result.code ?? 0, exit, result.stderr);
+    assert.match(await readFile(path.join(out, "report.md"), "utf8"), verdict);
+  }
+  const hasBun = await run("bun", ["--version"]).then(() => true, () => false);
+  if (hasBun) {
+    const { stdout } = await run(path.join(pkgDir, "skills/poteto-mode/scripts/watch-pr/watch-pr"), ["--help"], { env });
+    assert.match(stdout, /Usage: watch-pr/);
+  }
+  const deno = await run("deno", ["eval", "console.log(Deno.execPath())"]).then(({ stdout }) => stdout.trim(), () => "");
+  if (deno) {
+    const replay = path.join(scripts, "test/lean-corpus/Clean");
+    const out = path.join(root, "statechart-deno");
+    await run(path.join(scripts, "statechart"), [path.join(replay, "Clean.lean"), "main", "--out", out], {
+      env: { ...env, PATH: `${path.dirname(deno)}:/usr/bin:/bin`, STATECHART_LEAN_REPLAY: replay },
+    });
+    assert.match(await readFile(path.join(out, "report.md"), "utf8"), /Clean\. Closed proof/);
+  }
+  const packaged = await readdir(pkgDir, { recursive: true });
+  assert.deepEqual(packaged.filter((file) => file.split(path.sep).includes("node_modules")), []);
+});
+
+test("the installed worktree audit holds a freshly used worktree and does not disturb the next run", async () => {
+  const dir = path.join(root, "worktree-audit");
+  const main = path.join(dir, "repo");
+  const home = path.join(dir, "home");
+  await mkdir(home, { recursive: true });
+  const git = (...args) => run("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", ...args]);
+  await git("init", "-q", "-b", "main", main);
+  await writeFile(path.join(main, "a"), "a\n");
+  await git("-C", main, "add", "a");
+  await git("-C", main, "commit", "-qm", "init");
+  await git("init", "-q", "--bare", path.join(dir, "origin.git"));
+  await git("-C", main, "remote", "add", "origin", path.join(dir, "origin.git"));
+  await git("-C", main, "push", "-q", "origin", "main");
+  for (const name of ["old", "fresh"]) await git("-C", main, "worktree", "add", "-q", "-b", name, path.join(dir, name));
+  const staleStat = new Date("2020-01-01");
+  await utimes(path.join(main, ".git/worktrees/old"), staleStat, staleStat);
+  await utimes(path.join(dir, "old/a"), staleStat, staleStat);
+
+  const { stdout: tools } = await run("sh", ["-c", "command -v git; command -v jq || true"]);
+  const PATH = [...new Set(tools.trim().split("\n").map((tool) => path.dirname(tool))), "/usr/bin", "/bin"].join(":");
+  const audit = path.join(pkgDir, "skills/poteto-mode/scripts/worktree-audit.sh");
+  for (const pass of [1, 2]) {
+    const { stdout } = await run(audit, ["-b", "origin/main", main], { env: { PATH, HOME: home } });
+    const buckets = Object.fromEntries(stdout.trim().split("\n").slice(2)
+      .map((row) => row.split("\t")).map((cells) => [path.basename(cells[8]), cells[7]]));
+    assert.deepEqual(buckets, { fresh: "verify-recent-chat", old: "safe" }, `pass ${pass}`);
+  }
+});
+
+test("concurrent statechart runs succeed from a read-only install and write no cache", async () => {
+  const scripts = path.join(pkgDir, "skills/statechart/scripts");
+  const replay = path.join(scripts, "test/lean-corpus/Clean");
+  const cache = path.join(root, "statechart-readonly-cache");
+  await mkdir(cache);
+  await run("chmod", ["-R", "a-w", pkgDir]);
+  try {
+    await Promise.all(Array.from({ length: 8 }, async (_, index) => {
+      const out = path.join(root, `statechart-readonly-${index}`);
+      await run(path.join(scripts, "statechart"), [path.join(replay, "Clean.lean"), "main", "--out", out], {
+        env: { ...process.env, XDG_CACHE_HOME: cache, STATECHART_LEAN_REPLAY: replay },
+      });
+      assert.match(await readFile(path.join(out, "report.md"), "utf8"), /Clean\. Closed proof/);
+    }));
+  } finally {
+    await run("chmod", ["-R", "u+w", pkgDir]);
+  }
+  assert.deepEqual(await readdir(cache), []);
+});
+
+test("headless prompts attach a leading mention and leave incidental mentions as text", async () => {
+  model.script = () => ({ text: "Headless prompt received." });
+  const { stdout } = await cli("run", "@poteto-mode HEADLESS_ATTACH");
+  assert.match(stdout, /Headless prompt received/);
+  await cli("run", "HEADLESS_PLAIN describes @poteto-mode");
+  const attached = model.requests.find((request) =>
+    request.tools?.length && hasMessageText(request, "HEADLESS_ATTACH"));
+  const plain = model.requests.find((request) =>
+    request.tools?.length && hasMessageText(request, "HEADLESS_PLAIN"));
+  assert.ok(attached);
+  assert.ok(plain);
+  assert.ok(hasMessageText(attached, "## Non-negotiables"));
+  assert.ok(!hasMessageText(plain, "## Non-negotiables"));
+});
+
+test("headless prompts attach a punctuated or capitalized leading mention but not a filename", async () => {
+  model.script = () => ({ text: "Headless prompt received." });
+  const cases = [
+    ["@poteto-mode: HEADLESS_COLON", "HEADLESS_COLON", "## Non-negotiables", true],
+    ["@Poteto-Mode HEADLESS_CASE", "HEADLESS_CASE", "## Non-negotiables", true],
+    ["@how.md HEADLESS_FILENAME", "HEADLESS_FILENAME", "Explore the codebase to answer", false],
+  ];
+  for (const [prompt, marker, body, attached] of cases) {
+    await cli("run", prompt);
+    const request = model.requests.find((candidate) =>
+      candidate.tools?.length && hasMessageText(candidate, marker));
+    assert.ok(request, marker);
+    assert.equal(hasMessageText(request, body), attached, marker);
+  }
+});
+
+test("a structured file or agent mention takes precedence at the start of the prompt", async () => {
+  const token = "@poteto-mode";
+  const file = path.join(project, "poteto-mode");
+  await writeFile(file, "A file named poteto-mode.");
+  model.script = () => ({ text: "Attachment probe" });
+  const fileMention = (start) => ({
+    uri: pathToFileURL(file).href,
+    name: "poteto-mode",
+    mention: { start, end: start + token.length, text: token },
+  });
+  const cases = [
+    {
+      marker: "FILE_AT_START",
+      input: { text: `  ${token} FILE_AT_START`, files: [fileMention(2)] },
+      attached: false,
+    },
+    {
+      marker: "AGENT_AT_START",
+      input: {
+        text: `${token} AGENT_AT_START`,
+        agents: [{ name: "poteto-mode", mention: { start: 0, end: token.length, text: token } }],
+      },
+      attached: false,
+    },
+    {
+      marker: "FILE_AT_END",
+      input: { text: `${token} FILE_AT_END ${token}`, files: [fileMention(`${token} FILE_AT_END `.length)] },
+      attached: true,
+    },
+  ];
+  for (const { marker, input, attached } of cases) {
+    const session = await api("/api/session", { model: { providerID: "scripted", id: "test" } });
+    await api(`/api/session/${session.id}/prompt`, input);
+    const request = await until(() => model.requests.find((candidate) =>
+      candidate.tools?.length && hasMessageText(candidate, marker)), marker);
+    assert.equal(hasMessageText(request, "## Non-negotiables"), attached, marker);
+  }
+});
+
+test("a registered rule selects a model default and explicit export selects the older session", async () => {
+  const rule = path.join(configDir, "rules", "pstack-models.md");
+  const config = path.join(configDir, "opencode.jsonc");
+  model.script = () => ({ text: "Rule probe" });
+  const older = await promptSession("Older session", "RULE_BEFORE");
+  const before = await until(() => model.requests.find((request) =>
+    request.tools?.length && hasMessageText(request, "RULE_BEFORE")), "prompt before rule");
+  assert.ok(!hasMessageText(before, "MODEL_RULE_PROBE"));
+
+  await mkdir(path.dirname(rule), { recursive: true });
+  await writeFile(rule, "bug-fix: scripted/delegate#medium\njudgment and prose: scripted/plain\nMODEL_RULE_PROBE\n");
+  await writeFile(config, JSON.stringify({ instructions: [rule] }));
+  await api("/api/location/reload", {});
+  let dispatched = false;
+  model.script = (request) => {
+    if (request.tools?.length && !dispatched && hasMessageText(request, "RULE_AFTER") &&
+        hasMessageText(request, "judgment and prose: scripted/plain")) {
+      dispatched = true;
+      return {
+        call: {
+          name: "subagent",
+          input: {
+            agent: AGENT,
+            description: "Check model without variants",
+            prompt: "Run the model default probe.",
+            model: "scripted/plain",
+          },
+        },
+      };
+    }
+    return { text: "Rule probe" };
+  };
+  const newer = await promptSession("Newer session", "RULE_AFTER");
+  const after = await until(() => model.requests.find((request) =>
+    request.tools?.length && hasMessageText(request, "RULE_AFTER")), "prompt after rule");
+  assert.ok(hasMessageText(after, "MODEL_RULE_PROBE"));
+  const child = await until(async () => {
+    const children = await api(`/api/session?parentID=${newer.id}`);
+    return (Array.isArray(children) ? children : children.items)?.find(({ agent }) => agent === AGENT);
+  }, "child using the model default");
+  assert.deepEqual(child.model, { providerID: "scripted", id: "plain", variant: "default" });
+
+  const { stdout: list } = await cli("session", "list", "--format", "json");
+  const sessions = JSON.parse(list);
+  const listed = (id) => sessions.find((session) => session.id === id);
+  assert.ok(listed(newer.id));
+  assert.equal(listed(older.id)?.directory, listed(newer.id).directory);
+  const { stdout: exported } = await cli("session", "export", "--sanitize", older.id);
+  assert.ok(JSON.stringify(JSON.parse(exported)).includes(older.id));
+  assert.ok(!exported.includes(newer.id));
 });

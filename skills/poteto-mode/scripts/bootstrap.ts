@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 
 const scriptsDirectory = import.meta.dir;
 const nodeModulesDirectory = join(scriptsDirectory, "node_modules");
@@ -23,6 +23,7 @@ function currentInstallKey(): string {
 }
 
 export function ensureDependenciesInstalled(): void {
+  if (scriptsDirectory.split(sep).includes("node_modules")) return;
   const installKey = currentInstallKey();
   if (
     existsSync(commanderPackagePath) &&

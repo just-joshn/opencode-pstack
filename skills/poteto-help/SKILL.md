@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Poteto help
 
-Read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before following this skill. Its mappings apply to the Cursor instructions below and in supporting files.
+In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
 
 Answer the user's question about pstack, hand them a prompt they can send, and link the file the answer came from. For a help question, don't start the work. The user asked how, and a pstack run spends real tokens, so let them send the prompt.
 
@@ -45,7 +45,7 @@ Installing changes nothing until the user invokes a skill. Only `/setup-pstack` 
 
 If cost is the worry, say where the tokens go and how to spend fewer. pstack spends extra tokens on subagents and review panels. Rerun `/setup-pstack` and pick a smaller budget or cheaper models. A role set to `auto` or `inherit-parent` runs on the chat's model, which saves tokens when the chat runs on Auto or a cheaper model. A shorter panel list runs fewer subagents, one for each entry. Save `/poteto-mode` for work that needs rigor.
 
-In OpenCode, load a skill with `@<skill-id>`, for example `@poteto-mode`. The [OpenCode adapter](../../docs/harness/opencode.md) maps the Cursor instructions and lists steps that require a Cursor service.
+In OpenCode, follow the install steps in the [README](../../README.md#install). The user types a skill as `@<name>`, such as `@poteto-mode`. The [OpenCode adapter](../../docs/harness/opencode.md) maps the Cursor names and lists the Cursor-only steps it skips.
 
 ## Start a task with `/poteto-mode`
 
@@ -115,7 +115,7 @@ Close calls:
 
 Not in pstack:
 
-- `/deslop`, `control-cli`, and `control-ui` ship in the `cursor-team-kit` plugin.
+- `/deslop`, `control-cli`, and `control-ui` ship in the `cursor-team-kit` plugin. The OpenCode package bundles them as `@deslop`, `@control-cli`, and `@control-ui`.
 - `/loop` and `/create-skill` are Cursor built-ins.
 - pstack has no `/orchestrate` skill. If the slash menu shows `/orchestrate`, another plugin provides it.
 
