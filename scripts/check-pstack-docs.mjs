@@ -72,12 +72,15 @@ for (const file of docs) {
       fail(match.index, `missing heading ${href}`);
     }
   }
+  for (const match of text.matchAll(/(?<![A-Za-z0-9./~:%-])\/([a-z][a-z0-9-]*)(?![A-Za-z0-9/-])/g)) {
+    if (skills.has(match[1])) fail(match.index, `use @${match[1]} to attach the skill`);
+  }
+  if (file === adapter || !named.includes(file)) continue;
   for (const match of text.matchAll(/(?<=^|[\s`(|"'>])([@/])([a-z][a-z0-9-]*)(?![\w/<-])/gm)) {
     const [, sigil, name] = match;
-    if (sigil === "/" && skills.has(name)) fail(match.index, `use @${name} to attach the skill`);
-    else if (file === adapter || !named.includes(file) || name === "skill-name") continue;
+    if (skills.has(name) || name === "skill-name") continue;
     else if (sigil === "/" && externalCommands.has(name)) continue;
-    else if (!skills.has(name)) fail(match.index, `unknown ${sigil}${name}`);
+    else fail(match.index, `unknown ${sigil}${name}`);
   }
 }
 
