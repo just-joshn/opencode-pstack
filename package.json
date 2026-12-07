@@ -18,12 +18,14 @@
     "agents",
     "skills",
     "docs/guide",
-    "docs/harness"
+    "docs/harness",
+    "!**/node_modules"
   ],
   "scripts": {
     "test": "node scripts/check-pstack-docs.mjs && node --test test/install.test.mjs"
   },
   "dependencies": {
+    "commander": "14.0.0",
     "yaml": "2.9.1"
   },
   "devDependencies": {

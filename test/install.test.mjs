@@ -7,6 +7,7 @@ import {
   readFile,
   realpath,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { constants } from "node:fs";
@@ -491,4 +492,52 @@ test("setup-pstack sees the adapter pointer and the model rule in a custom confi
   assert.match(text(instructions.content), /opencode debug paths config/);
   assert.match(text(instructions.content), /<config>\/rules\/pstack-models\.md/);
   assert.match(text(instructions.content), /<config>\/pstack\/models\.json/);
+});
+
+test("packed helpers run read-only and repack without nested dependencies", async () => {
+  const statechart = path.join(pkgDir, "skills/statechart/scripts/statechart");
+  const watcher = path.join(pkgDir, "skills/poteto-mode/scripts/watch-pr/watch-pr");
+  const bin = path.join(root, "node-only");
+  const lean = path.join(repo, "skills/statechart/scripts/test/lean-corpus/Clean");
+  const chart = path.join(root, "chart");
+  await mkdir(bin);
+  await symlink(process.execPath, path.join(bin, "node"));
+
+  await run("chmod", ["-R", "a-w", pkgDir]);
+  try {
+    await run(statechart, [path.join(lean, "Clean.lean"), "main", "--out", chart], {
+      cwd: root,
+      env: {
+        ...process.env,
+        PATH: `${bin}:/usr/bin:/bin`,
+        STATECHART_LEAN_REPLAY: lean,
+      },
+    });
+    assert.match(await readFile(path.join(chart, "report.md"), "utf8"), /Closed proof/);
+
+    const help = await run("bun", ["--no-install", watcher, "--help"], { cwd: root })
+      .catch((error) => {
+        if (error.code !== "ENOENT") throw error;
+        return run(
+          "npm",
+          ["exec", "--yes", "--package=bun@1.4.5", "--", "bun", "--no-install", watcher, "--help"],
+          { cwd: root },
+        );
+      });
+    assert.match(help.stdout, /^Usage: watch-pr /);
+  } finally {
+    await run("chmod", ["-R", "u+w", pkgDir]);
+  }
+
+  const nested = path.resolve(path.dirname(watcher), "../node_modules");
+  await assert.rejects(access(nested), { code: "ENOENT" });
+  await mkdir(path.join(nested, "example"), { recursive: true });
+  await writeFile(path.join(nested, "example/index.js"), "export {};\n");
+  const packed = await run("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
+    cwd: pkgDir,
+  });
+  const nestedFiles = JSON.parse(packed.stdout)[0].files.filter(
+    (file) => file.path.split("/").includes("node_modules"),
+  );
+  assert.deepEqual(nestedFiles, []);
 });
