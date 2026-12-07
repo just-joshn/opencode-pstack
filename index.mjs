@@ -61,14 +61,15 @@ export default {
 
     const skillIDs = new Set(skills.map(({ id }) => id));
     await ctx.session.hook("prompt", ({ prompt }) => {
-      const match = prompt.text.match(/^\s*@([a-z0-9-]+)(?=\s|$)/);
-      if (!match || !skillIDs.has(match[1])) return;
+      const match = prompt.text.match(/^\s*@([a-z0-9-]+)(?=[\s:,;!?]|\.(?:\s|$)|$)/i);
+      const id = match?.[1].toLowerCase();
+      if (!skillIDs.has(id)) return;
 
       const start = match[0].indexOf("@");
       const attachments = [...(prompt.files ?? []), ...(prompt.agents ?? [])];
       if (attachments.some(({ mention }) => mention?.start === start)) return;
 
-      prompt.skills = [...(prompt.skills ?? []), { id: match[1] }];
+      prompt.skills = [...(prompt.skills ?? []), { id }];
     });
   },
 };

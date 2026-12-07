@@ -685,6 +685,22 @@ test("headless prompts attach a leading mention and leave incidental mentions as
   assert.ok(!hasMessageText(plain, "## Non-negotiables"));
 });
 
+test("headless prompts attach a punctuated or capitalized leading mention but not a filename", async () => {
+  model.script = () => ({ text: "Headless prompt received." });
+  const cases = [
+    ["@poteto-mode: HEADLESS_COLON", "HEADLESS_COLON", "## Non-negotiables", true],
+    ["@Poteto-Mode HEADLESS_CASE", "HEADLESS_CASE", "## Non-negotiables", true],
+    ["@how.md HEADLESS_FILENAME", "HEADLESS_FILENAME", "Explore the codebase to answer", false],
+  ];
+  for (const [prompt, marker, body, attached] of cases) {
+    await cli("run", prompt);
+    const request = model.requests.find((candidate) =>
+      candidate.tools?.length && hasMessageText(candidate, marker));
+    assert.ok(request, marker);
+    assert.equal(hasMessageText(request, body), attached, marker);
+  }
+});
+
 test("a structured file or agent mention takes precedence at the start of the prompt", async () => {
   const token = "@poteto-mode";
   const file = path.join(project, "poteto-mode");
