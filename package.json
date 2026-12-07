@@ -12,6 +12,7 @@
     ".": "./index.mjs"
   },
   "files": [
+    "CHANGELOG.md",
     "index.mjs",
     "agents",
     "skills",
