@@ -15,8 +15,8 @@
 
 ### Upgrade notes
 
-- The agent IDs are now `poteto-agent` and `comment-sicko`.
-- `@setup-pstack` writes `~/.config/opencode/pstack-models.md` in `<id> <effort>` form. On its first run it reads your 0.6.0 choices from `rules/pstack-models.md` and replaces that file's `instructions` entry.
+- The bundled agents keep the `pstack/poteto-agent` and `pstack/comment-sicko` IDs.
+- `@setup-pstack` keeps the existing `rules/pstack-models.md` in your active OpenCode config directory. If the rule is absent, it can import choices from the legacy `pstack/models.json` after validation and confirmation.
 
 ## 0.6.0 - 2026-12-07
 

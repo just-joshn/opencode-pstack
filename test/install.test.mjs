@@ -21,7 +21,8 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PACKAGE = "@justjoshn/opencode-pstack";
-const AGENT = "poteto-agent";
+const AGENT = "pstack/poteto-agent";
+const MODEL_RULE_MARKER = "PSTACK_CUSTOM_CONFIG_RULE";
 
 const text = (content) =>
   typeof content === "string"
@@ -165,11 +166,16 @@ before(async () => {
   const fixture = path.join(root, "fixture");
   const project = path.join(root, "project");
   const home = path.join(root, "home");
+  const configDir = path.join(root, "custom-config");
+  const rule = path.join(configDir, "rules", "pstack-models.md");
   await Promise.all([
     mkdir(fixture, { recursive: true }),
     mkdir(project),
     mkdir(home),
+    mkdir(path.dirname(rule), { recursive: true }),
   ]);
+  await writeFile(rule, `# ${MODEL_RULE_MARKER}\nbug-fix: scripted/delegate#medium\n`);
+  await writeFile(path.join(configDir, "opencode.jsonc"), JSON.stringify({ instructions: [rule] }));
 
   let tarball = process.env.PSTACK_TEST_TARBALL;
   if (!tarball) {
@@ -205,6 +211,9 @@ before(async () => {
     JSON.stringify({
       plugins: [pkgDir],
       model: "scripted/test",
+      agents: {
+        "poteto-agent": { mode: "primary", description: "Local primary agent" },
+      },
       providers: {
         scripted: {
           name: "Scripted",
@@ -246,6 +255,7 @@ before(async () => {
         XDG_CACHE_HOME: path.join(home, ".cache"),
         XDG_DATA_HOME: path.join(home, ".data"),
         XDG_STATE_HOME: path.join(home, ".state"),
+        OPENCODE_CONFIG_DIR: configDir,
         OPENCODE_PASSWORD: password,
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -313,13 +323,14 @@ test("installed tarball registers the pstack plugin, skills and agents", async (
     await access(path.join(pkgDir, "plugin.json"));
 
     const agents = await api("/api/agent");
-    for (const id of [AGENT, "comment-sicko"]) {
+    for (const id of [AGENT, "pstack/comment-sicko"]) {
       assert.equal(
         agents.find((agent) => agent.id === id)?.mode,
         "subagent",
         id,
       );
     }
+    assert.equal(agents.find(({ id }) => id === "poteto-agent")?.mode, "primary");
   } catch (error) {
     throw new Error(
       `${error.message}\n--- server log ---\n${serverLog.slice(-4000)}`,
@@ -328,7 +339,7 @@ test("installed tarball registers the pstack plugin, skills and agents", async (
   }
 });
 
-test("poteto-mode attachment reads the adapter and dispatches poteto-agent", async () => {
+test("poteto-mode attachment dispatches the bundled delegate alongside a local agent", async () => {
   const skills = await api("/api/skill");
   const skillPath = await realpath(
     skills.find((entry) => entry.id === "poteto-mode").path,
@@ -358,7 +369,7 @@ test("poteto-mode attachment reads the adapter and dispatches poteto-agent", asy
       texts.some((t) => t.includes("INSTALL_CHILD_PROBE"))
     ) {
       return {
-        text: texts.some((t) => t.includes("owns the playbook, the todo list, and every Task spawn"))
+        text: texts.some((t) => t.includes("The parent session owns the playbook"))
           ? "INSTALL_CHILD_OK"
           : "INSTALL_CHILD_WRONG_AGENT",
       };
@@ -439,7 +450,15 @@ test("poteto-mode attachment reads the adapter and dispatches poteto-agent", asy
   );
 });
 
-test("setup-pstack attaches the OpenCode adapter pointer", async () => {
+test("setup-pstack sees the adapter pointer and the model rule in a custom config directory", async () => {
+  const adapter = path.join(pkgDir, "docs/harness/opencode.md");
+  model.script = (request) => {
+    if (!request.tools?.length ||
+        !request.messages.some((message) => text(message.content).includes("INSTALL_SETUP_PROBE"))) return;
+    if (request.messages.some((message) => message.role === "tool")) return { text: "Setup probe" };
+    return { call: { name: "read", input: { path: adapter } } };
+  };
+
   const session = await api("/api/session", {
     model: { providerID: "scripted", id: "test" },
   });
@@ -457,7 +476,19 @@ test("setup-pstack attaches the OpenCode adapter pointer", async () => {
   );
   assert.ok(
     prompt.messages.some(
-      (message) => text(message.content).includes("docs/harness/opencode.md"),
+      (message) => text(message.content).includes("docs/harness/opencode.md#setup-pstack"),
     ),
   );
+  assert.ok(
+    prompt.messages.some((message) => text(message.content).includes(MODEL_RULE_MARKER)),
+    "the existing rule in the active config is present",
+  );
+
+  const instructions = await until(() => model.requests
+    .flatMap(({ messages }) => messages)
+    .find((message) => message.role === "tool" && text(message.content).includes("## setup-pstack")),
+  "the installed adapter is read");
+  assert.match(text(instructions.content), /opencode debug paths config/);
+  assert.match(text(instructions.content), /<config>\/rules\/pstack-models\.md/);
+  assert.match(text(instructions.content), /<config>\/pstack\/models\.json/);
 });

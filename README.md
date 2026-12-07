@@ -20,7 +20,7 @@ Set `experimental.todo` to `true` for the native todo tool. Without it, the play
 
 ## Start a task
 
-1. Use [`@setup-pstack`](./skills/setup-pstack/SKILL.md) to choose a reasoning budget and role models. It checks your OpenCode model catalog, asks you to confirm each role, writes `~/.config/opencode/pstack-models.md`, and lists that file in `instructions`. It does not change the current chat model.
+1. Use [`@setup-pstack`](./skills/setup-pstack/SKILL.md) to choose a reasoning budget and role models. It checks your OpenCode model catalog, asks you to confirm each role, and registers `rules/pstack-models.md` under your active OpenCode config directory. It does not change the current chat model.
 2. Attach [`@poteto-mode`](./skills/poteto-mode/SKILL.md) to a task. Give it a goal and a way to check the result.
 
 ```text
@@ -47,8 +47,8 @@ OpenCode runs the bundled agents as subagents. The parent session keeps the task
 
 | Agent ID | Purpose |
 | --- | --- |
-| [`poteto-agent`](./agents/poteto-agent.md) | Delegate part of a `poteto-mode` task. |
-| [`comment-sicko`](./agents/comment-sicko.md) | Review comments and delete them as `@no-comments` directs. |
+| [`pstack/poteto-agent`](./agents/poteto-agent.md) | Delegate part of a `poteto-mode` task. |
+| [`pstack/comment-sicko`](./agents/comment-sicko.md) | Review comments and delete them as `@no-comments` directs. |
 
 The agent files do not pin a model. A subagent gets a `model` only from a role you confirmed in `@setup-pstack`. Otherwise it runs on the session model. Parallel writers need separate worktrees, and installing the package does not create them.
 
@@ -56,9 +56,9 @@ pstack's skills mention Cursor Team Kit commands such as `/deslop`, `control-ui`
 
 ## Upgrade from 0.6.0
 
-- The agent IDs are now `poteto-agent` and `comment-sicko`, without the `pstack/` prefix.
+- Existing `pstack/poteto-agent` and `pstack/comment-sicko` agent configuration carries over.
 - The package no longer ships the Cursor Team Kit skills (`deslop`, `control-ui`, `control-cli`, and the PR and CI skills), the `ci-watcher` and `thermo-nuclear-code-quality-review` agents, or the skills outside pstack's tree. Install them separately if you use them.
-- The model rule moves to `~/.config/opencode/pstack-models.md` and stores each model as `<id> <effort>`. Run `@setup-pstack` once. It reads your 0.6.0 choices from `rules/pstack-models.md` as candidates and replaces that file's `instructions` entry.
+- The model rule stays at `rules/pstack-models.md` under your OpenCode config directory. If you are upgrading from an older release with only `pstack/models.json`, run `@setup-pstack` to validate and confirm those choices.
 
 See the [changelog](./CHANGELOG.md).
 
