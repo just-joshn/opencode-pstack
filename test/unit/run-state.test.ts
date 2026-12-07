@@ -154,7 +154,7 @@ await test("scans page through every record, and deleting a run removes all of i
   expect(await store.workerForSession("ses_w0001")).toBeUndefined();
 });
 
-await test("worker lookup finds workers written by another RunStore instance without scanning on indexed hits", async () => {
+await test("worker lookups across RunStore instances no longer scan on hits or misses after migration", async () => {
   const storage = new MemoryStorage();
   let scans = 0;
   const originalScan = storage.scan.bind(storage);
@@ -175,6 +175,8 @@ await test("worker lookup finds workers written by another RunStore instance wit
   const scansBeforeHit = scans;
   expect((await storeA.workerForSession("ses_cross"))?.runID).toBe(run.id);
   expect((await storeB.workerForSession("ses_cross"))?.runID).toBe(run.id);
+  expect(await storeA.workerForSession("ses_missing")).toBeUndefined();
+  expect(await storeB.workerForSession("ses_missing")).toBeUndefined();
   expect(scans).toBe(scansBeforeHit);
 
   await storeA.deleteRun(run.id);
@@ -185,7 +187,8 @@ await test("concurrent worker lookups do not return false negatives when scans o
   const storage = new MemoryStorage();
   const storeA = new RunStore(storage);
   const run = await storeA.createRun("ses_owner");
-  await storeA.putWorker(
+  await storage.set(
+    keys.worker(run.id, "ses_existing"),
     workerRecord(run.id, { id: "ses_existing", parentID: "ses_owner" }),
   );
 

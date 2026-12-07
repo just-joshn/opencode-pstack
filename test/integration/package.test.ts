@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import {
   after as afterAll,
   before as beforeAll,
@@ -143,6 +144,21 @@ await describe("package", async () => {
       expect(listing).toContain("skills/poteto-mode/scripts/bootstrap.ts");
       expect(listing).toContain("LICENSES/pstack/LICENSE");
       expect(listing).toContain("LICENSES/cursor-team-kit/LICENSE");
+      for (const file of ["README.md", "CONFORMANCE.md"]) {
+        const text = await readFile(path.join(installed, file), "utf8");
+        for (const [, href] of text.matchAll(
+          /\]\((\.\.?\/[^)#]+)(?:#[^)]*)?\)/g,
+        )) {
+          if (href === undefined) continue;
+          const target = path.posix.normalize(href).replace(/\/$/, "");
+          assert.ok(
+            listing.some(
+              (entry) => entry === target || entry.startsWith(`${target}/`),
+            ),
+            `${file} links to an absent package path: ${href}`,
+          );
+        }
+      }
     },
   );
 

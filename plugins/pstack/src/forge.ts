@@ -12,21 +12,22 @@ export const MergeTarget = Schema.Struct({
 });
 export type MergeTarget = typeof MergeTarget.Type;
 
-export interface MergeApproval {
+interface PublishedVerdict {
   readonly id: string;
   readonly head: string;
   readonly reviewID: number;
   readonly result: "PASS" | "PASS+NOTES";
 }
 
-type GitHub = (endpoint: string, expectedHead?: string) => Promise<unknown>;
+type GitHub = (endpoint: string) => Promise<unknown>;
 const exec = promisify(execFile);
 const sha = /^[0-9a-f]{40}$/;
+const gitSha = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const repository = /^[a-z\d-]+\/[a-z\d._-]+$/i;
 
 async function request(
   signal: AbortSignal,
-  method: "GET" | "POST" | "PUT",
+  method: "GET" | "POST",
   endpoint: string,
   fields: readonly string[] = [],
 ): Promise<unknown> {
@@ -52,27 +53,15 @@ async function request(
   return response;
 }
 
-export function gitHub(
-  signal: AbortSignal,
-  beforeWrite: () => Promise<void>,
-): GitHub {
-  return async (endpoint, expectedHead) => {
-    if (expectedHead !== undefined) await beforeWrite();
+export function gitHub(signal: AbortSignal): GitHub {
+  return async (endpoint) => {
     try {
-      return expectedHead === undefined
-        ? await request(signal, "GET", endpoint)
-        : await request(signal, "PUT", endpoint, [
-            "-f",
-            `sha=${expectedHead}`,
-            "-f",
-            "merge_method=squash",
-          ]);
-    } catch {
-      if (expectedHead !== undefined)
-        throw new Error(
-          "GitHub did not confirm the merge. Read the PR before retrying.",
-        );
-      throw new Error("GitHub did not return the required PR evidence.");
+      return await request(signal, "GET", endpoint);
+    } catch (cause) {
+      signal.throwIfAborted();
+      throw new Error("GitHub did not return the required PR evidence.", {
+        cause,
+      });
     }
   };
 }
@@ -82,34 +71,41 @@ function field(record: unknown, ...keys: string[]): unknown {
   return record;
 }
 
-function pullEndpoint(target: MergeTarget, head: string) {
-  if (target.forge !== "github")
-    throw new Error(
-      "Origin does not expose an exact-head merge through this plugin.",
-    );
-  const ref = target.baseRef.split("/");
+export function validateMergeTarget(target: MergeTarget, head: string) {
+  const baseHead = target.baseHead.trim().toLowerCase();
+  const hash = target.forge === "github" ? sha : gitSha;
   if (
     !repository.test(target.repository) ||
     target.repository.includes("..") ||
     !Number.isSafeInteger(target.pullRequest) ||
     target.pullRequest < 1 ||
-    !sha.test(head) ||
-    !sha.test(target.baseHead) ||
-    ref.some(
-      (segment) =>
-        !/^[a-z\d._-]+$/i.test(segment) ||
-        segment.includes("..") ||
-        segment === ".",
-    )
+    !hash.test(head) ||
+    !hash.test(baseHead) ||
+    target.baseRef.endsWith(".") ||
+    target.baseRef
+      .split("/")
+      .some(
+        (segment) =>
+          !/^[a-z\d._-]+$/i.test(segment) ||
+          segment.includes("..") ||
+          segment.startsWith(".") ||
+          segment.endsWith(".lock"),
+      )
   )
     throw new Error(
-      "A guarded GitHub action needs an exact repository, PR, verified head, base ref and head.",
+      "Verification needs a valid repository, PR number, base ref, and full commit SHAs for that forge.",
     );
+  return { ...target, baseHead };
+}
+
+function pullEndpoint(target: MergeTarget) {
+  if (target.forge !== "github")
+    throw new Error("GitHub review and readiness checks require a GitHub PR.");
   return `repos/${target.repository}/pulls/${String(target.pullRequest)}`;
 }
 
-type ReviewVerdict = Pick<MergeApproval, "id" | "head"> & {
-  readonly result: MergeApproval["result"] | "FAIL";
+type ReviewVerdict = Pick<PublishedVerdict, "id" | "head"> & {
+  readonly result: PublishedVerdict["result"] | "FAIL";
 };
 
 function reviewHeader(
@@ -120,12 +116,13 @@ function reviewHeader(
 }
 
 export async function publishReview(
-  target: MergeTarget,
+  requested: MergeTarget,
   verdict: ReviewVerdict,
   summary: string,
   signal: AbortSignal,
 ) {
-  const endpoint = pullEndpoint(target, verdict.head);
+  const target = validateMergeTarget(requested, verdict.head);
+  const endpoint = pullEndpoint(target);
   const body = `${reviewHeader(target, verdict)}\n\n${summary}`;
   let review: unknown;
   try {
@@ -156,15 +153,16 @@ export async function publishReview(
   return id;
 }
 
-export async function mergeVerified(
+export async function checkMergeReadiness(
   github: GitHub,
-  target: MergeTarget,
-  receipt: MergeApproval,
+  requested: MergeTarget,
+  receipt: PublishedVerdict,
 ) {
+  const target = validateMergeTarget(requested, receipt.head);
   const root = `repos/${target.repository}`;
-  const endpoint = pullEndpoint(target, receipt.head);
+  const endpoint = pullEndpoint(target);
   if (!Number.isSafeInteger(receipt.reviewID) || receipt.reviewID < 1)
-    throw new Error("A merge needs the verifier's posted review ID.");
+    throw new Error("Merge readiness needs the verifier's posted review ID.");
   const pull = await github(endpoint);
   const author = field(pull, "user", "id");
   if (
@@ -211,24 +209,4 @@ export async function mergeVerified(
   const base = await github(`${root}/git/ref/heads/${target.baseRef}`);
   if (field(base, "object", "sha") !== target.baseHead)
     throw new Error("The base branch moved since verification.");
-
-  const result = await github(`${endpoint}/merge`, receipt.head);
-  const commit = field(result, "sha");
-  if (
-    field(result, "merged") !== true ||
-    typeof commit !== "string" ||
-    !sha.test(commit)
-  )
-    throw new Error("GitHub did not confirm the merge.");
-  const merged = await github(endpoint);
-  if (
-    field(merged, "merged") !== true ||
-    field(merged, "merge_commit_sha") !== commit ||
-    field(merged, "head", "sha") !== receipt.head ||
-    field(merged, "base", "ref") !== target.baseRef
-  )
-    throw new Error(
-      "GitHub could not confirm the expected merge in PR readback.",
-    );
-  return commit;
 }

@@ -1,6 +1,6 @@
 # pstack
 
-> **@justjoshn/opencode-pstack** (plugin ID `pstack`) is the native OpenCode V2 port of pstack 0.15.51, with Team Kit 1.2.0's control-ui, control-cli and deslop bundled, pinned at cursor/plugins `aa9d1df`. The text below is upstream's, by poteto, with each runtime-specific passage substituted for its OpenCode mechanism. [`upstream/substitutions.yaml`](../../upstream/substitutions.yaml) lists every substitution, and [CONFORMANCE.md](./CONFORMANCE.md) records what was and was not verified.
+> **@justjoshn/opencode-pstack** (plugin ID `pstack`) is the native OpenCode V2 port of pstack 0.15.51, with Team Kit 1.2.0's control-ui, control-cli and deslop bundled, pinned at cursor/plugins `aa9d1df`. The text below is upstream's, by poteto, with each runtime-specific passage substituted for its OpenCode mechanism. [`upstream/substitutions.yaml`](https://github.com/just-joshn/opencode-pstack/blob/main/upstream/substitutions.yaml) lists every substitution, and [CONFORMANCE.md](./CONFORMANCE.md) records what was and was not verified.
 
 i'm [poteto](https://x.com/poteto). i'm not a president or ceo, but i've worked with millions of lines of code at Meta, Netflix, and Cursor. i'm also on the react core team where i help build and maintain react compiler.
 
@@ -108,10 +108,10 @@ morning.
 | [authoring a skill](./skills/poteto-mode/playbooks/authoring-a-skill.md) | writing or editing a SKILL.md. |
 | [eval](./skills/poteto-mode/playbooks/eval.md) | test how a skill or prompt change affects agent behavior, blinded. |
 | [babysit](./skills/poteto-mode/playbooks/babysit.md) | drive a pr or a stack to merge-ready: conflicts, review threads, ci. |
-| [shipping](./skills/poteto-mode/playbooks/shipping.md) | independently verify a green stack, then land the contiguous verified run bottom-up through github by default or origin when available. |
+| [shipping](./skills/poteto-mode/playbooks/shipping.md) | independently verify a green stack, then hand off the contiguous verified run bottom-up for the operator to land. |
 | [autonomous run](./skills/poteto-mode/playbooks/autonomous-run.md) | drive a long task to completion without stopping. |
-| [autopilot-full](./skills/poteto-mode/playbooks/autopilot-full.md) | run independent prs to merged with one owner per pr. a swarm verifies each code-ready head, and every later change to the patch gets a fresh check. |
-| [autopilot-stack](./skills/poteto-mode/playbooks/autopilot-stack.md) | autopilot-full without the merge. build and verify prs for the operator to review and land, stacking a pr only on a pr it builds on. |
+| [autopilot-full](./skills/poteto-mode/playbooks/autopilot-full.md) | run independent prs to a verified operator handoff with one owner per pr. a swarm verifies each code-ready head, and every later change to the patch gets a fresh check. |
+| [autopilot-stack](./skills/poteto-mode/playbooks/autopilot-stack.md) | build and verify prs for the operator to review and land, stacking a pr only on a pr it builds on. |
 | [session pickup](./skills/poteto-mode/playbooks/session-pickup.md) | resume or take over a prior agent's in-flight work. |
 | [pause safely](./skills/poteto-mode/playbooks/pause-safely.md) | suspend in-flight work cleanly so it can be resumed later. |
 | [multi-phase plan](./skills/poteto-mode/playbooks/multi-phase-plan.md) | work that spans phases or stacked PRs. |

@@ -73,13 +73,13 @@ For a quick status instead of an audit, run [`/ketchup`](../../skills/ketchup/SK
 
 The contract above drives one task to one finish condition. Some nights hold more, a queue of independent changes or a whole program. Two playbooks and one skill scale the same trust up.
 
-[Autopilot-full](../../skills/poteto-mode/playbooks/autopilot-full.md) runs a queue of independent PRs to merged. Each PR gets one owner agent that carries it from build through merge, and no owner merges on its own verdict. A swarm of fresh verifiers checks the owner's code-ready head. A later rebase or minor fix gets one fresh verifier, and only new behavior or a large new diff calls the full swarm again. Only a clean verdict on the patch that merges authorizes the merge:
+[Autopilot-full](../../skills/poteto-mode/playbooks/autopilot-full.md) prepares independent PRs for operator handoff. Each PR gets one owner agent, and a swarm of fresh verifiers checks its code-ready head. A later rebase or minor fix gets one fresh verifier. Only new behavior or a large new diff calls the full swarm again. On GitHub the root checks the published review and the pinned head and base before handing it to you.
 
 ```text
-/poteto-mode full autopilot on this queue. each item is independent. i want them merged by morning.
+/poteto-mode full autopilot on this queue. each item is independent. have them verified and ready for me to merge by morning.
 ```
 
-[Autopilot-stack](../../skills/poteto-mode/playbooks/autopilot-stack.md) is Autopilot-full without the merge. You wake up to verified PRs, each with its verdict, and you review and land them yourself. A PR stacks only on a PR it builds on. Pick it over Autopilot-full when you want your own eyes on the work before anything merges:
+[Autopilot-stack](../../skills/poteto-mode/playbooks/autopilot-stack.md) prepares dependent PRs for your review. A PR stacks only on a PR it builds on. Pick it over Autopilot-full when the changes depend on one another.
 
 ```text
 /poteto-mode autopilot these five changes, but don't merge. i'll land them in the morning.

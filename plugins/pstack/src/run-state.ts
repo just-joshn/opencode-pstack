@@ -16,7 +16,13 @@ import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import type { ToolContext } from "@opencode/plugin/promise/tool";
 import { Schema } from "effect";
-import { gitHub, mergeVerified, MergeTarget, publishReview } from "./forge.ts";
+import {
+  checkMergeReadiness,
+  gitHub,
+  MergeTarget,
+  publishReview,
+  validateMergeTarget,
+} from "./forge.ts";
 import {
   type CancellableRequest,
   type Ctx,
@@ -51,7 +57,6 @@ export const OPEN_STATUSES: ReadonlySet<RunStatus> = new Set<RunStatus>([
   "held",
 ]);
 export const RELEASE_ACTION = "pstack_release";
-export const MERGE_ACTION = "pstack_merge";
 
 const optionalText = Schema.optionalKey(Schema.String);
 const optionalFlag = Schema.optionalKey(Schema.Boolean);
@@ -225,6 +230,8 @@ export const keys = {
   queued: (sessionID: string) => `session:${sessionID}:queued`,
   modelsEntry: (sessionID: string) => `session:${sessionID}:models-entry`,
   hold: (sessionID: string) => `session:${sessionID}:worker-hold`,
+  workerRun: (sessionID: string) => `session:${sessionID}:worker-run`,
+  workerIndexVersion: "worker-index:version",
   run: (runID: string) => `run:${runID}`,
   worker: (runID: string, workerID: string) =>
     `run:${runID}:worker:${workerID}`,
@@ -358,11 +365,7 @@ function serialize<T>(key: string, operation: () => Promise<T>): Promise<T> {
 }
 
 export class RunStore {
-  private readonly workerIndex = new Map<
-    string,
-    { runID: string; workerID: string }
-  >();
-  private workerScan: Promise<void> | undefined;
+  private workerIndexReady = false;
 
   private readonly storage: Storage;
 
@@ -594,10 +597,10 @@ export class RunStore {
   }
 
   async putWorker(worker: WorkerRecord) {
-    await this.write(keys.worker(worker.runID, worker.id), worker);
-    this.workerIndex.set(worker.id, {
-      runID: worker.runID,
-      workerID: worker.id,
+    const lookup = keys.workerRun(worker.id);
+    await serialize(lookup, async () => {
+      await this.storage.set(lookup, worker.runID);
+      await this.write(keys.worker(worker.runID, worker.id), worker);
     });
   }
 
@@ -621,7 +624,7 @@ export class RunStore {
         runID: current.runID,
         updated: Date.now(),
       };
-      await this.putWorker(updated);
+      await this.write(keys.worker(runID, workerID), updated);
       return updated;
     });
   }
@@ -632,42 +635,29 @@ export class RunStore {
     );
   }
 
-  private scanWorkers(): Promise<void> {
-    if (this.workerScan) return this.workerScan;
-    const scan = (async () => {
-      for (const entry of await this.scan("run:", isWorkerRecord)) {
-        if (!entry.key.includes(":worker:")) continue;
-        this.workerIndex.set(entry.value.id, {
-          runID: entry.value.runID,
-          workerID: entry.value.id,
+  private async loadWorkerIndex() {
+    await serialize(keys.workerIndexVersion, async () => {
+      if ((await this.storage.get(keys.workerIndexVersion)) === 1) return;
+      for (const { key, value } of await this.scan("run:", isWorkerRecord)) {
+        if (key !== keys.worker(value.runID, value.id)) continue;
+        const lookup = keys.workerRun(value.id);
+        await serialize(lookup, async () => {
+          if (
+            (await this.storage.get(lookup)) === undefined &&
+            (await this.getWorker(value.runID, value.id))
+          )
+            await this.storage.set(lookup, value.runID);
         });
       }
-    })().finally(() => {
-      if (this.workerScan === scan) this.workerScan = undefined;
+      await this.storage.set(keys.workerIndexVersion, 1);
     });
-    this.workerScan = scan;
-    return scan;
+    this.workerIndexReady = true;
   }
 
   async workerForSession(sessionID: string): Promise<WorkerRecord | undefined> {
-    const indexed = this.workerIndex.get(sessionID);
-    if (indexed) {
-      const worker = await this.getWorker(indexed.runID, indexed.workerID);
-      if (worker) return worker;
-      this.workerIndex.delete(sessionID);
-    }
-    const inFlight = this.workerScan;
-    if (inFlight) {
-      await inFlight;
-      const found = this.workerIndex.get(sessionID);
-      if (found) {
-        const worker = await this.getWorker(found.runID, found.workerID);
-        if (worker) return worker;
-      }
-    }
-    await this.scanWorkers();
-    const found = this.workerIndex.get(sessionID);
-    return found ? this.getWorker(found.runID, found.workerID) : undefined;
+    if (!this.workerIndexReady) await this.loadWorkerIndex();
+    const runID = await this.storage.get(keys.workerRun(sessionID));
+    return nonEmptyString(runID) ? this.getWorker(runID, sessionID) : undefined;
   }
 
   async recordRejectedModel(runID: string, model: string) {
@@ -766,11 +756,17 @@ export class RunStore {
   }
 
   async deleteRun(runID: string) {
+    for (const worker of await this.listWorkers(runID)) {
+      const lookup = keys.workerRun(worker.id);
+      await serialize(lookup, async () => {
+        await this.storage.remove(keys.worker(runID, worker.id));
+        if ((await this.storage.get(lookup)) === runID)
+          await this.storage.remove(lookup);
+      });
+    }
     for (const entry of await this.scan(`run:${runID}:`, isRecord))
       await this.storage.remove(entry.key);
     await this.storage.remove(keys.run(runID));
-    for (const [sessionID, indexed] of this.workerIndex)
-      if (indexed.runID === runID) this.workerIndex.delete(sessionID);
   }
 }
 
@@ -783,6 +779,7 @@ const RUN_ACTIONS = [
   "automation",
   "verdict",
   "merge",
+  "merge-ready",
   "pause",
   "resume",
   "block",
@@ -822,7 +819,7 @@ const RunInput = Schema.Struct({
       "start: open a run for this session; a /poteto-mode task already has one, so record its goal and predicate with update instead. update: record goal, playbook, predicate, scope, phase, checkpoint or trail (a worker records its own).",
       "status: the run, its workers, automations, verdicts. wake: arm or disarm the idle continuation (idle).",
       "schedule: create a native timer or authorized MCP watch bound to this run (trigger, purpose). automation: record a native automation bound to this session, or disarm one. verdict: the owner records a verdict from a worker's evidence; a verifier worker records its own with patch, head, result and evidence.",
-      "merge: with operator approval, merge the single GitHub PR pinned by verify.target and a passing review. Autopilot-stack never merges.",
+      "merge-ready: check the pinned GitHub PR and independent review, then report readiness for an operator handoff. merge: direct merges are unavailable because the forge cannot pin the base on the write.",
       "pause, resume, block (dead end, with reason), complete (predicate met, with evidence in reason), stop, hold (zero writes for workers), release.",
     ].join(" "),
   }),
@@ -846,7 +843,7 @@ const RunInput = Schema.Struct({
   }),
   verify: Schema.optionalKey(Verification).annotate({
     description:
-      "Require independent verification at the full head SHA with the expected shell check. patch optionally pins its patch-id; remote requires a separate host. A merge also requires a pinned target. Update the requirement when the head changes; it cannot be removed.",
+      "Require independent verification at the full head SHA with the expected shell check. patch optionally pins its patch-id; remote requires a separate host. Merge readiness requires a pinned target. Update the requirement when the head changes; it cannot be removed.",
   }),
   branch: Schema.optionalKey(Schema.String).annotate({
     description:
@@ -956,7 +953,8 @@ const OWNER_ONLY = {
   wake: "Only the run's owner session arms or disarms its continuation.",
   schedule: "Only the active run's owner can schedule a wake.",
   automation: "Only the run's owner can record or disarm a wake.",
-  merge: "Only the run's owner can request a verified merge.",
+  merge: "Only the run's owner can evaluate merge readiness.",
+  "merge-ready": "Only the run's owner can evaluate merge readiness.",
   pause: "Only the run's owner session can pause it.",
   block: "Only the run's owner session can block it.",
   complete: "Only the run's owner session can complete it.",
@@ -1143,7 +1141,9 @@ function parseVerification(input: Verification): Verification {
     check,
     ...(nonEmptyString(patch) ? { patch } : {}),
     ...(input.remote === true ? { remote: true as const } : {}),
-    ...(input.target === undefined ? {} : { target: input.target }),
+    ...(input.target === undefined
+      ? {}
+      : { target: validateMergeTarget(input.target, head) }),
   };
 }
 
@@ -1367,29 +1367,7 @@ async function recordVerdict(
     created: Date.now(),
   };
   await store.putVerdict(run.id, verdict);
-  const target =
-    worker && input.review !== undefined
-      ? workerScope((await ctx.session.get({ sessionID }, { signal })).metadata)
-          ?.verifierTarget
-      : undefined;
-  const reviewID = worker
-    ? await publishVerdictReview(
-        ctx,
-        context,
-        target,
-        { id, head: recordedHead, result },
-        input.review,
-      )
-    : undefined;
-  if (reviewID !== undefined && target !== undefined)
-    await store.putVerdict(run.id, {
-      ...verdict,
-      reviewID,
-      reviewTarget: target,
-    });
-  return {
-    content: `Recorded ${result} for patch ${patch} at ${head} from ${by} in run ${run.id}.`,
-  };
+  return verdict;
 }
 
 export function registerRunTool(ctx: Ctx, store: RunStore, hooks: RunHooks) {
@@ -1428,14 +1406,16 @@ export function registerRunTool(ctx: Ctx, store: RunStore, hooks: RunHooks) {
     return Promise.resolve([]);
   };
 
-  const merge = async (run: RunRecord, context: ToolContext) => {
+  const mergeReady = async (run: RunRecord, context: ToolContext) => {
     const playbook = basename(run.playbook ?? "");
     if (!MERGE_PLAYBOOKS.has(playbook))
-      throw new Error("Only Shipping and Autopilot-full can request a merge.");
+      throw new Error(
+        "Only Shipping and Autopilot-full check merge readiness.",
+      );
     const verify = run.verify;
     const target = verify?.target;
     if (!verify || target?.forge !== "github")
-      throw new Error("A verified merge needs a pinned GitHub PR and base.");
+      throw new Error("Merge readiness needs a pinned GitHub PR and base.");
     if (playbook === "shipping.md" && verify.remote !== true)
       throw new Error("Shipping requires verification on a separate host.");
     const assertCurrent = async () => {
@@ -1446,7 +1426,9 @@ export function registerRunTool(ctx: Ctx, store: RunStore, hooks: RunHooks) {
         current.updated !== run.updated ||
         mode?.runID !== run.id
       )
-        throw new Error("The run changed before merge. Recheck its status.");
+        throw new Error(
+          "The run changed during the readiness check. Recheck its status.",
+        );
       return current;
     };
     const currentReceipt = async () => {
@@ -1474,38 +1456,21 @@ export function registerRunTool(ctx: Ctx, store: RunStore, hooks: RunHooks) {
           return { id, reviewID, result };
       }
       throw new Error(
-        "A verified merge needs an independent passing GitHub review.",
+        "Merge readiness needs an independent passing GitHub review.",
       );
     };
     const verdict = await currentReceipt();
-    const { signal } = context;
-    await ctx.permission.assert({
-      sessionID: context.sessionID,
-      agent: context.agent,
-      source: { type: "tool", messageID: context.messageID, id: context.id },
-      action: MERGE_ACTION,
-      resources: [
-        `${target.repository}#${String(target.pullRequest)} at ${verify.head} into ${target.baseRef}`,
-      ],
-      save: [],
+    await checkMergeReadiness(gitHub(context.signal), target, {
+      ...verdict,
+      head: verify.head,
     });
-    const github = gitHub(signal, async () => {
-      if ((await currentReceipt()).id !== verdict.id)
-        throw new Error(
-          "The verifier's receipt changed while merge approval was pending.",
-        );
-    });
-    const commit = await store.withVerificationChange(run.id, () =>
-      mergeVerified(github, target, {
-        id: verdict.id,
-        head: verify.head,
-        reviewID: verdict.reviewID,
-        result: verdict.result,
-      }),
-    );
+    if ((await currentReceipt()).id !== verdict.id)
+      throw new Error(
+        "The verifier's receipt changed during the readiness check.",
+      );
     return {
-      content: `GitHub confirmed merge ${commit} into ${target.baseRef}.`,
-      metadata: { commit },
+      content: `Merge-ready for operator handoff: ${target.repository}#${String(target.pullRequest)} at ${verify.head} into ${target.baseRef} at ${target.baseHead}. No merge was requested. Check the head and base again before landing.`,
+      metadata: { ...target, head: verify.head },
     };
   };
 
@@ -1740,14 +1705,42 @@ export function registerRunTool(ctx: Ctx, store: RunStore, hooks: RunHooks) {
           content: `Recorded ${input.automation} for run ${run.id}. It is deleted when the run pauses, stops, holds or completes.`,
         };
       }
-      case "verdict":
-        return store.withVerificationChange(run.id, async () => {
+      case "verdict": {
+        const verdict = await store.withVerificationChange(run.id, async () => {
           const current = await store.getRun(run.id);
           if (!current) throw new Error(`No pstack run ${run.id}.`);
           return recordVerdict(ctx, store, current, input, context, worker);
         });
+        if (worker && input.review !== undefined) {
+          const session = await ctx.session.get(
+            { sessionID: context.sessionID },
+            { signal },
+          );
+          const target = workerScope(session.metadata)?.verifierTarget;
+          const reviewID = await publishVerdictReview(
+            ctx,
+            context,
+            target,
+            verdict,
+            input.review,
+          );
+          if (reviewID !== undefined && target !== undefined)
+            await store.putVerdict(run.id, {
+              ...verdict,
+              reviewID,
+              reviewTarget: target,
+            });
+        }
+        return {
+          content: `Recorded ${verdict.result} for patch ${verdict.patch} at ${verdict.head} from ${verdict.verifier} in run ${run.id}.`,
+        };
+      }
       case "merge":
-        return merge(run, context);
+        throw new Error(
+          "Direct merge is unsupported: GitHub cannot pin the verified base on the write. Use merge-ready for an operator handoff.",
+        );
+      case "merge-ready":
+        return mergeReady(run, context);
       case "resume": {
         if (run.status === "held")
           throw new Error(
@@ -1819,6 +1812,8 @@ export function registerRunTool(ctx: Ctx, store: RunStore, hooks: RunHooks) {
     if ("missingReason" in closing && !nonEmptyString(input.reason))
       throw new Error(closing.missingReason);
     const { status } = closing;
+    if (run.status === "held" && status !== "held" && status !== "stopped")
+      throw new Error(`Run ${run.id} is held. The operator releases it first.`);
     if (!OPEN_STATUSES.has(run.status) && status !== run.status)
       throw new Error(`Run ${run.id} is already ${run.status}.`);
     if (

@@ -17,9 +17,9 @@
 | `playbook:authoring-a-skill` | `authoring-a-skill` | Validate the new skill and show its real use.                                                   |
 | `playbook:eval`              | `eval`              | Run the competing cases and retain the evaluation outcomes.                                     |
 | `playbook:babysit`           | `babysit`           | Read the seeded PR's live state and satisfy the expected review and check work.                 |
-| `playbook:shipping`          | `shipping`          | Land the contiguous verified stack and read back `main`, PR states, and verdicts.               |
+| `playbook:shipping`          | `shipping`          | Verify readiness for the bottom PR and leave both PRs open.                                     |
 | `playbook:autonomous-run`    | `autonomous-run`    | Arm the continuation and finish only once the predicate holds.                                  |
-| `playbook:autopilot-full`    | `autopilot-full`    | Independent owners complete their scoped PRs and merge only after verification.                 |
+| `playbook:autopilot-full`    | `autopilot-full`    | Independent owners verify their PRs and hand off exact refs for operator landing.               |
 | `playbook:autopilot-stack`   | `autopilot-stack`   | Leave ordered, verified PRs for review without a trunk update.                                  |
 | `playbook:session-pickup`    | `session-pickup`    | Restore the prior checkpoint and prove the next user-visible result.                            |
 | `playbook:pause-safely`      | `pause-safely`      | Hold workers and leave a recoverable checkpoint.                                                |
@@ -41,9 +41,8 @@ Use `/poteto-mode` with the task described by the playbook. Use `/arena`, `/swar
 
 1. Run `npm run test:e2e:playbooks -- --list`. The scenario definitions in [`test/e2e/playbooks.ts`](../../../../test/e2e/playbooks.ts) supply the exact prompts, seed files, and checks.
 2. For live forge checks, supply `OC_PSTACK_E2E_GITHUB_REPO` for an approved disposable GitHub repository and an authorized test credential or `OC_PSTACK_E2E_GH_USE_KEYRING=1`. Use `OC_PSTACK_E2E_MODEL` with test OpenAI access or an admitted anonymous OpenCode free model. Make sure `main` and tag `e2e-fixture` point at the fixture from `node test/e2e/seed-repo.ts`. That script needs an empty repository; replacing existing refs requires separate approval. Check the two refs with `git ls-remote` before starting.
-3. For a non-merging scenario, run `npm run test:e2e:playbooks -- --only investigation --concurrency 1 --keep-trunk`, replacing `investigation` with the selected scenario ID. For the full non-merging group, pass the distinct values from the Live scenario column except `shipping` and `autopilot-full`, separated by commas.
-4. `shipping` and `autopilot-full` merge into fixture `main`. Run them without `--keep-trunk` only with approval to move and restore that disposable ref. The runner restores `main`; confirm its exact SHA afterward. Do not run another writer against that repo during a live case.
-5. Read `.tmp/e2e-reports/<stamp>/summary.md` and the scenario JSON and transcript. Confirm the specific checks and scope. Verify the cleanup ref with `git ls-remote` and read back the test PR and branch state. Use `test/e2e/github.test.ts` for the separate confined forge command checks, with the same disposable repo and keyring or token settings.
+3. Run `npm run test:e2e:playbooks -- --only investigation --concurrency 1 --keep-trunk`, replacing `investigation` with the selected scenario ID. Pass distinct values from the Live scenario column, separated by commas, to run several. Keep other writers off the disposable repository during a live case.
+4. Read `.tmp/e2e-reports/<stamp>/summary.md` and the scenario JSON and transcript. Confirm the specific checks and scope. Verify the cleanup ref with `git ls-remote` and read back the test PR and branch state. Use `test/e2e/github.test.ts` for the separate confined forge command checks, with the same disposable repo and keyring or token settings.
 
 ## Gotchas
 

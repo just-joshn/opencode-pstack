@@ -73,7 +73,6 @@ export interface Scenario {
   }[];
   readonly plain?: boolean;
   readonly interruptAfterMs?: number;
-  readonly mergesTrunk?: boolean;
   readonly minutes: number;
   readonly checks: (
     evidence: Evidence,

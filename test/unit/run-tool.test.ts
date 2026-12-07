@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { expect } from "expect";
 import {
   describeRun,
@@ -683,6 +684,13 @@ const HEAD = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
 const MOVED_HEAD = "9".repeat(40);
 const PATCH = "0123456789abcdef0123";
 const CHECK = "node --test";
+const TARGET = {
+  forge: "github",
+  repository: "example/project",
+  pullRequest: 1,
+  baseRef: "main",
+  baseHead: MOVED_HEAD,
+} as const;
 const receipt = (extra: Partial<RunInput> = {}): RunInput => ({
   action: "verdict",
   patch: PATCH,
@@ -694,10 +702,23 @@ const receipt = (extra: Partial<RunInput> = {}): RunInput => ({
 
 async function verificationRun(
   verify: RunInput["verify"] = { head: HEAD, check: CHECK },
+  onPermission?: (call: PermissionCall) => Promise<void> | void,
 ) {
   const world = await setup({
+    ...(onPermission ? { onPermission } : {}),
     sessions: [
-      { id: "ses_verifier", parentID: "ses_owner" },
+      {
+        id: "ses_verifier",
+        parentID: "ses_owner",
+        ...(verify.target && {
+          metadata: {
+            pstack: {
+              parentID: "ses_owner",
+              verifier: { target: verify.target },
+            },
+          },
+        }),
+      },
       { id: "ses_second", parentID: "ses_owner" },
       { id: "ses_author", parentID: "ses_owner" },
     ],
@@ -796,6 +817,35 @@ await test("a verifier records its own verdict, and the record says so", async (
     await rejection(call("ses_stranger", receipt({ run: runID }))),
   ).toContain("neither the owner nor a recorded worker");
   expect(await store.listVerdicts(runID)).toHaveLength(1);
+});
+
+await test("a pending review permission does not block completion using the recorded verifier receipt", async () => {
+  const asked = Promise.withResolvers<undefined>();
+  const approval = Promise.withResolvers<undefined>();
+  const { call, complete } = await verificationRun(
+    { head: HEAD, check: CHECK, target: TARGET },
+    (permission) => {
+      if (permission.action !== "pstack_review") return;
+      asked.resolve(undefined);
+      return approval.promise;
+    },
+  );
+  const publication = rejection(
+    call("ses_verifier", receipt({ review: "Observed check result." })),
+  );
+  try {
+    await asked.promise;
+    const result = await Promise.race([
+      complete(),
+      delay(2_000, undefined, { ref: false }).then(() => {
+        throw new Error("Completion waited on the pending review prompt.");
+      }),
+    ]);
+    expect(result.content).toContain("(complete: all checks pass)");
+  } finally {
+    approval.reject(new Error("Review declined."));
+    expect(await publication).toBe("Review declined.");
+  }
 });
 
 await test("the owner's own record of a verdict never satisfies a required verification", async () => {
@@ -907,6 +957,37 @@ await test("an unverified run stays lightweight, and the requirement is typed, o
   expect((await call("ses_owner", { action: "status" })).content).toContain(
     `verification required: head ${HEAD}`,
   );
+});
+
+await test("verification rejects invalid forge targets before saving the pin", async () => {
+  const { call, store, runID } = await verificationRun();
+  for (const verify of [
+    { head: "a".repeat(64), target: TARGET },
+    { head: HEAD, target: { ...TARGET, repository: "project" } },
+    { head: HEAD, target: { ...TARGET, pullRequest: 0 } },
+    { head: HEAD, target: { ...TARGET, baseRef: "branch.lock" } },
+    { head: HEAD, target: { ...TARGET, baseHead: "main" } },
+  ]) {
+    await expect(
+      call("ses_owner", {
+        action: "update",
+        verify: { ...verify, check: CHECK },
+      }),
+    ).rejects.toThrow("Verification needs a valid repository");
+  }
+  expect((await store.getRun(runID))?.verify).toEqual({
+    head: HEAD,
+    check: CHECK,
+  });
+  await call("ses_owner", {
+    action: "update",
+    verify: {
+      head: HEAD,
+      check: CHECK,
+      target: { ...TARGET, baseHead: HEAD.toUpperCase() },
+    },
+  });
+  expect((await store.getRun(runID))?.verify?.target?.baseHead).toBe(HEAD);
 });
 
 await test("start can open a run that requires verification, and legacy records without it still load", async () => {
@@ -1152,6 +1233,19 @@ await test("resume does not overwrite a run that changed while it was being read
     `Run ${runID} changed. Read its status before retrying.`,
   );
   expect((await store.getRun(runID))?.status).toBe("paused");
+});
+
+await test("an operator hold stays in effect until release or terminal stop", async () => {
+  const { call, runID, store } = await setup();
+  await call("ses_owner", { action: "hold" });
+  for (const action of ["pause", "block", "complete"] as const) {
+    await expect(
+      call("ses_owner", { action, reason: "owner disposition" }),
+    ).rejects.toThrow("The operator releases it first.");
+  }
+  expect((await store.getRun(runID))?.status).toBe("held");
+  await call("ses_owner", { action: "stop" });
+  expect((await store.getRun(runID))?.status).toBe("stopped");
 });
 
 await test("release asks the operator, then moves a held run to paused", async () => {

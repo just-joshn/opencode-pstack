@@ -751,25 +751,52 @@ rules:
     find: |-
       Each owner is a Cursor cloud agent that builds,
     replace: |-
-      Each owner is an independent `pstack_spawn` worker in its own checkout on a provisioned remote OpenCode `host` (`"auto"` selects the configured default; pass trunk as `ref` and its exact `sha`). If that placement is unavailable report `BLOCKED`. Each owner prepares its PR for merge; the root run owner submits the guarded merge in step 5. Each owner builds,
+      Each owner is an independent `pstack_spawn` worker in its own checkout on a provisioned remote OpenCode `host` (`"auto"` selects the configured default; pass trunk as `ref` and its exact `sha`). If that placement is unavailable report `BLOCKED`. Each owner prepares its PR for the root's verified handoff to the operator. Each owner builds,
+  - id: autopilot-full.handoff-summary
+    file: pstack/skills/poteto-mode/playbooks/autopilot-full.md
+    count: 1
+    spec: "Autopilot-full · verified operator handoff"
+    why: "A forge write cannot enforce the pinned base."
+    find: |-
+      One owner carries each PR from build to merge, and nothing merges until your swarm, which never wrote the code, has proven the code that lands.
+    replace: |-
+      One owner carries each PR from build to merge-ready. Your independent swarm verifies it before the root hands the pinned head and base to the operator.
+  - id: autopilot-full.handoff-heading
+    file: pstack/skills/poteto-mode/playbooks/autopilot-full.md
+    count: 1
+    spec: "Autopilot-full · verified operator handoff"
+    why: "The operator owns landing after handoff."
+    find: |-
+      The owner merges only what you verified, tested on the trunk it lands on.
+    replace: |-
+      Hand off only what you verified against the trunk it would land on.
   - id: autopilot-full.merge-owner
     file: pstack/skills/poteto-mode/playbooks/autopilot-full.md
     count: 1
-    spec: "Autopilot-full · verify the exact merge target before a write"
-    why: "Only the root run can request a guarded merge; worker sessions report merge readiness."
+    spec: "Autopilot-full · delegate merge preparation"
+    why: "Worker sessions report readiness to the root."
     find: |-
       and merges once steps 4 and 5 clear it.
     replace: |-
       and reports merge readiness once steps 4 and 5 clear it.
+  - id: autopilot-full.handoff-timing
+    file: pstack/skills/poteto-mode/playbooks/autopilot-full.md
+    count: 1
+    spec: "Autopilot-full · verified operator handoff"
+    why: "The root prepares the handoff, and the operator lands the PR."
+    find: |-
+      Right before merging, fetch trunk
+    replace: |-
+      Before handing off the PR, fetch trunk
   - id: autopilot-full.verified-merge
     file: pstack/skills/poteto-mode/playbooks/autopilot-full.md
     count: 1
-    spec: "Autopilot-full · merge gate, fresh head and operator grant"
-    why: "The guard binds the forge write to a verifier-origin PR review and the exact GitHub head."
+    spec: "Autopilot-full · fresh head and base for handoff"
+    why: "The verifier receipt and forge readback inform the handoff without making a forge write."
     find: |-
       and merge on a pass. Otherwise merge. If trunk would force
     replace: |-
-      before requesting the guarded merge. For each granted PR, the root records `playbook: "playbooks/autopilot-full.md"` and the exact `verify: {head, check, target}` on its run (see Shipping for the target and verifier receipt). Require a fresh designated verifier for the head and base that will land, even if patch-equivalence carries the other swarm lanes. The root invokes `pstack_run` with `action: "merge"` and awaits the operator's scoped approval and the forge readback. If the guarded merge is unavailable or refuses, stop that PR at merge-ready and report why. If trunk would force
+      before handoff. For each PR, the root pins `playbook: "playbooks/autopilot-full.md"` and `verify: {head, check, target}` before spawning a fresh independent `pstack_spawn` with `verifier: true` and `sha: head` (see Shipping for the target and receipt). Re-pin and re-verify one PR at a time when completing the run. Patch equivalence can carry the other swarm lanes, but the designated receipt must cover the current head and base. On GitHub the root calls `pstack_run` with `action: "merge-ready"` after the verifier publishes the review. Hand the verified refs and evidence to the operator. If readiness cannot be confirmed, report `BLOCKED` with the reason. Do not merge or arm auto-merge. If trunk would force
   - id: autopilot-full.deslop
     file: pstack/skills/poteto-mode/playbooks/autopilot-full.md
     count: 1
@@ -833,6 +860,33 @@ rules:
       A hold reaches every owner as a zero-writes order.
     replace: |-
       A hold reaches every owner as a zero-writes order. `pstack_run` with `hold` stops the run's native automations and interrupts its workers without deleting their histories. If any host cannot confirm the stop, report it.
+  - id: autopilot-full.handoff-reply
+    file: pstack/skills/poteto-mode/playbooks/autopilot-full.md
+    count: 1
+    spec: "Autopilot-full · verified operator handoff"
+    why: "The report identifies the handoff evidence for each PR."
+    find: |-
+      what merged, countersigns
+    replace: |-
+      which pinned refs are ready for handoff, countersigns
+  - id: autopilot-stack.handoff
+    file: pstack/skills/poteto-mode/playbooks/autopilot-stack.md
+    count: 1
+    spec: "Autopilot-stack · operator review"
+    why: "Autopilot-stack prepares a stack for review and stops before Autopilot-full's forge readiness check."
+    find: |-
+      Run the Autopilot-full playbook, but do not merge.
+    replace: |-
+      Follow Autopilot-full with the stack and review steps below.
+  - id: autopilot-stack.handoff-reply
+    file: pstack/skills/poteto-mode/playbooks/autopilot-stack.md
+    count: 1
+    spec: "Autopilot-stack · operator review"
+    why: "The report identifies the current head and verdict for each PR."
+    find: |-
+      list each PR with its verdict, in place of what merged.
+    replace: |-
+      list each PR with its current head and verdict.
   - id: shipping.verifier
     file: pstack/skills/poteto-mode/playbooks/shipping.md
     count: 1
@@ -871,24 +925,33 @@ rules:
       Green CI and an approving bot review are not verdicts, because neither runs the change as a user would.
 
          Before spawning the verifier, update the root's run with `playbook: "playbooks/shipping.md"` and `verify: {head, check, remote: true, target}`. `head` is the full PR SHA; `check` is the exact shell command that drives the required user-facing check. On GitHub `target` is `{forge: "github", repository, pullRequest, baseRef, baseHead}` (`repository` is `owner/name`, `pullRequest` is the numeric ID). The verifier runs that command and calls `pstack_run` with `action: "verdict"`, the tested `head`, `patch`, `result`, and its completed native shell call ID as `evidence`. Give the public reproduction and proof as `review` so that the verifier's host posts the review at the pinned SHA using its own forge identity. Record a FAIL even if review publication is unavailable. Repeat when either head or base changes.
+  - id: shipping.handoff-summary
+    file: pstack/skills/poteto-mode/playbooks/shipping.md
+    count: 1
+    spec: "Shipping · bottom-up operator handoff"
+    why: "GitHub cannot enforce the expected base SHA on the merge write."
+    find: |-
+      Verify each PR independently, land only the verified run from the root, then keep your hands off the stack.
+    replace: |-
+      Verify each PR independently and hand off the verified run bottom-up. The operator lands it.
   - id: shipping.exact-merge
     file: pstack/skills/poteto-mode/playbooks/shipping.md
     count: 1
     spec: "Shipping · bottom-up verified merge and forge readback"
-    why: "GitHub supports an exact-head write; raw Origin and auto-merge can land a different head."
+    why: "Neither the direct merge write nor auto-merge can enforce the pinned head and base together."
     find: |-
       Always merge the run's lowest unmerged PR, with `origin pr merge <pr>` or `gh pr merge <pr> --squash`. On Origin the plain command also merges every PR below the one you name, and on GitHub a PR whose base is still its parent's branch merges into that branch, not trunk. Read the PR back for the result (`origin pr view <pr>` or `gh pr view <pr> --json state,mergedAt,baseRefName`), because a merge command can report success when a merge queue only queued the PR, and a requested auto-merge is not a merge. A landed PR reads merged with trunk as its base, not its parent's branch. Arm `--auto` (Origin merge-when-ready or GitHub auto-merge) only on a PR whose verdict covers its current head, because it lands whatever head is ready.
     replace: |-
-      The root uses `pstack_run` with `action: "merge"` on the lowest unmerged PR with trunk as its pinned base. The operator approves that PR and exact head, and the guard sends GitHub the verified SHA as a write precondition. Count it landed only when the guard returns the merge commit from forge readback. If Origin is the resolved forge, or GitHub requires a merge queue, report the PR as merge-ready and the guarded write as `BLOCKED`; do not use a raw merge or arm auto-merge.
+      On GitHub the root uses `pstack_run` with `action: "merge-ready"` on the lowest unmerged PR with trunk as its pinned base. Hand the checked head, base and independent review to the operator. If Origin is the resolved forge or readiness cannot be confirmed, report `BLOCKED` with the evidence you have. Do not merge or arm auto-merge. Count a PR as landed only after forge readback confirms the operator landed it on trunk.
   - id: shipping.next-head
     file: pstack/skills/poteto-mode/playbooks/shipping.md
     count: 1
     spec: "Shipping · reverify after moving a PR onto trunk"
-    why: "Patch similarity informs check scope; it cannot authorize a GitHub write at a stale SHA."
+    why: "Patch similarity informs check scope; the operator needs a current handoff for the next PR."
     find: |-
       Merge it once its checks pass and its verdict survives.
     replace: |-
-      Once its checks pass, pin the new head and base, obtain a new designated verdict and GitHub review, and invoke the guard for that PR.
+      Once its checks pass, pin the new head and base, obtain a fresh designated verdict and GitHub review, and repeat the handoff for that PR.
   - id: shipping.watcher
     file: pstack/skills/poteto-mode/playbooks/shipping.md
     count: 1
@@ -1325,9 +1388,36 @@ rules:
     replace: |-
       # pstack
 
-      > **@justjoshn/opencode-pstack** (plugin ID `pstack`) is the native OpenCode V2 port of pstack 0.15.51, with Team Kit 1.2.0's control-ui, control-cli and deslop bundled, pinned at cursor/plugins `aa9d1df`. The text below is upstream's, by poteto, with each runtime-specific passage substituted for its OpenCode mechanism. [`upstream/substitutions.yaml`](../../upstream/substitutions.yaml) lists every substitution, and [CONFORMANCE.md](./CONFORMANCE.md) records what was and was not verified.
+      > **@justjoshn/opencode-pstack** (plugin ID `pstack`) is the native OpenCode V2 port of pstack 0.15.51, with Team Kit 1.2.0's control-ui, control-cli and deslop bundled, pinned at cursor/plugins `aa9d1df`. The text below is upstream's, by poteto, with each runtime-specific passage substituted for its OpenCode mechanism. [`upstream/substitutions.yaml`](https://github.com/just-joshn/opencode-pstack/blob/main/upstream/substitutions.yaml) lists every substitution, and [CONFORMANCE.md](./CONFORMANCE.md) records what was and was not verified.
 
       i'm [poteto]
+  - id: readme.shipping-handoff
+    file: pstack/README.md
+    count: 1
+    spec: "Shipping · operator handoff"
+    why: "The plugin checks readiness but cannot pin both refs on the forge write."
+    find: |-
+      independently verify a green stack, then land the contiguous verified run bottom-up through github by default or origin when available.
+    replace: |-
+      independently verify a green stack, then hand off the contiguous verified run bottom-up for the operator to land.
+  - id: readme.autopilot-full-handoff
+    file: pstack/README.md
+    count: 1
+    spec: "Autopilot-full · operator handoff"
+    why: "The root hands off independent PRs and the operator lands them."
+    find: |-
+      run independent prs to merged with one owner per pr.
+    replace: |-
+      run independent prs to a verified operator handoff with one owner per pr.
+  - id: readme.autopilot-stack-handoff
+    file: pstack/README.md
+    count: 1
+    spec: "Autopilot-stack · operator review"
+    why: "Both Autopilot playbooks end with an operator handoff."
+    find: |-
+      autopilot-full without the merge. build and verify prs for the operator to review and land, stacking a pr only on a pr it builds on.
+    replace: |-
+      build and verify prs for the operator to review and land, stacking a pr only on a pr it builds on.
   - id: readme.install
     file: pstack/README.md
     count: 1
@@ -1670,6 +1760,27 @@ rules:
       It writes `.cursor/skills/verify-<app>/`,
     replace: |-
       It writes `.opencode/skills/verify-<app>/`,
+  - id: guide-overnight.autopilot-handoff
+    file: pstack/docs/guide/07-overnight.md
+    count: 1
+    spec: "Autopilot-full · operator handoff"
+    why: "The root hands off verified PRs for the operator to land."
+    find: |-
+      [Autopilot-full](../../skills/poteto-mode/playbooks/autopilot-full.md) runs a queue of independent PRs to merged. Each PR gets one owner agent that carries it from build through merge, and no owner merges on its own verdict. A swarm of fresh verifiers checks the owner's code-ready head. A later rebase or minor fix gets one fresh verifier, and only new behavior or a large new diff calls the full swarm again. Only a clean verdict on the patch that merges authorizes the merge:
+
+      ```text
+      /poteto-mode full autopilot on this queue. each item is independent. i want them merged by morning.
+      ```
+
+      [Autopilot-stack](../../skills/poteto-mode/playbooks/autopilot-stack.md) is Autopilot-full without the merge. You wake up to verified PRs, each with its verdict, and you review and land them yourself. A PR stacks only on a PR it builds on. Pick it over Autopilot-full when you want your own eyes on the work before anything merges:
+    replace: |-
+      [Autopilot-full](../../skills/poteto-mode/playbooks/autopilot-full.md) prepares independent PRs for operator handoff. Each PR gets one owner agent, and a swarm of fresh verifiers checks its code-ready head. A later rebase or minor fix gets one fresh verifier. Only new behavior or a large new diff calls the full swarm again. On GitHub the root checks the published review and the pinned head and base before handing it to you.
+
+      ```text
+      /poteto-mode full autopilot on this queue. each item is independent. have them verified and ready for me to merge by morning.
+      ```
+
+      [Autopilot-stack](../../skills/poteto-mode/playbooks/autopilot-stack.md) prepares dependent PRs for your review. A PR stacks only on a PR it builds on. Pick it over Autopilot-full when the changes depend on one another.
   - id: guide-overnight.isolation
     file: pstack/docs/guide/07-overnight.md
     count: 1

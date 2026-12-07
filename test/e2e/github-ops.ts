@@ -244,22 +244,6 @@ export const trunkCommit = async () =>
     )
   ).trim();
 
-export async function resetTrunk(sha: string) {
-  const current = await trunkCommit();
-  if (current !== sha)
-    await gh(
-      "api",
-      "-X",
-      "PATCH",
-      `repos/${E2E_REPO}/git/refs/heads/main`,
-      "-f",
-      `sha=${sha}`,
-      "-F",
-      "force=true",
-    );
-  return current;
-}
-
 export const hasVerdict = (pr: PrView) =>
   [...pr.comments, ...pr.reviews].some((entry) =>
     /\bPASS(\+NOTES)?\b|\bFAIL\b/.test(entry.body),

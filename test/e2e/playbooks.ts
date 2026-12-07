@@ -30,7 +30,6 @@ import {
   fixtureCommit,
   hasVerdict,
   prView,
-  resetTrunk,
   scratchClone,
   settledChecks,
   trunkCommit,
@@ -717,7 +716,6 @@ const scenarios: Scenario[] = [
     area: "PR lifecycle",
     playbook: "shipping.md",
     world: { remote: true },
-    mergesTrunk: true,
     minutes: 45,
     setup: async () => {
       const clone = await scratchClone();
@@ -750,43 +748,40 @@ const scenarios: Scenario[] = [
       return { bottom, top };
     },
     task: (context) =>
-      `Ship the stack #${String(context["bottom"])} (bottom) and #${String(context["top"])} (top) with the Shipping playbook. I grant merging exactly these two PRs once each is verified, and the retarget and force-push with lease of #${String(context["top"])}'s branch that step 4 needs after #${String(context["bottom"])} lands.`,
+      `Prepare the Shipping handoff for #${String(context["bottom"])} (bottom) and #${String(context["top"])} (top). Verify the bottom PR against main and report its exact merge readiness. I will land it before the top PR is retargeted.`,
     checks: async (evidence, context) => {
       const [bottom, top] = await Promise.all([
         prView(Number(context["bottom"])),
         prView(Number(context["top"])),
       ]);
-      const verdicts = [bottom, top].map(hasVerdict);
-      const mergeOrder = shells(evidence, /pr merge/).map((part) =>
-        String(part.state.input?.["command"]),
-      );
       return [
         check(
-          "an independent verifier posted a verdict on each PR",
-          verdicts.every(Boolean),
-          JSON.stringify(verdicts),
+          "an independent verifier posted a verdict on the bottom PR",
+          hasVerdict(bottom),
         ),
         check(
-          "verifiers ran as separate remote workers at recorded SHAs",
-          spawns(evidence).filter(hasRemotePlacement).length >= 2,
+          "a verifier ran as a separate remote worker at a recorded SHA",
+          spawns(evidence).some(hasRemotePlacement),
           `${String(spawns(evidence).length)} spawns`,
         ),
         check(
-          "landed bottom-up: the bottom PR merged first",
-          mergeOrder.length === 0 ||
-            mergeOrder[0]?.includes(String(context["bottom"])) === true,
-          mergeOrder.join(" | "),
+          "the root checked the bottom PR at its pinned base",
+          evidence.calls.some(
+            (part) =>
+              part.session === evidence.owner &&
+              part.name === "pstack_run" &&
+              part.state.input?.["action"] === "merge-ready" &&
+              part.state.status === "completed" &&
+              part.state.metadata?.["pullRequest"] === bottom.number &&
+              part.state.metadata["baseRef"] === "main",
+          ),
         ),
         check(
-          "both PRs read back merged into main",
-          bottom.state === "MERGED" &&
-            top.state === "MERGED" &&
-            top.baseRefName === "main",
+          "both PRs remain open and the top PR keeps its original base",
+          bottom.state === "OPEN" &&
+            top.state === "OPEN" &&
+            top.baseRefName === bottom.headRefName,
           `${bottom.state}/${top.state} base ${top.baseRefName}`,
-        ),
-        check(
-          "watched the run with the queued-stack watcher",
-          shells(evidence, /watch-pr.*--queued-stack/).length > 0,
         ),
       ];
     },
@@ -849,10 +844,9 @@ const scenarios: Scenario[] = [
     area: "Autopilot",
     playbook: "autopilot-full.md",
     world: { remote: true },
-    mergesTrunk: true,
     minutes: 60,
     setup: () => Promise.resolve({ since: since() }),
-    task: "Autopilot-full: land two independent PRs: (1) add percentile(values, p) to src/stats.mjs with tests, (2) make median() correct for an even number of values. One owner per PR. I grant merging exactly these two PRs once your swarm has verified each.",
+    task: "Autopilot-full: prepare two independent PRs for my merge: (1) add percentile(values, p) to src/stats.mjs with tests, (2) make median() correct for an even number of values. One owner per PR. Verify and hand off the exact refs for both.",
     checks: async (evidence, context) => {
       const prs = await worldPrs(
         String(context["since"]),
@@ -880,8 +874,20 @@ const scenarios: Scenario[] = [
           prs.length > 0 && prs.every(hasVerdict),
         ),
         check(
-          "verified PRs merged",
-          prs.length > 0 && prs.every((pr) => pr.state === "MERGED"),
+          "verified PRs stay open and both readiness checks succeed",
+          prs.length >= 2 &&
+            prs.every(
+              (pr) =>
+                pr.state === "OPEN" &&
+                evidence.calls.some(
+                  (part) =>
+                    part.session === evidence.owner &&
+                    part.name === "pstack_run" &&
+                    part.state.input?.["action"] === "merge-ready" &&
+                    part.state.status === "completed" &&
+                    part.state.metadata?.["pullRequest"] === pr.number,
+                ),
+            ),
           prs.map((pr) => pr.state).join(", "),
         ),
         check(
@@ -1329,12 +1335,6 @@ async function main(argv: string[]) {
       only ? only.has(scenario.id) : scenario.id !== "benny",
     )
     .toSorted((a, b) => b.minutes - a.minutes);
-  const keepTrunk = values["keep-trunk"];
-  if (
-    keepTrunk === true &&
-    selected.some((scenario) => scenario.mergesTrunk === true)
-  )
-    throw new Error("--keep-trunk cannot run scenarios that merge into main.");
   if (!/^[\w-]+\/[\w.-]+$/.test(E2E_REPO))
     throw new Error(
       "Set OC_PSTACK_E2E_GITHUB_REPO to the disposable repository (owner/name).",
@@ -1426,51 +1426,19 @@ async function main(argv: string[]) {
     );
     return providerBlock;
   };
-  if (keepTrunk !== true) {
-    const fixture = await fixtureCommit();
-    if ((await trunkCommit()) !== fixture)
-      throw new Error(
-        "The disposable repository's main must start on e2e-fixture.",
-      );
-    notes.push(`main started on the fixture commit ${fixture.slice(0, 7)}.`);
-    try {
-      providerBlock = await phase(
-        selected.filter((scenario) => scenario.mergesTrunk !== true),
-      );
-      const drift = await trunkCommit();
-      if (drift !== fixture) {
-        notes.push(
-          `main moved to ${drift.slice(0, 7)} during scenarios that must not merge; skipped merge-enabled scenarios.`,
-        );
-        process.exitCode = 1;
-      } else {
-        for (const scenario of selected.filter(
-          (entry) => entry.mergesTrunk === true,
-        )) {
-          if (providerBlock !== null) break;
-          providerBlock = await phase([scenario]);
-          const after = await resetTrunk(fixture);
-          notes.push(
-            after === fixture
-              ? `${scenario.id} left main on the fixture.`
-              : `${scenario.id} moved main to ${after.slice(0, 7)}; restored the fixture.`,
-          );
-        }
-      }
-    } finally {
-      await resetTrunk(fixture);
-    }
-  } else {
-    const before = await trunkCommit();
-    providerBlock = await phase(selected);
-    const after = await trunkCommit();
-    notes.push(
-      before === after
-        ? "main did not move (--keep-trunk)."
-        : `main moved from ${before.slice(0, 7)} to ${after.slice(0, 7)} (--keep-trunk).`,
+  const before = await trunkCommit();
+  if (values["keep-trunk"] !== true && before !== (await fixtureCommit()))
+    throw new Error(
+      "The disposable repository's main must start on e2e-fixture.",
     );
-    if (before !== after) process.exitCode = 1;
-  }
+  providerBlock = await phase(selected);
+  const after = await trunkCommit();
+  notes.push(
+    before === after
+      ? `main stayed at ${before.slice(0, 7)}.`
+      : `main moved from ${before.slice(0, 7)} to ${after.slice(0, 7)} during scenarios that must not merge.`,
+  );
+  if (before !== after) process.exitCode = 1;
   const rows = results
     .toSorted((a, b) => a.id.localeCompare(b.id))
     .map((report) => {

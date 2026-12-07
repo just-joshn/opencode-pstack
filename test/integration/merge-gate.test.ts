@@ -19,20 +19,15 @@ import {
 const gh = `#!/usr/bin/env node
 const fs = require("node:fs");
 const fixture = process.env.PSTACK_MERGE_FIXTURE;
-const { head, base, changed, merged } = JSON.parse(fs.readFileSync(fixture, "utf8"));
+const { head, base } = JSON.parse(fs.readFileSync(fixture, "utf8"));
 const endpoint = process.argv[7];
 const method = process.argv[6];
-const commit = "d".repeat(40);
 fs.appendFileSync(fixture + ".log", JSON.stringify(process.argv.slice(2)) + "\\n");
 let response;
-if (method === "PUT" && endpoint === "repos/example/fixture/pulls/8/merge") {
-  if (changed || !process.argv.includes("sha=" + head)) process.exit(1);
-  fs.writeFileSync(fixture, JSON.stringify({ head, base, changed, merged: true }));
-  response = { merged: true, sha: commit };
-} else if (method === "GET" && endpoint === "repos/example/fixture/pulls/8") {
+if (method === "GET" && endpoint === "repos/example/fixture/pulls/8") {
   response = {
-    number: 8, state: merged ? "closed" : "open", merged, draft: false,
-    mergeable: true, mergeable_state: "clean", merge_commit_sha: commit,
+    number: 8, state: "open", merged: false, draft: false,
+    mergeable: true, mergeable_state: "clean",
     head: { sha: head }, base: { ref: "main", repo: { full_name: "example/fixture" } },
     user: { id: 11 },
   };
@@ -105,7 +100,7 @@ before(async () => {
 
 after(async () => Promise.all([stop?.(), stopHost?.()]));
 
-await test("Shipping merges only on a hosted verifier's review, human approval and an unchanged forge head", async () => {
+await test("Shipping checks the hosted review and both refs, and never requests a merge", async () => {
   const { id: owner } = await server.client.session.create(at(server));
   const target = {
     forge: "github",
@@ -125,8 +120,8 @@ await test("Shipping merges only on a hosted verifier's review, human approval a
     playbook: "playbooks/autopilot-stack.md",
     verify: { head, check: "git rev-parse HEAD", target },
   });
-  expect(await ownerCall({ action: "merge" })).toContain(
-    "Only Shipping and Autopilot-full",
+  expect(await ownerCall({ action: "merge-ready" })).toContain(
+    "Only Shipping and Autopilot-full check merge readiness",
   );
   expect(
     await ownerCall({ action: "update", playbook: "playbooks/shipping.md" }),
@@ -143,14 +138,14 @@ await test("Shipping merges only on a hosted verifier's review, human approval a
     action: "update",
     verify: { head, check: "git rev-parse HEAD", target },
   });
-  expect(await ownerCall({ action: "merge" })).toContain(
+  expect(await ownerCall({ action: "merge-ready" })).toContain(
     "Shipping requires verification on a separate host",
   );
   await ownerCall({
     action: "update",
     verify: { head, check: "git rev-parse HEAD", target, remote: true },
   });
-  expect(await ownerCall({ action: "merge" })).toContain(
+  expect(await ownerCall({ action: "merge-ready" })).toContain(
     "needs an independent passing GitHub review",
   );
   expect(await readFile(`${fixture}.log`, "utf8")).toBe("");
@@ -176,10 +171,7 @@ await test("Shipping merges only on a hosted verifier's review, human approval a
   await settle(host, [verifier]);
   const [check] = await toolCalls(host, verifier, "shell");
   if (!check) throw new Error("Expected a verifier shell check.");
-  await writeFile(
-    fixture,
-    JSON.stringify({ head, base, changed: true, merged: false }),
-  );
+  await writeFile(fixture, JSON.stringify({ head, base }));
   const submit = (result: "PASS" | "FAIL", decision: "once" | "reject") =>
     promptAnswering(
       host,
@@ -201,12 +193,11 @@ await test("Shipping merges only on a hosted verifier's review, human approval a
   const beforeFailure = await readFile(`${fixture}.log`, "utf8");
   const refused = await submit("FAIL", "reject");
   expect(refused.map(({ action }) => action)).toContain("pstack_review");
-  expect(await ownerCall({ action: "merge" })).toContain(
+  expect(await ownerCall({ action: "merge-ready" })).toContain(
     "A verifier reported FAIL",
   );
   expect(await readFile(`${fixture}.log`, "utf8")).toBe(beforeFailure);
   await submit("PASS", "once");
-  const request = call("pstack_run", { action: "merge" });
   const published = await readFile(`${fixture}.log`, "utf8");
   expect(published).toContain(`"commit_id=${head}"`);
   await ownerCall({
@@ -218,7 +209,7 @@ await test("Shipping merges only on a hosted verifier's review, human approval a
       remote: true,
     },
   });
-  expect(await ownerCall({ action: "merge" })).toContain(
+  expect(await ownerCall({ action: "merge-ready" })).toContain(
     "needs an independent passing GitHub review",
   );
   expect(await readFile(`${fixture}.log`, "utf8")).toBe(published);
@@ -226,23 +217,18 @@ await test("Shipping merges only on a hosted verifier's review, human approval a
     action: "update",
     verify: { head, check: "git rev-parse HEAD", target, remote: true },
   });
-  const denied = await promptAnswering(server, owner, request, () => "reject");
-  expect(denied.map(({ action }) => action)).toContain("pstack_merge");
-  expect(await readFile(`${fixture}.log`, "utf8")).toBe(published);
-  const approved = await promptAnswering(server, owner, request, () => "once");
-  expect(approved.map(({ action }) => action)).toContain("pstack_merge");
-  expect(await readFile(fixture, "utf8")).toContain('"merged":false');
-  expect(await readFile(`${fixture}.log`, "utf8")).toContain(`"sha=${head}"`);
-  expect(
-    (await toolCalls(server, owner, "pstack_run")).at(-1)?.state.status,
-  ).toBe("error");
-
-  await writeFile(
-    fixture,
-    JSON.stringify({ head, base, changed: false, merged: false }),
+  await writeFile(fixture, JSON.stringify({ head, base: "e".repeat(40) }));
+  expect(await ownerCall({ action: "merge-ready" })).toContain(
+    "The base branch moved since verification.",
   );
-  await promptAnswering(server, owner, request, () => "once");
-  const landed = (await toolCalls(server, owner, "pstack_run")).at(-1);
-  expect(landed?.state.metadata?.["commit"]).toBe("d".repeat(40));
-  expect(await readFile(fixture, "utf8")).toContain('"merged":true');
+  await writeFile(fixture, JSON.stringify({ head, base }));
+  expect(await ownerCall({ action: "merge-ready" })).toContain(
+    `Merge-ready for operator handoff: example/fixture#8 at ${head} into main at ${base}. No merge was requested.`,
+  );
+  const checked = await readFile(`${fixture}.log`, "utf8");
+  expect(await ownerCall({ action: "merge" })).toContain(
+    "GitHub cannot pin the verified base on the write.",
+  );
+  expect(await readFile(`${fixture}.log`, "utf8")).toBe(checked);
+  expect(checked).not.toContain('"PUT"');
 });

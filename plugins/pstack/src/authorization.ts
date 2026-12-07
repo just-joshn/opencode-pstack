@@ -15,7 +15,6 @@ import path from "node:path";
 import { type Ctx, getSessionIfFound } from "./host-session.ts";
 import { canonicalPath } from "./paths.ts";
 import {
-  MERGE_ACTION,
   RELEASE_ACTION,
   type RunRecord,
   type RunStore,
@@ -167,10 +166,6 @@ export class Authorization {
         return;
       }
       event.effect = "ask";
-      return;
-    }
-    if (event.action === MERGE_ACTION) {
-      event.effect = (await this.isWorker(event.sessionID)) ? "deny" : "ask";
       return;
     }
     if (event.action === "question" && (await this.isWorker(event.sessionID))) {

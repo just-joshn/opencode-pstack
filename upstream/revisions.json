@@ -413,6 +413,9 @@
       "destination": "plugins/pstack/README.md",
       "rules": [
         "readme.port-notice",
+        "readme.shipping-handoff",
+        "readme.autopilot-full-handoff",
+        "readme.autopilot-stack-handoff",
         "readme.install",
         "readme.model-catalog",
         "readme.usage-attach",
@@ -710,6 +713,7 @@
       "disposition": "adapted",
       "destination": "plugins/pstack/docs/guide/07-overnight.md",
       "rules": [
+        "guide-overnight.autopilot-handoff",
         "guide-overnight.isolation",
         "guide-overnight.contract",
         "guide-overnight.loop-bullet",
@@ -1164,7 +1168,10 @@
       "destination": "plugins/pstack/skills/poteto-mode/playbooks/autopilot-full.md",
       "rules": [
         "autopilot-full.owner",
+        "autopilot-full.handoff-summary",
+        "autopilot-full.handoff-heading",
         "autopilot-full.merge-owner",
+        "autopilot-full.handoff-timing",
         "autopilot-full.verified-merge",
         "autopilot-full.deslop",
         "autopilot-full.store",
@@ -1172,7 +1179,8 @@
         "autopilot-full.control",
         "autopilot-full.audit-loop",
         "autopilot-full.audit-inventory",
-        "autopilot-full.hold"
+        "autopilot-full.hold",
+        "autopilot-full.handoff-reply"
       ]
     },
     {
@@ -1180,8 +1188,9 @@
       "blob": "2cca41205ce59089b2a61f9691e0f46c572a0e04",
       "mode": "100644",
       "size": 854,
-      "disposition": "verbatim",
-      "destination": "plugins/pstack/skills/poteto-mode/playbooks/autopilot-stack.md"
+      "disposition": "adapted",
+      "destination": "plugins/pstack/skills/poteto-mode/playbooks/autopilot-stack.md",
+      "rules": ["autopilot-stack.handoff", "autopilot-stack.handoff-reply"]
     },
     {
       "source": "pstack/skills/poteto-mode/playbooks/babysit.md",
@@ -1316,6 +1325,7 @@
         "shipping.control",
         "shipping.blocked",
         "shipping.receipt",
+        "shipping.handoff-summary",
         "shipping.exact-merge",
         "shipping.next-head",
         "shipping.watcher"
