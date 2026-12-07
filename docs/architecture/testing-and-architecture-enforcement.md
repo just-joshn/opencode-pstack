@@ -1,6 +1,0 @@
-- Components must support verification of their documented behavior.
-- Architectural constraints must be mechanically enforceable where practical.
-- Automated type checking must verify the project's static type contracts.
-- Static analysis must detect unsafe implementation practices.
-- Tests must verify relevant boundary contracts.
-- Release verification must check the software against its supported environments and contracts.

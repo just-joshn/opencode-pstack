@@ -1,3 +1,0 @@
-- Public interfaces must be identifiable.
-- Public interfaces must have defined behavior.
-- Public interfaces must not unintentionally expose internal implementation details.

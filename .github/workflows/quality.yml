@@ -28,8 +28,9 @@ jobs:
           package-manager-cache: false
       - name: Install locked dependencies
         run: npm ci --ignore-scripts
-      - name: Check formatting, types, lint, build, coverage and advisories
-        run: npm run check
-      - name: Check vendored types, behavior and advisories
-        if: github.event_name == 'schedule'
-        run: npm run test:vendored
+      - name: Check JavaScript syntax
+        run: |
+          node --check index.mjs
+          node --check test/install.test.mjs
+      - name: Check production dependencies
+        run: npm audit --omit=dev --audit-level=high

@@ -1,0 +1,79 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join, posix } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parse } from "yaml";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const guide = "docs/guide";
+const link = /\]\(<?([^)\s>]+)>?(?:\s+"[^"]*")?\)/g;
+const skills = new Set(readdirSync(join(root, "skills")).filter((name) =>
+  existsSync(join(root, "skills", name, "SKILL.md")),
+));
+const docs = [
+  "README.md",
+  "docs/harness/opencode.md",
+  ...readdirSync(join(root, guide)).filter((name) => name.endsWith(".md")).map((name) => `${guide}/${name}`),
+];
+const agentNames = new Map(readdirSync(join(root, "agents"))
+  .filter((name) => name.endsWith(".md"))
+  .map((name) => {
+    const file = `agents/${name}`;
+    const frontmatter = readFileSync(join(root, file), "utf8").match(/^---\n([\s\S]*?)\n---/);
+    return [file, parse(frontmatter[1]).name];
+  }));
+const externalCommands = new Set(["add-plugin", "autopilot", "create-skill", "in-cloud", "loop", "plugin", "reload"]);
+const problems = [];
+
+function anchors(path) {
+  const seen = new Map();
+  const found = new Set();
+  let fence;
+  for (const line of readFileSync(path, "utf8").split("\n")) {
+    const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if (marker) {
+      if (!fence) fence = marker[1];
+      else if (marker[1].startsWith(fence) && !marker[2].trim()) fence = undefined;
+      continue;
+    }
+    const heading = !fence && line.match(/^#{1,6}\s+(.*?)\s*$/);
+    if (!heading) continue;
+    const plain = heading[1].replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[`*]/g, "");
+    const slug = plain.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/\s/g, "-");
+    const repeat = seen.get(slug) ?? 0;
+    seen.set(slug, repeat + 1);
+    found.add(repeat ? `${slug}-${repeat}` : slug);
+  }
+  return found;
+}
+
+for (const file of docs) {
+  const text = readFileSync(join(root, file), "utf8");
+  const fail = (index, message) => problems.push(`${file}:${text.slice(0, index).split("\n").length} ${message}`);
+  for (const match of text.matchAll(link)) {
+    const href = match[1];
+    if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href)) continue;
+    const [target, anchor] = href.split("#");
+    const path = target ? posix.join(posix.dirname(file), target) : file;
+    const diskPath = join(root, path);
+    if (!existsSync(diskPath)) fail(match.index, `missing link target ${href}`);
+    else if (anchor && path.endsWith(".md") && !anchors(diskPath).has(decodeURIComponent(anchor))) {
+      fail(match.index, `missing heading ${href}`);
+    }
+  }
+  if (file === "docs/harness/opencode.md") continue;
+  for (const match of text.matchAll(/(?<=^|[\s`(|"'>])([@/])([a-z][a-z0-9-]*)(?![\w/<-])/gm)) {
+    const [, sigil, name] = match;
+    if (name === "skill-name") continue;
+    if (sigil === "/" && externalCommands.has(name)) continue;
+    if (!skills.has(name)) fail(match.index, `unknown ${sigil}${name}`);
+    else if (file === "README.md" && sigil === "/") fail(match.index, `use @${name} to attach the skill`);
+  }
+}
+
+const readme = readFileSync(join(root, "README.md"), "utf8");
+for (const [file, name] of agentNames) {
+  if (!readme.includes(`[\`${name}\`](./${file})`)) problems.push(`README.md does not link ${name} to ${file}`);
+}
+for (const problem of problems) console.error(problem);
+if (problems.length) process.exitCode = 1;
+else console.log("pstack docs: local links, headings, skill names, and agent IDs passed.");

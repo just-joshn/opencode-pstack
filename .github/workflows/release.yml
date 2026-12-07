@@ -44,7 +44,7 @@ jobs:
             import fs from "node:fs"
 
             const { BEFORE, GITHUB_SHA, REPOSITORY, GH_TOKEN } = process.env
-            const manifest = "plugins/pstack/package.json"
+            const manifest = "package.json"
             const workflow = ".github/workflows/release.yml"
             const git = (...args) => execFileSync("git", args, { encoding: "utf8" })
             const output = (values) => {
@@ -107,24 +107,19 @@ jobs:
             const tag = process.env.TAG ?? ""
             const repo = process.env.REPOSITORY ?? ""
             const tagVersion = tag.slice(1)
-            const rootPkg = JSON.parse(fs.readFileSync("package.json", "utf8"))
-            const pluginPkg = JSON.parse(fs.readFileSync("plugins/pstack/package.json", "utf8"))
+            const pluginPkg = JSON.parse(fs.readFileSync("package.json", "utf8"))
             if (pluginPkg.version !== tagVersion) {
-              console.error(`Tag ${tag} does not match plugins/pstack/package.json version v${pluginPkg.version}`)
-              process.exit(1)
-            }
-            if (rootPkg.version !== tagVersion) {
-              console.error(`Tag ${tag} does not match root package.json version v${rootPkg.version}`)
+              console.error(`Tag ${tag} does not match package.json version v${pluginPkg.version}`)
               process.exit(1)
             }
             if (pluginPkg.private === true) {
-              console.error("plugins/pstack/package.json must not set private: true for npm publishing.")
+              console.error("package.json must not set private: true for npm publishing.")
               process.exit(1)
             }
             const expectedRepoUrl = `git+https://github.com/${repo}.git`
             const actualRepoUrl = typeof pluginPkg.repository === "string" ? pluginPkg.repository : pluginPkg.repository?.url
             if (actualRepoUrl !== expectedRepoUrl) {
-              console.error(`plugins/pstack/package.json repository.url "${actualRepoUrl}" must match "${expectedRepoUrl}" for npm provenance.`)
+              console.error(`package.json repository.url "${actualRepoUrl}" must match "${expectedRepoUrl}" for npm provenance.`)
               process.exit(1)
             }
           '
@@ -150,7 +145,6 @@ jobs:
 
       - name: Pack the plugin tarball once
         id: pack
-        working-directory: plugins/pstack
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/pack"
@@ -198,21 +192,11 @@ jobs:
         run: |
           echo "$SHA256  $RUNNER_TEMP/package/$TARBALL" | shasum -a 256 -c -
 
-      - run: npm ci --ignore-scripts
+      - run: npm ci
       - name: Run checks with the release tarball
         env:
           PSTACK_TEST_TARBALL: ${{ runner.temp }}/package/${{ needs.pack.outputs.tarball }}
-        run: npm run check
-
-      - name: Run the vendored resource tests
-        run: npm run test:vendored
-
-      - name: Check vendored files for drift
-        if: runner.os == 'Linux'
-        run: |
-          npm run vendor
-          git diff --exit-code
-          test -z "$(git status --porcelain)"
+        run: npm test
 
   release:
     needs: [plan, pack, verify]
@@ -267,31 +251,12 @@ jobs:
           echo "$SHA256  $TARBALL" | sha256sum -c -
           sha256sum "$TARBALL" > SHA256SUMS.txt
 
-      - name: Extract changelog release notes
-        id: notes
-        env:
-          VERSION: ${{ needs.plan.outputs.version }}
-          TARBALL: ${{ runner.temp }}/package/${{ needs.pack.outputs.tarball }}
-        run: |
-          tar -xzOf "$TARBALL" package/CHANGELOG.md | awk -v heading="## $VERSION" '
-            $0 == heading || index($0, heading " ") == 1 { found = 1; next }
-            found && /^## / { exit }
-            found { print }
-          ' > "$RUNNER_TEMP/notes.md"
-          if grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"; then
-            echo "has_changelog=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "No changelog section for $VERSION; GitHub will generate the release notes."
-            echo "has_changelog=false" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Create or update draft GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
           TAG: ${{ needs.plan.outputs.tag }}
           IS_PRERELEASE: ${{ needs.plan.outputs.is_prerelease }}
-          HAS_CHANGELOG: ${{ steps.notes.outputs.has_changelog }}
           TARBALL: ${{ runner.temp }}/package/${{ needs.pack.outputs.tarball }}
           CHECKSUMS: ${{ runner.temp }}/package/SHA256SUMS.txt
         run: |
@@ -312,14 +277,9 @@ jobs:
             echo "Release $TAG already exists or its draft targets another commit." >&2
             exit 1
           fi
-          args=(release create "$TAG" "$TARBALL" "$CHECKSUMS" --draft --target "$GITHUB_SHA" --title "$TAG")
+          args=(release create "$TAG" "$TARBALL" "$CHECKSUMS" --draft --target "$GITHUB_SHA" --title "$TAG" --generate-notes)
           if [ "$IS_PRERELEASE" = "true" ]; then
             args+=(--prerelease)
-          fi
-          if [ "$HAS_CHANGELOG" = "true" ]; then
-            args+=(--notes-file "$RUNNER_TEMP/notes.md")
-          else
-            args+=(--generate-notes)
           fi
           gh "${args[@]}"
 

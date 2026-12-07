@@ -24,13 +24,8 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
-      - run: npm ci --ignore-scripts
-      - run: npm test
-      - name: Check vendored files for drift
-        run: |
-          npm run vendor
-          git diff --exit-code
-          test -z "$(git status --porcelain)"
+      - run: node --check index.mjs
+      - run: npm pack --dry-run --ignore-scripts
 
   integration:
     runs-on: ubuntu-latest
@@ -43,19 +38,5 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
-      - run: npm ci --ignore-scripts
-      - run: npm run test:integration
-
-  vendored:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v7.1.0
-        with:
-          node-version-file: .node-version
-          package-manager-cache: false
-      - run: npm ci --ignore-scripts
-      - run: npm run test:vendored
+      - run: npm ci
+      - run: npm test

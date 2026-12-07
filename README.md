@@ -1,82 +1,73 @@
-# opencode-pstack
+# pstack for OpenCode
 
-`@justjoshn/opencode-pstack` ports pstack to OpenCode 2.4.3. The package lives in
-[`plugins/pstack/`](./plugins/pstack/README.md) and registers as `pstack`. [`upstream/revisions.json`](./upstream/revisions.json)
-pins the Cursor source. [`upstream/substitutions.yaml`](./upstream/substitutions.yaml) records every change to the shipped
-upstream text. Each rule replaces a Cursor mechanism with its OpenCode counterpart.
+Use [Lauren Tan's Cursor pstack](https://github.com/cursor/plugins/tree/main/pstack) skills and playbooks in OpenCode V2. The plugin registers the bundled skills and agents. The [OpenCode adapter](./docs/harness/opencode.md) translates Cursor-specific instructions.
 
 ## Install
 
-### From npm
+This package targets OpenCode V2. The installation tests run against OpenCode `2.4.5`.
 
-Add `@justjoshn/opencode-pstack` to your OpenCode config (`~/.config/opencode/opencode.json(c)` or project
-`opencode.json(c)`):
+To use the `0.6.0` release once it is available on npm, add this plugin entry to your global or project `opencode.jsonc`. Merge the entry into your existing `plugins` array.
 
-```json
+```jsonc
 {
-  "$schema": "https://opencode.ai/config.json",
-  "plugins": ["@justjoshn/opencode-pstack"],
-  "experimental": { "todo": true }
+  "plugins": ["@justjoshn/opencode-pstack@0.6.0"]
 }
 ```
 
-### From a local checkout
+To use this checkout instead, run `npm ci` in the checkout and use its absolute directory path in place of the npm entry. Reload OpenCode with `/reload` after changing the configuration.
 
-Use the Node.js version in `.node-version`. At the repository root, run `npm ci` and then `npm run setup`.
-Add the package directory to your OpenCode config. If the config is at the repository root, use this entry:
+Set `experimental.todo` to `true` for the native todo tool. If the tool is unavailable, the playbook can keep its checklist in the conversation.
 
-```json
-{
-  "$schema": "https://opencode.ai/config.json",
-  "plugins": ["./plugins/pstack"],
-  "experimental": { "todo": true }
-}
+## Start a task
+
+1. Use [`@setup-pstack`](./skills/setup-pstack/SKILL.md) to choose a reasoning budget and role models. This asks the agent to check your OpenCode model catalog and save the choices you confirm. It does not install models or change the current chat model.
+2. Attach [`@poteto-mode`](./skills/poteto-mode/SKILL.md) to a task. Give it a goal and a way to check the result.
+
+```text
+@poteto-mode Reproduce the duplicate notification after a retry. Fix it and verify that one notification arrives.
 ```
 
-If the config is elsewhere, adjust the path to `plugins/pstack`. See the [package installation guide](./plugins/pstack/README.md#install)
-for options and remote host configuration.
+The parent session follows the matching [playbook](./skills/poteto-mode/playbooks/). Attach `@poteto-mode` again for a new task. To use an individual skill, attach it by ID, for example [`@how`](./skills/how/SKILL.md). This plugin does not register slash commands for its skills.
 
-## Layout
+## Find the right workflow
 
-| Path                      | Contents                                                                                  |
-| ------------------------- | ----------------------------------------------------------------------------------------- |
-| `plugins/pstack/`         | The plugin package: `index.ts`, `src/`, `skills/`, `agents/`, `commands/`, `automations/` |
-| `upstream/`               | The pinned snapshot, file layout and substitution rules for the vendored files            |
-| `scripts/vendor.ts`       | Rebuilds the vendored files from `upstream/`                                              |
-| `scripts/derive-rules.ts` | Turns direct edits of vendored files into substitution rules                              |
-| `test/`                   | Unit, integration and live end-to-end tests                                               |
+| Use | For |
+| --- | --- |
+| [`@poteto-help`](./skills/poteto-help/SKILL.md) | Choose a skill or troubleshoot setup. |
+| [`@how`](./skills/how/SKILL.md), [`@why`](./skills/why/SKILL.md), [`@teach`](./skills/teach/SKILL.md) | Trace code, explain decisions from the record, or learn a subsystem. |
+| [`@architect`](./skills/architect/SKILL.md), [`@arena`](./skills/arena/SKILL.md), [`@swarm`](./skills/swarm/SKILL.md) | Design an interface, compare approaches, or split independent work. |
+| [`@interrogate`](./skills/interrogate/SKILL.md), [`@no-comments`](./skills/no-comments/SKILL.md), [`@deslop`](./skills/deslop/SKILL.md) | Review a diff, review comments, or clean up generated code. |
+| [`@create-verification-skill`](./skills/create-verification-skill/SKILL.md), [`@statechart`](./skills/statechart/SKILL.md) | Set up project verification or inspect a TLA+ model or Lean proof. |
 
-## Checks
+See the [shared pstack guide](./docs/guide/README.md) for examples and the [skill directory](./skills/) for the full set. When a guide example names a bundled skill as `/skill-name`, use `@skill-name` in OpenCode. For Cursor-only features, use the [adapter's mappings](./docs/harness/opencode.md#cursor-only-features).
 
-```sh
-npm run check              # formatting, types, lint, build, coverage, and audit
-npm test                   # unit tests
-npm run test:integration   # private OpenCode 2.4.3 servers and packed skills
-npm run test:vendored      # upstream watch-pr and statechart suites
-npm run hooks:install      # optional local Git hooks
-```
+## Subagents and services
 
-The upstream `watch-pr` suite and some packaged skills use the Bun 1.4.5 dev dependency. `.npmrc` disables install scripts, so
-`npm run setup` installs the OpenCode and Bun binaries. It also applies the `@opencode/ai` declaration fix in
-`scripts/setup.ts`.
+OpenCode runs the bundled agents as subagents. The parent session stays responsible for the task and its playbook.
 
-Prettier, ESLint and TypeScript skip `upstream/snapshot` and the files `npm run vendor` generates. The vendor drift check
-verifies the snapshot bytes and generated files. `test/unit/vendored-paths.test.ts` checks those exclusions against
-`upstream/revisions.json`.
+| Agent ID | Purpose |
+| --- | --- |
+| [`pstack/poteto-agent`](./agents/poteto-agent.md) | Delegate part of a `poteto-mode` task. |
+| [`pstack/comment-sicko`](./agents/comment-sicko.md) | Review comments and make scoped comment deletions as directed by `@no-comments`. |
+| [`ci-watcher`](./agents/ci-watcher.md) | Inspect PR checks through `gh`. |
+| [`thermo-nuclear-code-quality-review`](./agents/thermo-nuclear-code-quality-review.md) | Review maintainability using the bundled rubric. |
 
-[CONFORMANCE.md](./plugins/pstack/CONFORMANCE.md) records test results and gaps.
-See the [project architecture](./docs/architecture/README.md) for component boundaries and runtime checks,
-and the [public interfaces](./plugins/pstack/docs/api.md) for the package, tools, and RPC contracts.
+Agents use OpenCode's permissions and model selection. The bundled agent definitions do not pin models. Parallel writers need separate worktrees; installing the package does not create them.
 
-## Releases
+The package includes the Team Kit skills `deslop`, `control-cli`, and `control-ui`. It does not provide Cursor cloud workers, Bugbot, or Benny. Unattended steps require a configured wake mechanism. If a required service is unavailable, follow the [adapter's substitutions and skip rules](./docs/harness/opencode.md#cursor-only-features).
 
-To release, merge a change to `main` that bumps the version in `package.json`, `plugins/pstack/package.json`, and
-`package-lock.json`. Add a matching section to `plugins/pstack/CHANGELOG.md` to use as the release notes. Otherwise,
-GitHub generates the notes.
+## Upgrade from 0.5.0
 
-The [release workflow](./.github/workflows/release.yml) runs the checks and publishes `@justjoshn/opencode-pstack`
-through [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/). GitHub publishes the release with the
-tarball and its checksum and creates the `v<version>` tag at the merged commit.
+Use `@poteto-mode` and `@setup-pstack` in place of the old slash commands. The `--on` flag, custom `pstack_*` tools, RPC export, and status panels are no longer part of this package.
 
-If a run fails after uploading to npm, rerun it to finish publishing the GitHub release.
-If the release artifact has expired, rerun all jobs to rebuild and verify it.
+If the OpenCode model rule is missing, `@setup-pstack` can read choices from the old `pstack/models.json` as candidates. It checks them against the current catalog and asks for confirmation before writing `rules/pstack-models.md` under your OpenCode config directory. See the [setup guide](./docs/guide/01-setup.md#pick-your-models) and [changelog](./CHANGELOG.md).
+
+## Validate a change
+
+Run `npm ci` and `npm test`. The tests check the docs and install a packed tarball in a clean OpenCode server. The install test attaches a skill and dispatches a native subagent with a scripted local model. The release workflow tests the archive it will publish.
+
+To refresh shared skills, check out the desired revision of [cursor/plugins](https://github.com/cursor/plugins) outside this repo. Run `node scripts/generate-pstack-harness-tree.mjs /path/to/plugins --check` to compare its Claude Code skill files with this repo. Use `--write` to update `skills/` in place, then review the diff and run `npm test`. The script leaves local-only files, the shared guide, and OpenCode agent definitions alone. Review upstream deletions separately.
+
+## License
+
+[MIT](./LICENSE). See the separate [Cursor Team Kit notice](./LICENSES/cursor-team-kit/LICENSE).

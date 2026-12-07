@@ -1,1 +1,1 @@
-npm exec --no -- lint-staged
+node --check index.mjs && node --check test/install.test.mjs

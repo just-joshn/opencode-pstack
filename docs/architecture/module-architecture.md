@@ -1,8 +1,0 @@
-- Module syntax must be compatible with the intended execution environment.
-- Module resolution must match the runtime or bundler's resolution behavior.
-- Runtime import specifiers must resolve to valid modules.
-- Modules must distinguish their public interfaces from internal implementation details.
-- Consumers must access other components through their designated public interfaces.
-- Modules must expose only the functionality intended for external consumption.
-- Unnecessary circular dependencies must be eliminated.
-- Circular dependencies must not produce invalid module initialization behavior.

@@ -1,7 +1,0 @@
-- Strict TypeScript checking must be enabled for new projects under this baseline.
-- Component contracts must accurately represent their accepted inputs and produced outputs.
-- Values of unknown type must use unknown rather than unchecked any where practical.
-- Type assertions must not substitute for runtime validation.
-- Nullable values must be represented accurately in component contracts.
-- Static types must not be treated as runtime security controls.
-- Type-checking suppressions must be controlled and justified.
