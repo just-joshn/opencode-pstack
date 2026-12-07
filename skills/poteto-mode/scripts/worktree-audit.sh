@@ -89,8 +89,7 @@ printf "SIZE\tAGE\tMERGED\tDIRTY\tREMOTE\tPR\tLAST_CHAT\tBUCKET\tWORKTREE\n"
 git worktree list --porcelain | awk '/^worktree /{print $2}' | while read -r wt; do
 	[ "$wt" = "$main_wt" ] && continue
 
-	# Git activity: the admin dir's mtime moves on commit, checkout and index
-	# refresh. Read it before any other command touches this worktree.
+	# Git activity: the admin dir's mtime moves on commit, checkout and index refresh.
 	git_ts=$(stat "${stat_fmt[@]}" "$(git -C "$wt" rev-parse --absolute-git-dir 2>/dev/null)" 2>/dev/null | awk '{print $1}')
 
 	size=$(du -sh "$wt" 2>/dev/null | awk '{print $1}')
@@ -132,7 +131,6 @@ git worktree list --porcelain | awk '/^worktree /{print $2}' | while read -r wt;
 	oc_ts=$(jq -r --arg wt "$wt" '[.[] | select(.directory == $wt or (.directory | startswith($wt + "/"))) | .updated / 1000 | floor] | max // 0' "$sessions" 2>/dev/null)
 	[ "${oc_ts:-0}" -gt "$last_ts" ] 2>/dev/null && last_ts=$oc_ts
 	[ "$last_ts" -gt 0 ] && last=$(fmt_day "$last_ts" 2>/dev/null)
-	# A recent chat or recent git activity both mean the worktree may be in use.
 	recent=no
 	for ts in "$last_ts" "${git_ts:-0}"; do
 		[ "$ts" -gt 0 ] 2>/dev/null && [ $(( (now - ts) / 86400 )) -le 4 ] && recent=yes

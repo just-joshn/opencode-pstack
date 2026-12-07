@@ -577,10 +577,10 @@ index d9c63e2007449a80000abe75ecaf7f2a0bd5826b..3f42fb53eaa6d665eef43aed16a2adc8
    if (
      existsSync(commanderPackagePath) &&
 diff --git a/skills/poteto-mode/scripts/worktree-audit.sh b/skills/poteto-mode/scripts/worktree-audit.sh
-index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..0df587e55905f588640697949b14919d18f4abbf 100755
+index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..69500ce2290e65f4491c66655bc496a4aa9697fc 100755
 --- a/skills/poteto-mode/scripts/worktree-audit.sh
 +++ b/skills/poteto-mode/scripts/worktree-audit.sh
-@@ -74,12 +74,25 @@ slug=$(printf '%s' "$main_wt" | sed 's#^/##; s#/#-#g')
+@@ -74,12 +74,24 @@ slug=$(printf '%s' "$main_wt" | sed 's#^/##; s#/#-#g')
  transcripts="$HOME/.cursor/projects/$slug/agent-transcripts"
  now=$(date +%s)
 
@@ -599,14 +599,13 @@ index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..0df587e55905f588640697949b14919d
  git worktree list --porcelain | awk '/^worktree /{print $2}' | while read -r wt; do
  	[ "$wt" = "$main_wt" ] && continue
 
-+	# Git activity: the admin dir's mtime moves on commit, checkout and index
-+	# refresh. Read it before any other command touches this worktree.
++	# Git activity: the admin dir's mtime moves on commit, checkout and index refresh.
 +	git_ts=$(stat "${stat_fmt[@]}" "$(git -C "$wt" rev-parse --absolute-git-dir 2>/dev/null)" 2>/dev/null | awk '{print $1}')
 +
  	size=$(du -sh "$wt" 2>/dev/null | awk '{print $1}')
  	head=$(git -C "$wt" rev-parse HEAD 2>/dev/null)
  	head_ts=$(git -C "$wt" log -1 --format='%ct' HEAD 2>/dev/null || echo 0)
-@@ -90,7 +103,7 @@ git worktree list --porcelain | awk '/^worktree /{print $2}' | while read -r wt;
+@@ -90,7 +102,7 @@ git worktree list --porcelain | awk '/^worktree /{print $2}' | while read -r wt;
  	git merge-base --is-ancestor "$head" "$base" 2>/dev/null && merged=YES || merged=no
 
  	# Distinguish real WIP (tracked edits) from disposable untracked scratch.
@@ -615,7 +614,7 @@ index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..0df587e55905f588640697949b14919d
  	if [ -z "$porcelain" ]; then dirty=clean
  	elif printf '%s\n' "$porcelain" | grep -qv '^??'; then
  		dirty="wip:$(printf '%s\n' "$porcelain" | grep -cv '^??')"
-@@ -114,10 +127,16 @@ git worktree list --porcelain | awk '/^worktree /{print $2}' | while read -r wt;
+@@ -114,10 +126,15 @@ git worktree list --porcelain | awk '/^worktree /{print $2}' | while read -r wt;
  	if [ -d "$transcripts" ]; then
  		f=$(rg -l -e "${wt}/" -e "${wt}\"" "$transcripts" 2>/dev/null \
  			| xargs stat "${stat_fmt[@]}" 2>/dev/null | sort -rn | head -1)
@@ -627,7 +626,6 @@ index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..0df587e55905f588640697949b14919d
 +	oc_ts=$(jq -r --arg wt "$wt" '[.[] | select(.directory == $wt or (.directory | startswith($wt + "/"))) | .updated / 1000 | floor] | max // 0' "$sessions" 2>/dev/null)
 +	[ "${oc_ts:-0}" -gt "$last_ts" ] 2>/dev/null && last_ts=$oc_ts
 +	[ "$last_ts" -gt 0 ] && last=$(fmt_day "$last_ts" 2>/dev/null)
-+	# A recent chat or recent git activity both mean the worktree may be in use.
 +	recent=no
 +	for ts in "$last_ts" "${git_ts:-0}"; do
 +		[ "$ts" -gt 0 ] 2>/dev/null && [ $(( (now - ts) / 86400 )) -le 4 ] && recent=yes
@@ -635,7 +633,7 @@ index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..0df587e55905f588640697949b14919d
 
  	case "$dirty" in wip:*) bucket=hold-wip ;; *)
  		case "$pr" in */open|*/draft) bucket=hold-open-pr ;; *)
-@@ -131,4 +150,4 @@ git worktree list --porcelain | awk '/^worktree /{print $2}' | while read -r wt;
+@@ -131,4 +148,4 @@ git worktree list --porcelain | awk '/^worktree /{print $2}' | while read -r wt;
  		"$size" "$age" "$merged" "$dirty" "$remote" "$pr" "$last" "$bucket" "$wt"
  done | sort -t$'\t' -k1,1 -rh
 

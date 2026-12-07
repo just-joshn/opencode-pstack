@@ -674,10 +674,9 @@ test("the installed worktree audit holds a freshly used worktree and does not di
   await git("-C", main, "remote", "add", "origin", path.join(dir, "origin.git"));
   await git("-C", main, "push", "-q", "origin", "main");
   for (const name of ["old", "fresh"]) await git("-C", main, "worktree", "add", "-q", "-b", name, path.join(dir, name));
-  // An idle worktree whose file stat is stale, so a plain git status would rewrite its index.
-  const idle = new Date("2020-01-01");
-  await utimes(path.join(main, ".git/worktrees/old"), idle, idle);
-  await utimes(path.join(dir, "old/a"), idle, idle);
+  const staleStat = new Date("2020-01-01");
+  await utimes(path.join(main, ".git/worktrees/old"), staleStat, staleStat);
+  await utimes(path.join(dir, "old/a"), staleStat, staleStat);
 
   const { stdout: tools } = await run("sh", ["-c", "command -v git; command -v jq || true"]);
   const PATH = [...new Set(tools.trim().split("\n").map((tool) => path.dirname(tool))), "/usr/bin", "/bin"].join(":");
