@@ -1,6 +1,10 @@
 ---
 name: pstack/poteto-agent
 description: Delegate subagent for code-writing and helper tasks during a poteto-mode run. Use for delegates, not as the runner for poteto-mode itself. Spawn a fresh worker for each new task. Resume one only in the cases that poteto-mode's Subagents section names. Reads the poteto-mode skill in full before any work, including its inline Principles index.
+permissions:
+  - action: question
+    resource: "*"
+    effect: deny
 mode: subagent
 ---
 

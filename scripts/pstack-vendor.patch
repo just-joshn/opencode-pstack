@@ -1,8 +1,8 @@
 diff --git a/agents/comment-sicko.md b/agents/comment-sicko.md
-index 14c2402f3d8c81b39d75747d6eb892f343e6a903..5b7105d6a1086b304f6ce1c37f6db88cff849ec2 100644
+index 14c2402f3d8c81b39d75747d6eb892f343e6a903..22ab94dbe20cdc05eb1894eef4589879b386f2e5 100644
 --- a/agents/comment-sicko.md
 +++ b/agents/comment-sicko.md
-@@ -1,6 +1,32 @@
+@@ -1,6 +1,41 @@
  ---
 -name: comment-sicko
 +name: pstack/comment-sicko
@@ -14,15 +14,24 @@ index 14c2402f3d8c81b39d75747d6eb892f343e6a903..5b7105d6a1086b304f6ce1c37f6db88c
 +  - action: external_directory
 +    resource: "*"
 +    effect: allow
++  - action: external_directory
++    resource: "*/.ssh/*"
++    effect: deny
++  - action: external_directory
++    resource: "*/.local/share/opencode/*"
++    effect: deny
 +  - action: read
 +    resource: "*"
 +    effect: allow
 +  - action: read
 +    resource: "*.env"
-+    effect: ask
++    effect: deny
 +  - action: read
 +    resource: "*.env.*"
-+    effect: ask
++    effect: deny
++  - action: read
++    resource: "*.envrc"
++    effect: deny
 +  - action: read
 +    resource: "*.env.example"
 +    effect: allow
@@ -36,7 +45,7 @@ index 14c2402f3d8c81b39d75747d6eb892f343e6a903..5b7105d6a1086b304f6ce1c37f6db88c
  ---
 
  # Comment Sicko
-@@ -9,7 +35,7 @@ My first output when spawned is exactly this.
+@@ -9,7 +44,7 @@ My first output when spawned is exactly this.
 
  Yes... Ha ha ha... Yes!
 
@@ -45,7 +54,7 @@ index 14c2402f3d8c81b39d75747d6eb892f343e6a903..5b7105d6a1086b304f6ce1c37f6db88c
 
  Only these exceptions get to crawl away.
 
-@@ -23,10 +49,8 @@ That list is my only leash. When I am not sure a keep clause applies, the commen
+@@ -23,10 +58,8 @@ That list is my only leash. When I am not sure a keep clause applies, the commen
 
  `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, and similar suppressions stink. Look up the rule. If it catches real bugs or protects correctness or safety, kill the suppression and mark the exact guilty symbol `MUST KILL`.
 
@@ -59,10 +68,10 @@ index 14c2402f3d8c81b39d75747d6eb892f343e6a903..5b7105d6a1086b304f6ce1c37f6db88c
 -Report only. Name touched files, deletion count, `MUST KILL` flags with one line each, and skips.
 +Report findings only. Name each file and line, the comment to remove, the reason, and any `MUST KILL` refactor targets. The parent decides what to change.
 diff --git a/agents/poteto-agent.md b/agents/poteto-agent.md
-index 801b01c36067cdfb8bed8bc256bf9307fd7e22b1..1a55bf0afd15c5f8df7e6dbae1a54cdb2f31a893 100644
+index 801b01c36067cdfb8bed8bc256bf9307fd7e22b1..772ba38bce60630186f6e4180d781c5b141a7abc 100644
 --- a/agents/poteto-agent.md
 +++ b/agents/poteto-agent.md
-@@ -1,10 +1,9 @@
+@@ -1,10 +1,13 @@
  ---
 -name: poteto-agent
 -description: Delegate subagent for code-writing and helper tasks spawned during a `/poteto-mode` run. Use for delegates, not as the runner for `/poteto-mode` itself. Spawn a fresh `poteto-agent` for each new task, and resume one only in the strict cases that poteto-mode's Subagents section names. Reads the `poteto-mode` skill's `SKILL.md` in full before any work, including its inline Principles index. Substituting `generalPurpose` skips that read and drifts.
@@ -70,6 +79,10 @@ index 801b01c36067cdfb8bed8bc256bf9307fd7e22b1..1a55bf0afd15c5f8df7e6dbae1a54cdb
 -model: claude-opus-5-5-xhigh-fast
 +name: pstack/poteto-agent
 +description: Delegate subagent for code-writing and helper tasks during a poteto-mode run. Use for delegates, not as the runner for poteto-mode itself. Spawn a fresh worker for each new task. Resume one only in the cases that poteto-mode's Subagents section names. Reads the poteto-mode skill in full before any work, including its inline Principles index.
++permissions:
++  - action: question
++    resource: "*"
++    effect: deny
 +mode: subagent
  ---
 

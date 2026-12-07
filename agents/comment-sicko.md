@@ -8,15 +8,24 @@ permissions:
   - action: external_directory
     resource: "*"
     effect: allow
+  - action: external_directory
+    resource: "*/.ssh/*"
+    effect: deny
+  - action: external_directory
+    resource: "*/.local/share/opencode/*"
+    effect: deny
   - action: read
     resource: "*"
     effect: allow
   - action: read
     resource: "*.env"
-    effect: ask
+    effect: deny
   - action: read
     resource: "*.env.*"
-    effect: ask
+    effect: deny
+  - action: read
+    resource: "*.envrc"
+    effect: deny
   - action: read
     resource: "*.env.example"
     effect: allow
