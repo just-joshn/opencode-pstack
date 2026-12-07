@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.7.0 - 2026-12-07
+
+### Changed
+
+- Ship pstack's OpenCode tree, mirrored by `scripts/sync-pstack-tree.mjs`. The script applies ten adapter edits, each tied to the OpenCode 2.4.5 behavior it corrects.
+- A subagent gets a `model` only from a role you confirmed in `@setup-pstack`. Otherwise it runs on the session model.
+- Worker worktrees are created at the base ref before the worker starts. The adapter finds the current session by `OPENCODE_SESSION_ID` and maps `/loop`, Custom Mode, `/visualize`, `/create-skill`, and the Cursor Team Kit commands.
+
+### Removed
+
+- The Cursor Team Kit skills and notice, the `ci-watcher` and `thermo-nuclear-code-quality-review` agents, and the skills outside pstack's tree.
+- `scripts/generate-pstack-harness-tree.mjs`, replaced by the sync script.
+
+### Upgrade notes
+
+- The agent IDs are now `poteto-agent` and `comment-sicko`.
+- `@setup-pstack` writes `~/.config/opencode/pstack-models.md` in `<id> <effort>` form. On its first run it reads your 0.6.0 choices from `rules/pstack-models.md` and replaces that file's `instructions` entry.
+
 ## 0.6.0 - 2026-12-07
 
 ### Changed

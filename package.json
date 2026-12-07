@@ -1,7 +1,7 @@
 {
   "name": "@justjoshn/opencode-pstack",
-  "version": "0.6.0",
-  "description": "Cursor pstack skills and agents for OpenCode V2",
+  "version": "0.7.0",
+  "description": "pstack's OpenCode tree as an OpenCode V2 plugin",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -14,11 +14,11 @@
   "files": [
     "CHANGELOG.md",
     "index.mjs",
+    "plugin.json",
     "agents",
     "skills",
     "docs/guide",
-    "docs/harness",
-    "LICENSES"
+    "docs/harness"
   ],
   "scripts": {
     "test": "node scripts/check-pstack-docs.mjs && node --test test/install.test.mjs"

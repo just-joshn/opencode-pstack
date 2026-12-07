@@ -21,7 +21,7 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PACKAGE = "@justjoshn/opencode-pstack";
-const AGENT = "pstack/poteto-agent";
+const AGENT = "poteto-agent";
 
 const text = (content) =>
   typeof content === "string"
@@ -310,15 +310,10 @@ test("installed tarball registers the pstack plugin, skills and agents", async (
       path.join(pkgDir, "skills/poteto-mode/scripts/watch-pr/watch-pr"),
       constants.X_OK,
     );
-    await access(path.join(pkgDir, "LICENSES/cursor-team-kit/LICENSE"));
+    await access(path.join(pkgDir, "plugin.json"));
 
     const agents = await api("/api/agent");
-    for (const id of [
-      AGENT,
-      "pstack/comment-sicko",
-      "ci-watcher",
-      "thermo-nuclear-code-quality-review",
-    ]) {
+    for (const id of [AGENT, "comment-sicko"]) {
       assert.equal(
         agents.find((agent) => agent.id === id)?.mode,
         "subagent",
@@ -333,7 +328,7 @@ test("installed tarball registers the pstack plugin, skills and agents", async (
   }
 });
 
-test("poteto-mode attachment reads the adapter and dispatches pstack/poteto-agent", async () => {
+test("poteto-mode attachment reads the adapter and dispatches poteto-agent", async () => {
   const skills = await api("/api/skill");
   const skillPath = await realpath(
     skills.find((entry) => entry.id === "poteto-mode").path,
@@ -363,7 +358,7 @@ test("poteto-mode attachment reads the adapter and dispatches pstack/poteto-agen
       texts.some((t) => t.includes("INSTALL_CHILD_PROBE"))
     ) {
       return {
-        text: texts.some((t) => t.includes("The parent session owns the playbook"))
+        text: texts.some((t) => t.includes("owns the playbook, the todo list, and every Task spawn"))
           ? "INSTALL_CHILD_OK"
           : "INSTALL_CHILD_WRONG_AGENT",
       };
@@ -444,7 +439,7 @@ test("poteto-mode attachment reads the adapter and dispatches pstack/poteto-agen
   );
 });
 
-test("setup-pstack attaches the OpenCode setup instructions", async () => {
+test("setup-pstack attaches the OpenCode adapter pointer", async () => {
   const session = await api("/api/session", {
     model: { providerID: "scripted", id: "test" },
   });
@@ -462,7 +457,7 @@ test("setup-pstack attaches the OpenCode setup instructions", async () => {
   );
   assert.ok(
     prompt.messages.some(
-      (message) => text(message.content).includes("docs/harness/opencode.md#setup-pstack"),
+      (message) => text(message.content).includes("docs/harness/opencode.md"),
     ),
   );
 });

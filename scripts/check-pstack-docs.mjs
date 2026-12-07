@@ -21,7 +21,7 @@ const agentNames = new Map(readdirSync(join(root, "agents"))
     const frontmatter = readFileSync(join(root, file), "utf8").match(/^---\n([\s\S]*?)\n---/);
     return [file, parse(frontmatter[1]).name];
   }));
-const externalCommands = new Set(["add-plugin", "autopilot", "create-skill", "in-cloud", "loop", "plugin", "reload"]);
+const externalCommands = new Set(["add-plugin", "autopilot", "create-skill", "deslop", "in-cloud", "loop", "plugin", "pstack", "reload"]);
 const problems = [];
 
 function anchors(path) {
