@@ -869,13 +869,23 @@ test("a leading mention ends at punctuation but not at a filename, path or longe
 });
 
 test("a leading mention attaches a project skill such as a generated verification skill", async () => {
-  const dir = path.join(project, ".opencode/skills/verify-demo");
-  await mkdir(dir, { recursive: true });
-  await writeFile(path.join(dir, "SKILL.md"), "---\nname: verify-demo\ndescription: Drive the demo app.\n---\nVERIFY_DEMO_BODY\n");
+  const ids = ["verify-demo", "VerifyDemo", "verify_demo", "verify.demo"];
+  for (const id of ids) {
+    const dir = path.join(project, ".opencode/skills", id);
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, "SKILL.md"), `---\nname: ${id}\ndescription: Drive the demo app.\n---\nVERIFY_DEMO_BODY\n`);
+  }
   await api("/api/location/reload", {});
-  await until(async () => (await api("/api/skill")).some(({ id }) => id === "verify-demo"), "project skill registered");
+  await until(async () => {
+    const registered = (await api("/api/skill")).map(({ id }) => id);
+    return ids.every((id) => registered.includes(id));
+  }, "project skills registered");
   assert.deepEqual(await storedSkills({ text: "@poteto-mode @verify-demo PROJECT_SKILL" }), ["poteto-mode", "verify-demo"]);
   assert.deepEqual(await storedSkills({ text: "@verify-demo @nobody PROJECT_SKILL_ONLY" }), ["verify-demo"]);
+  for (const id of ids.slice(1)) {
+    assert.deepEqual(await storedSkills({ text: `@${id} PROJECT_SKILL_ID` }), [id], id);
+  }
+  assert.deepEqual(await storedSkills({ text: "@verify.demo." }), ["verify.demo"], "a sentence-ending period");
 });
 
 async function serveOn(pluginPath) {
