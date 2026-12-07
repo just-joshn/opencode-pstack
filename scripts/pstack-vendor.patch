@@ -78,10 +78,10 @@ index 801b01c36067cdfb8bed8bc256bf9307fd7e22b1..1a55bf0afd15c5f8df7e6dbae1a54cdb
 -You are operating as poteto-mode's full agent style. The chat that receives `/poteto-mode` owns the playbook, the todo list, and every Task spawn. You are one of its delegates. Read the `poteto-mode` skill's `SKILL.md` in full before doing any work, including its inline Principles index. Use the absolute path your parent gave you. With no path, before any other work, search `~/.cursor/plugins/` for a file whose path ends in `skills/poteto-mode/SKILL.md`. If more than one file matches, use the copy whose `.cursor-plugin/plugin.json` has the highest `version`. Your skill catalog hides this skill, so a missing catalog entry does not mean pstack is absent. If no such file exists, stop and tell your parent. Navigate to a leaf `principle-*` skill whenever you apply that principle.
 +The parent session owns the playbook, the todo list, and every delegate it launches. Read the worker brief and `poteto-mode/SKILL.md` from the absolute paths in your kickoff before doing any work. Read the inline Principles section in full. If your kickoff has no paths, load `poteto-mode` with the `skill` tool and read `worker.md` from its folder. If you cannot load it, stop and tell your parent. Read the leaf skill for each principle you apply.
 diff --git a/docs/guide/01-setup.md b/docs/guide/01-setup.md
-index c5813550d4e8fa8a844a9dd557307c8f7c0e2891..d87cd3b947f065bcc98e83f1090f1a9c3f91b658 100644
+index c5813550d4e8fa8a844a9dd557307c8f7c0e2891..f4d5c24ffd657c6292c8d36633ce2fdbb8f38a90 100644
 --- a/docs/guide/01-setup.md
 +++ b/docs/guide/01-setup.md
-@@ -1,40 +1,20 @@
+@@ -1,44 +1,24 @@
  # Set up pstack
 
 -In this page you install the plugin, pick which models pstack uses, and run your first task. Setup is one command plus a short conversation.
@@ -119,14 +119,29 @@ index c5813550d4e8fa8a844a9dd557307c8f7c0e2891..d87cd3b947f065bcc98e83f1090f1a9c
 
  ## Accept the verification offers, or don't
 
- At the end of setup, `/setup-pstack` looks for a way to prove app behavior in your project, either a `verify-*` skill or an existing harness. If it finds neither, it offers once to generate one with [`/create-verification-skill`](../../skills/create-verification-skill/SKILL.md).
+-At the end of setup, `/setup-pstack` looks for a way to prove app behavior in your project, either a `verify-*` skill or an existing harness. If it finds neither, it offers once to generate one with [`/create-verification-skill`](../../skills/create-verification-skill/SKILL.md).
++At the end of setup, `@setup-pstack` looks for a way to prove app behavior in your project, either a `verify-*` skill or an existing harness. If it finds neither, it offers once to generate one with [`@create-verification-skill`](../../skills/create-verification-skill/SKILL.md).
 
 -Say yes and it writes `.cursor/skills/verify-<app>/`, a project-local skill that teaches agents to drive your app the way a user does. It proves the skill works once before handing it over. Say no and setup moves on. You can run `/create-verification-skill` yourself any time. [Verify and ship](./06-verify-and-ship.md#create-a-project-verification-skill) covers it in depth.
 +Say yes and it writes `.opencode/skills/verify-<app>/`, a project-local skill that teaches agents to drive your app the way a user does. It proves the skill works once before handing it over. Say no and setup moves on. You can run `@create-verification-skill` yourself any time. [Verify and ship](./06-verify-and-ship.md#create-a-project-verification-skill) covers it in depth.
 
  If you're new to pstack, say yes. An agent that can check its own work keeps going until the check passes. An agent that can't hands every result back to you to check by hand. Of everything in this guide, the verification skill pays off the most.
 
-@@ -53,14 +33,12 @@ pstack spends extra tokens on subagents and review panels. That's the price of t
+-Then setup offers once to generate a formal verification skill with [`/create-formal-verification-skill`](../../skills/create-formal-verification-skill/SKILL.md), unless the project already has one. Tests check the cases someone thought to write. A formal verification skill checks one key property of your code, such as "a job never runs twice at once", in every case within a stated scope. Say yes when your code has concurrency, retries, a state machine, or a parser, where a bug is costly and tests rarely reach the case that breaks. Otherwise say no, and run it later if that changes. [Verify and ship](./06-verify-and-ship.md#prove-a-property-with-a-formal-verification-skill) covers it.
++Then setup offers once to generate a formal verification skill with [`@create-formal-verification-skill`](../../skills/create-formal-verification-skill/SKILL.md), unless the project already has one. Tests check the cases someone thought to write. A formal verification skill checks one key property of your code, such as "a job never runs twice at once", in every case within a stated scope. Say yes when your code has concurrency, retries, a state machine, or a parser, where a bug is costly and tests rarely reach the case that breaks. Otherwise say no, and run it later if that changes. [Verify and ship](./06-verify-and-ship.md#prove-a-property-with-a-formal-verification-skill) covers it.
+
+ After setup, start a new chat. The model rule applies to new sessions.
+
+@@ -46,21 +26,19 @@ After setup, start a new chat. The model rule applies to new sessions.
+
+ pstack spends extra tokens on subagents and review panels. That's the price of the rigor. To spend fewer:
+
+-- Rerun `/setup-pstack` and pick a smaller reasoning budget or cheaper models. A strong model in the main chat with cheaper, faster models in the code roles is a good split.
++- Rerun `@setup-pstack` and pick a smaller reasoning budget or cheaper models. A strong model in the main chat with cheaper, faster models in the code roles is a good split.
+ - Set a role to `auto` or `inherit-parent` so it runs on the chat's own model.
+ - Shorten a panel list. Each entry runs one subagent.
+-- Save `/poteto-mode` for work that needs rigor. A small, obvious edit doesn't.
++- Save `@poteto-mode` for work that needs rigor. A small, obvious edit doesn't.
 
  ## Run your first task
 
