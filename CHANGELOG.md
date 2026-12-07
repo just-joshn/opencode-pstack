@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Ship pstack's OpenCode tree, mirrored by `scripts/sync-pstack-tree.mjs`. The script applies ten adapter edits, each tied to the OpenCode 2.4.5 behavior it corrects.
+- Build the vendored skills and guide from a pinned public upstream revision and an OpenCode patch. `scripts/sync-pstack-tree.mjs` verifies or exports the snapshot without editing the checkout.
 - A subagent gets a `model` only from a role you confirmed in `@setup-pstack`. Otherwise it runs on the session model.
 - Worker worktrees are created at the base ref before the worker starts. The adapter finds the current session by `OPENCODE_SESSION_ID` and maps `/loop`, Custom Mode, `/visualize`, `/create-skill`, and the Cursor Team Kit commands.
 - `statechart` and `watch-pr` run from a read-only npm install. The tarball excludes nested `node_modules` directories.

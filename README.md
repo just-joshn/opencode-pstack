@@ -66,7 +66,29 @@ See the [changelog](./CHANGELOG.md).
 
 Run `npm ci` and `npm test`. The tests check the docs and install a packed tarball in a clean OpenCode server. The install test attaches a skill and dispatches a native subagent with a scripted local model. The release workflow tests the archive it will publish.
 
-To refresh pstack, get a copy of pstack's OpenCode tree (`harness/pstack/opencode` in [cursor/plugins](https://github.com/cursor/plugins) once it lands there). Run `node scripts/sync-pstack-tree.mjs /path/to/tree --check` to list the differences, then `--write` to apply them. The script mirrors `skills/`, `agents/`, `docs/guide/`, the adapter, `plugin.json`, and `LICENSE`, deletes files the tree dropped, and applies this repo's adapter edits. Each edit must match exactly once, so the script stops when the upstream adapter changes under it. Review the diff and run `npm test`.
+## Refresh the vendor snapshot
+
+The vendored skills and guide are based on [cursor/plugins at `dc596cc`](https://github.com/cursor/plugins/tree/dc596cc050ee187d0a3d67360e764e4c8238f543). The script uses that revision's generated Claude Code tree as its input and applies [`scripts/pstack-overlay.patch`](./scripts/pstack-overlay.patch) to reproduce the OpenCode copy. The adapter, agent profiles, package metadata, and license stay in this repo.
+
+```sh
+node scripts/sync-pstack-tree.mjs --check
+snapshot=$(node scripts/sync-pstack-tree.mjs)
+```
+
+`--check` compares the generated snapshot with committed `HEAD`. Without `--check`, the command prints the path to a new temporary directory containing `skills/` and `docs/guide/`. It does not update your checkout.
+
+To try a newer upstream revision, pass `--ref <commit>`. To use a local upstream clone instead of fetching from GitHub, pass `--source <checkout>`. Review the exported files before copying changes back. If the patch no longer applies, resolve the differences against the new upstream revision before updating the pin.
+
+After committing changes to the vendored files, rebuild the patch. Write it to a temporary file first so a failed fetch cannot truncate the existing patch.
+
+```sh
+patch=$(mktemp)
+if node scripts/sync-pstack-tree.mjs --make-patch > "$patch"; then
+	cp "$patch" scripts/pstack-overlay.patch
+	rm "$patch"
+	node scripts/sync-pstack-tree.mjs --check
+fi
+```
 
 ## License
 

@@ -1,0 +1,501 @@
+diff --git a/docs/guide/01-setup.md b/docs/guide/01-setup.md
+index c5813550d4e8fa8a844a9dd557307c8f7c0e2891..3e34ad884f5ff5ee591d9fa6af49e3052ef7236e 100644
+--- a/docs/guide/01-setup.md
++++ b/docs/guide/01-setup.md
+@@ -1,32 +1,24 @@
+ # Set up pstack
+ 
+-In this page you install the plugin, pick which models pstack uses, and run your first task. Setup is one command plus a short conversation.
++Install pstack in OpenCode, pick the models it uses, and run your first task. For other pages in this guide, use `@skill-name` when a Cursor example names a registered skill with `/skill-name`.
+ 
+ ## Install the plugin
+ 
+-In a Cursor chat, run:
+-
+-```text
+-/add-plugin pstack
+-```
+-
+-Cursor confirms the plugin is installed.
+-
+-In Claude Code, run `/plugin marketplace add cursor/plugins`, then `/plugin install pstack@cursor-plugins`. Claude Code prefixes plugin commands, so each command in this guide takes a `pstack:` prefix there, such as `/pstack:setup-pstack`, which writes its model rule to `~/.claude/rules/pstack-models.md`. The [Claude Code adapter](../harness/claude-code.md) covers the other differences.
++Follow the [OpenCode install steps](../../README.md#install). Keep the [OpenCode adapter](../harness/opencode.md) with the skills.
+ 
+ ## Pick your models
+ 
+ Run:
+ 
+ ```text
+-/setup-pstack
++@setup-pstack
+ ```
+ 
+-[`/setup-pstack`](../../skills/setup-pstack/SKILL.md) detects the models you have access to, asks for a reasoning budget, shows you each role (code delegates, judgment, the review panels), and asks what you want. Answer the questions. It writes `~/.cursor/rules/pstack-models.mdc`, a small rule every pstack skill reads.
++[`@setup-pstack`](../../skills/setup-pstack/SKILL.md) checks your OpenCode catalog, asks for a reasoning budget, and shows you each role. After you confirm, it writes `~/.config/opencode/rules/pstack-models.md` and registers it as an instruction. If your OpenCode config lives elsewhere, it uses that directory.
+ 
+-The defaults are the same as the `large` budget. Code, prose, and judgment run on Opus 5.5 at `xhigh` reasoning, and the review panels and swarm workers run at `high`. No role runs above `xhigh`. Outside a review panel, Fable 5.2 runs only when you name it for a task or after two Opus 5.5 runs of the same brief fail their check. `medium` lowers each role one level and `small` lowers it two, and both spend fewer tokens.
++The `large` budget keeps the upstream reasoning targets. `medium` lowers the targets one level and `small` lowers them two. Choose a catalog model when an upstream target is unavailable.
+ 
+-You only override what you care about. A role with no line in the rule keeps the skill's default. To restore a default, delete that role's line. A rerun of `/setup-pstack` keeps any role whose model differs from the default. When a default changes, a rule written before the change still pins the old default until you run `/setup-pstack` again. That run replaces the old defaults it recognizes, tells you which, and keeps your other choices. To drop a pin it does not recognize, delete that role's line or the file first.
++You only override what you care about. Without a confirmed choice for a role, OpenCode uses the configured agent model or the parent session's model. Rerun `@setup-pstack` to review new defaults or change a choice.
+ 
+ You might be wondering what happens if you use Auto. Set a role to `inherit-parent` or `auto` and pstack omits the subagent `model` field, so the subagent inherits your parent chat model. Both values mean the same thing, and neither is a model slug. For a panel role the value is a list, and one subagent runs per entry, so the list length sets the panel size. Setup also configures `swarm workers`, the default model for every `/swarm` worker unless a race names a model for each arm.
+ 
+@@ -34,7 +26,7 @@ You might be wondering what happens if you use Auto. Set a role to `inherit-pare
+ 
+ At the end of setup, `/setup-pstack` looks for a way to prove app behavior in your project, either a `verify-*` skill or an existing harness. If it finds neither, it offers once to generate one with [`/create-verification-skill`](../../skills/create-verification-skill/SKILL.md).
+ 
+-Say yes and it writes `.cursor/skills/verify-<app>/`, a project-local skill that teaches agents to drive your app the way a user does. It proves the skill works once before handing it over. Say no and setup moves on. You can run `/create-verification-skill` yourself any time. [Verify and ship](./06-verify-and-ship.md#create-a-project-verification-skill) covers it in depth.
++Say yes and it writes `.opencode/skills/verify-<app>/`, a project-local skill that teaches agents to drive your app the way a user does. It proves the skill works once before handing it over. Say no and setup moves on. You can run `@create-verification-skill` yourself any time. [Verify and ship](./06-verify-and-ship.md#create-a-project-verification-skill) covers it in depth.
+ 
+ If you're new to pstack, say yes. An agent that can check its own work keeps going until the check passes. An agent that can't hands every result back to you to check by hand. Of everything in this guide, the verification skill pays off the most.
+ 
+@@ -56,11 +48,11 @@ pstack spends extra tokens on subagents and review panels. That's the price of t
+ Pick something real but small, and describe it the way you'd describe it to a colleague:
+ 
+ ```text
+-/poteto-mode add a --json flag to this command. text output stays byte-identical. verify both.
++@poteto-mode add a --json flag to this command. text output stays byte-identical. verify both.
+ ```
+ 
+ Watch the todo list. Its first items are the matched playbook's steps copied in, the Feature playbook for this prompt.
+ 
+-From here you can type normal follow-ups. To keep `/poteto-mode` on for the whole chat, pick it from the `/` menu with Option+Enter (Mac) or Alt+Enter (Windows) instead of Enter. That makes it a [Custom Mode](https://cursor.com/docs/skills#using-a-skill-as-a-custom-mode), which stays in context on every turn until you exit it. Custom Modes are available in the Agents Window and the CLI. Plain Enter attaches the skill to one message, and it fades as the chat moves on.
++Type normal follow-ups while the task continues. Attach `@poteto-mode` again for a new task.
+ 
+ Next: [Route work through `/poteto-mode`](./02-poteto-mode.md).
+diff --git a/docs/guide/02-poteto-mode.md b/docs/guide/02-poteto-mode.md
+index 665f935ca675f29dcec6afef5d88dd7c59599caa..25bbfbe0ab2b59679ee6971d2a19a0e0e64be0b7 100644
+--- a/docs/guide/02-poteto-mode.md
++++ b/docs/guide/02-poteto-mode.md
+@@ -98,7 +98,7 @@ continue
+ keep going until done
+ ```
+ 
+-Short works because the playbook holds the structure, and a Custom Mode keeps `/poteto-mode` in context on every turn. [Set up pstack](./01-setup.md#run-your-first-task) shows how to start one. Your words carry the intent, and the skill carries the rigor.
++Short follow-ups work while the conversation holds the goal and playbook. Attach `@poteto-mode` for a new task. [Set up pstack](./01-setup.md#run-your-first-task) shows the OpenCode invocation.
+ 
+ ## Switch tasks with "new task"
+ 
+diff --git a/skills/architect/SKILL.md b/skills/architect/SKILL.md
+index 338d2fc8af352cbbfb00433df5d177c7871db04a..779501335706cd1e4a256c9e03077558b5dc8c03 100644
+--- a/skills/architect/SKILL.md
++++ b/skills/architect/SKILL.md
+@@ -6,7 +6,7 @@ disable-model-invocation: true
+ 
+ # Architect
+ 
+-In Claude Code, read [the Claude Code adapter](../../docs/harness/claude-code.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Claude Code.
++In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
+ 
+ Before writing code, trace every system the change touches, then sketch two different shapes for it (types, signatures, module boundaries) and pick the one where each piece of state has one owner, each task has one way to do it, and callers need to know least. Redesign instead of patching if workarounds repeat.
+ 
+diff --git a/skills/arena/SKILL.md b/skills/arena/SKILL.md
+index 17d19f7e529601b9b8bef6e53f0cda3dd01c7c33..499cd5c1e883a01164d9cad4bc0463d90622e523 100644
+--- a/skills/arena/SKILL.md
++++ b/skills/arena/SKILL.md
+@@ -6,7 +6,7 @@ disable-model-invocation: true
+ 
+ # Arena
+ 
+-In Claude Code, read [the Claude Code adapter](../../docs/harness/claude-code.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Claude Code.
++In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
+ 
+ Open a todolist with one entry per phase (Frame, Fan out, Cross-judge, Pick, Graft, Verify) before launching anything.
+ 
+diff --git a/skills/automate-me/SKILL.md b/skills/automate-me/SKILL.md
+index 6ec2bc9e0fb50759b18a3827709aa462b9e5b37c..a9d7a9da5053c6b8db997cd38c154d61331f5917 100644
+--- a/skills/automate-me/SKILL.md
++++ b/skills/automate-me/SKILL.md
+@@ -6,7 +6,7 @@ disable-model-invocation: true
+ 
+ # Automate me
+ 
+-In Claude Code, read [the Claude Code adapter](../../docs/harness/claude-code.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Claude Code.
++In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
+ 
+ A guided flow for turning the user's working conventions into a skill agents will follow. The output is one `-mode` skill tailored to them (e.g. `jay-mode`, `priya-mode`).
+ 
+diff --git a/skills/create-formal-verification-skill/SKILL.md b/skills/create-formal-verification-skill/SKILL.md
+index fbee46392b849f790085c0f2cf3924278a0477bc..c2dbc4c1dff127a7c957873dc4d68b62cba8bf2b 100644
+--- a/skills/create-formal-verification-skill/SKILL.md
++++ b/skills/create-formal-verification-skill/SKILL.md
+@@ -6,7 +6,7 @@ disable-model-invocation: true
+ 
+ # Create a formal verification skill
+ 
+-In Claude Code, read [the Claude Code adapter](../../docs/harness/claude-code.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Claude Code.
++In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
+ 
+ A test checks the cases that someone thought to write. Formal verification checks every case in a stated scope: every order of steps in a model, every input up to a bound, or every input. This skill finds the part of the repo where that matters most, verifies one property of it, and leaves a project-local skill that lets the next agent check a change against that property. Write that skill for an agent who reads it cold, mid-change, and has never seen your work. The user must be able to trust the result and act on it without learning the verification language.
+ 
+diff --git a/skills/create-verification-skill/SKILL.md b/skills/create-verification-skill/SKILL.md
+index 553e53efb3fdbe813e9b39c8c5fe29a3a681b69a..74a6a968042413328fe7348f023c8792d5e01fb3 100644
+--- a/skills/create-verification-skill/SKILL.md
++++ b/skills/create-verification-skill/SKILL.md
+@@ -6,7 +6,7 @@ disable-model-invocation: true
+ 
+ # Create a verification skill
+ 
+-In Claude Code, read [the Claude Code adapter](../../docs/harness/claude-code.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Claude Code.
++In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
+ 
+ Every serious project needs a scripted way to drive the real app and prove behavior: launch it, exercise a feature the way a user would, and capture evidence. This skill generates that as a project-local skill (`.cursor/skills/verify-<app>/`) tailored to the repo. You write the generator's output for the next agent, not for a human: it will be read cold, mid-task, by an agent that has never seen the app.
+ 
+diff --git a/skills/figure-it-out/SKILL.md b/skills/figure-it-out/SKILL.md
+index a18126c630cfcf2be94a0002bcfb16532d103e91..b9fc0a7dc070bd7606c5a5ec1786be5913ea6952 100644
+--- a/skills/figure-it-out/SKILL.md
++++ b/skills/figure-it-out/SKILL.md
+@@ -6,7 +6,7 @@ disable-model-invocation: true
+ 
+ # Figure it out
+ 
+-In Claude Code, read [the Claude Code adapter](../../docs/harness/claude-code.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Claude Code.
++In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
+ 
+ When the task matches no playbook, design one. The deliverable before any code is the workflow itself: a sequence of phases that scales rigor to the task, runs the scientific method, and leaves a decision trail a human can audit after stepping away.
+ 
+diff --git a/skills/how/SKILL.md b/skills/how/SKILL.md
+index d7458ef5d6ad940dba66c3a63900d9f88cca9696..4dc58ab372e756597ef3403b8a68d31bdae01956 100644
+--- a/skills/how/SKILL.md
++++ b/skills/how/SKILL.md
+@@ -6,7 +6,7 @@ disable-model-invocation: true
+ 
+ # How
+ 
+-In Claude Code, read [the Claude Code adapter](../../docs/harness/claude-code.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Claude Code.
++In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
+ 
+ Explore the codebase to answer "how does X work?" questions.
+ 
+diff --git a/skills/interrogate/SKILL.md b/skills/interrogate/SKILL.md
+index 3e70013b0a2374561b5f51c1d175a8f0bace7a04..5370aaf18c2b86d7284507d9256f019b7ccc56f0 100644
+--- a/skills/interrogate/SKILL.md
++++ b/skills/interrogate/SKILL.md
+@@ -6,7 +6,7 @@ disable-model-invocation: true
+ 
+ # Interrogate
+ 
+-In Claude Code, read [the Claude Code adapter](../../docs/harness/claude-code.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Claude Code.
++In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
+ 
+ Adversaries try to break a change or a design. A finding survives only when a run proves it. Report the findings. Do not apply fixes.
+ 
+diff --git a/skills/maintain-formal-verification-skill/SKILL.md b/skills/maintain-formal-verification-skill/SKILL.md
+index d56ef9ce9951b118f59db13e0baa0d33083e02b8..f4cd4c7390dfcb8293a7477c1c004182477c42d2 100644
+--- a/skills/maintain-formal-verification-skill/SKILL.md
++++ b/skills/maintain-formal-verification-skill/SKILL.md
+@@ -6,7 +6,7 @@ disable-model-invocation: true
+ 
+ # Maintain a formal verification skill
+ 
+-In Claude Code, read [the Claude Code adapter](../../docs/harness/claude-code.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Claude Code.
++In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
+ 
+ A formal check proves a property of what it describes. When the code changes and the verification does not, the check can keep passing while it describes code that no longer exists. That pass is the dangerous case, because it looks like a proof. This skill is the upkeep loop for a verify skill that `/create-formal-verification-skill` generated, or for any project-local skill that runs a model checker, prover, or code-level verifier against named code. The project-local skill handles a change that an agent makes while it uses that skill. This skill handles the changes that skipped it: merges, edits made without the skill, and drift that builds up across many commits.
+ 
+diff --git a/skills/maintain-verification-skill/SKILL.md b/skills/maintain-verification-skill/SKILL.md
+index efc2ffcf9000e14e4d1d5f92477e95fe72b499e5..83aec9f174d2165cbb94a7a2726ef0ed6d099893 100644
+--- a/skills/maintain-verification-skill/SKILL.md
++++ b/skills/maintain-verification-skill/SKILL.md
+@@ -6,7 +6,7 @@ disable-model-invocation: true
+ 
+ # Maintain a verification skill
+ 
+-In Claude Code, read [the Claude Code adapter](../../docs/harness/claude-code.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Claude Code.
++In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
+ 
+ A feature map rots the moment the app changes. This skill is the upkeep loop for a skill generated by `/create-verification-skill` (or any project-local verification skill with a feature map). The unit of rigor is the feature, not every sentence: cover every feature file from source and exercise every feature live, without terminalising every bullet.
+ 
+diff --git a/skills/make-bot-ui/SKILL.md b/skills/make-bot-ui/SKILL.md
+index 7f05b0504297fd22dba9cd9f79edc352ed79987e..f4d79ba8238ddfdec9d76b15a82b3f1df7106fb6 100644
+--- a/skills/make-bot-ui/SKILL.md
++++ b/skills/make-bot-ui/SKILL.md
+@@ -8,7 +8,7 @@ disable-model-invocation: true
+ ---
+ # How to make a bot UI
+ 
+-In Claude Code, read [the Claude Code adapter](../../docs/harness/claude-code.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Claude Code.
++In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
+ 
+ Build a page the user clicks. A server on this computer POSTs JSON to a webhook routine. The bot wakes with that JSON. Keep the sender key on the server. Do not put the sender key in the browser, in chat, or in this skill.
+ 
+diff --git a/skills/no-comments/SKILL.md b/skills/no-comments/SKILL.md
+index 25196e15a14ae3c83264eeec5bdb153b7a89829b..3497c8a02f8aeb7cba324f3d207e9dcabea09102 100644
+--- a/skills/no-comments/SKILL.md
++++ b/skills/no-comments/SKILL.md
+@@ -6,7 +6,7 @@ disable-model-invocation: true
+ 
+ # No comments
+ 
+-In Claude Code, read [the Claude Code adapter](../../docs/harness/claude-code.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Claude Code.
++In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
+ 
+ Spawn Comment Sicko. Act on accepted findings.
+ 
+diff --git a/skills/no-prose/SKILL.md b/skills/no-prose/SKILL.md
+index 15af317b4fc2cd368b536dd6793dcb815396505f..d0254f5f290f8811caa888c9b52140ab392cbf85 100644
+--- a/skills/no-prose/SKILL.md
++++ b/skills/no-prose/SKILL.md
+@@ -6,7 +6,7 @@ disable-model-invocation: true
+ 
+ # No prose
+ 
+-In Claude Code, read [the Claude Code adapter](../../docs/harness/claude-code.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Claude Code.
++In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
+ 
+ Audit unstructured agent-facing text in scope, replace enforceable rules with executable code, types, lints, or tests, and keep only prose that proves its value under blinded ablation.
+ 
+diff --git a/skills/poteto-help/SKILL.md b/skills/poteto-help/SKILL.md
+index e6bd086a25f95518f721d5d90f760414f73df773..48500714cc3d78a6692c937f835abbedec3db9d8 100644
+--- a/skills/poteto-help/SKILL.md
++++ b/skills/poteto-help/SKILL.md
+@@ -6,7 +6,7 @@ disable-model-invocation: true
+ 
+ # Poteto help
+ 
+-In Claude Code, read [the Claude Code adapter](../../docs/harness/claude-code.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Claude Code.
++In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
+ 
+ Answer the user's question about pstack, hand them a prompt they can send, and link the file the answer came from. For a help question, don't start the work. The user asked how, and a pstack run spends real tokens, so let them send the prompt.
+ 
+@@ -45,7 +45,9 @@ Installing changes nothing until the user invokes a skill. Only `/setup-pstack`
+ 
+ If cost is the worry, say where the tokens go and how to spend fewer. pstack spends extra tokens on subagents and review panels. Rerun `/setup-pstack` and pick a smaller budget or cheaper models. A role set to `auto` or `inherit-parent` runs on the chat's model, which saves tokens when the chat runs on Auto or a cheaper model. A shorter panel list runs fewer subagents, one for each entry. Save `/poteto-mode` for work that needs rigor.
+ 
+-pstack is built for Cursor, and it also installs in Claude Code with `/plugin marketplace add cursor/plugins`, then `/plugin install pstack@cursor-plugins`. There, each command takes a `pstack:` prefix, such as `/pstack:poteto-mode`. The [Claude Code adapter](../../docs/harness/claude-code.md) maps the Cursor names, and a step that needs a Cursor-only feature, such as Bugbot or Automations, is skipped with a one-line note.
++pstack is built for Cursor, and it also installs in Claude Code with `/plugin marketplace add cursor/plugins`, then `/plugin install pstack@cursor-plugins`. There, each command takes a `pstack:` prefix, such as `/pstack:poteto-mode`. The [Claude Code adapter](https://github.com/cursor/plugins/blob/main/pstack/docs/harness/claude-code.md) maps the Cursor names, and a step that needs a Cursor-only feature, such as Bugbot or Automations, is skipped with a one-line note.
++
++pstack also runs in OpenCode, with the install steps in the [README](../../README.md#install). There, the user types a skill as `@<name>`, such as `@poteto-mode`. The [OpenCode adapter](../../docs/harness/opencode.md) maps the Cursor names, and skips Cursor-only steps the same way.
+ 
+ Other tools can read the skills, because they use the Agent Skills format. But most workflow skills, including `/poteto-mode`, `/how`, and `/teach`, spawn Cursor subagents, some with per-role models, and Custom Modes and `/loop` are Cursor features, so those parts may not work there.
+ 
+diff --git a/skills/poteto-mode/SKILL.md b/skills/poteto-mode/SKILL.md
+index 94e889568a91ef0c1bef9ea36c4b1e8fc0250b14..bd5a487314b0f2498a7105c7052a1d0eda997f14 100644
+--- a/skills/poteto-mode/SKILL.md
++++ b/skills/poteto-mode/SKILL.md
+@@ -8,7 +8,7 @@ color: yellow
+ 
+ # Poteto mode
+ 
+-In Claude Code, read [the Claude Code adapter](../../docs/harness/claude-code.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Claude Code.
++In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
+ 
+ Bundled skills live at `../<name>/SKILL.md` from this file, so put this file's absolute path in every `poteto-agent` prompt.
+ 
+diff --git a/skills/poteto-mode/scripts/bootstrap.ts b/skills/poteto-mode/scripts/bootstrap.ts
+index d9c63e2007449a80000abe75ecaf7f2a0bd5826b..3f42fb53eaa6d665eef43aed16a2adc870ca1045 100644
+--- a/skills/poteto-mode/scripts/bootstrap.ts
++++ b/skills/poteto-mode/scripts/bootstrap.ts
+@@ -1,6 +1,6 @@
+ import { createHash } from "node:crypto";
+ import { existsSync, readFileSync, writeFileSync } from "node:fs";
+-import { join } from "node:path";
++import { join, sep } from "node:path";
+ 
+ const scriptsDirectory = import.meta.dir;
+ const nodeModulesDirectory = join(scriptsDirectory, "node_modules");
+@@ -23,6 +23,7 @@ function currentInstallKey(): string {
+ }
+ 
+ export function ensureDependenciesInstalled(): void {
++  if (scriptsDirectory.split(sep).includes("node_modules")) return;
+   const installKey = currentInstallKey();
+   if (
+     existsSync(commanderPackagePath) &&
+diff --git a/skills/principle-type-system-discipline/SKILL.md b/skills/principle-type-system-discipline/SKILL.md
+index 0a04cf83e8499d583296c50a51bc838f69461e37..e1ece8c9421b8776b290f23881e6b2b81db99021 100644
+--- a/skills/principle-type-system-discipline/SKILL.md
++++ b/skills/principle-type-system-discipline/SKILL.md
+@@ -6,7 +6,7 @@ disable-model-invocation: true
+ 
+ # Type System Discipline
+ 
+-In Claude Code, read [the Claude Code adapter](../../docs/harness/claude-code.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Claude Code.
++In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
+ 
+ Make the compiler reject impossible states, mismatched primitives, and unhandled variants.
+ 
+diff --git a/skills/recall/SKILL.md b/skills/recall/SKILL.md
+index 960a04784fc4c433391f3b9490129bec2847dd77..fe7f731a5b293915de28be821b306a74db2f4556 100644
+--- a/skills/recall/SKILL.md
++++ b/skills/recall/SKILL.md
+@@ -6,7 +6,7 @@ disable-model-invocation: true
+ 
+ # Recall
+ 
+-In Claude Code, read [the Claude Code adapter](../../docs/harness/claude-code.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Claude Code.
++In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
+ 
+ **Before you start or resume work, you rebuild the user's recent working context and hand back a tight capsule of where things stand now and what to do next.**
+ 
+diff --git a/skills/reflect/SKILL.md b/skills/reflect/SKILL.md
+index a2f1b1ace7f32928a99321829cc1d2e5ebde0f01..f6a95aa6c5a2bbf40cd40ec100b3814011ed3b26 100644
+--- a/skills/reflect/SKILL.md
++++ b/skills/reflect/SKILL.md
+@@ -6,7 +6,7 @@ disable-model-invocation: true
+ 
+ # Reflect
+ 
+-In Claude Code, read [the Claude Code adapter](../../docs/harness/claude-code.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Claude Code.
++In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
+ 
+ Mine this conversation for durable learnings and route each to an edit on an existing skill.
+ 
+diff --git a/skills/setup-pstack/SKILL.md b/skills/setup-pstack/SKILL.md
+index bace8014f1c1a4e21d97408337095a27bf96255a..1aca6885de7b4870409d8b7682afd7b0d7dd88ec 100644
+--- a/skills/setup-pstack/SKILL.md
++++ b/skills/setup-pstack/SKILL.md
+@@ -5,7 +5,7 @@ description: Configure which models pstack uses per role and at what reasoning b
+ 
+ # Setup pstack
+ 
+-In Claude Code, read [the Claude Code adapter](../../docs/harness/claude-code.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Claude Code.
++Read the [OpenCode setup substitutions](../../docs/harness/opencode.md#setup-pstack) before following this skill. They take precedence over the Cursor paths, model syntax, and tool names below.
+ 
+ Write `~/.cursor/rules/pstack-models.mdc`, an always-applied rule that sets pstack's model per role.
+ 
+diff --git a/skills/show-me-your-work/SKILL.md b/skills/show-me-your-work/SKILL.md
+index 387fe5719094db373532fc2328c4e64f7900d7e1..11032da562542726cff3747832d91f910215a231 100644
+--- a/skills/show-me-your-work/SKILL.md
++++ b/skills/show-me-your-work/SKILL.md
+@@ -6,7 +6,7 @@ disable-model-invocation: true
+ 
+ # Show me your work
+ 
+-In Claude Code, read [the Claude Code adapter](../../docs/harness/claude-code.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Claude Code.
++In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
+ 
+ Keep one canonical log.
+ 
+diff --git a/skills/statechart/SKILL.md b/skills/statechart/SKILL.md
+index 700c456cc9d63e5dc29dcf25a9f1dfc4f9bccbd3..9f920e77d287baa702429d9885743ad3b7a8465c 100644
+--- a/skills/statechart/SKILL.md
++++ b/skills/statechart/SKILL.md
+@@ -10,7 +10,13 @@ Draw how a TLA+ system moves between states or how a Lean 4 proof works, in the
+ 
+ ## Run
+ 
+-`scripts/statechart` runs `scripts/statechart.ts` with Node 22.18 to 22.x, Node 23.6 or later, Bun 1.1.5 or later, or Deno 2.0 or later. On native Windows, run `node --disable-warning=ExperimentalWarning <skill dir>/scripts/statechart.ts` with Node 22.18 to 22.x, or Node 23.6 or later. The first positional argument picks TLA+ or Lean 4 mode. `--out DIR` must be new or empty in both modes.
++`scripts/statechart` runs `scripts/statechart.ts` with Node 22.18 to 22.x, Node 23.6 or later, Bun 1.1.5 or later, or Deno 2.0 or later. On native Windows, use the same supported Node versions and run:
++
++```text
++node --disable-warning=ExperimentalWarning --require "<skill dir>/scripts/strip-types.cjs" "<skill dir>/scripts/statechart.ts"
++```
++
++The first positional argument picks TLA+ or Lean 4 mode. `--out DIR` must be new or empty in both modes.
+ 
+ ### TLA+ models
+ 
+diff --git a/skills/statechart/scripts/statechart b/skills/statechart/scripts/statechart
+index 7d3aeb8c219bf20aea4cbc321892fca9cbd582f1..dedf4ada2c74edced646c4f85112735f71945849 100755
+--- a/skills/statechart/scripts/statechart
++++ b/skills/statechart/scripts/statechart
+@@ -7,7 +7,12 @@ while [ -L "$self" ]; do
+     *) self=$(dirname "$self")/$link ;;
+   esac
+ done
+-entry=$(dirname "$self")/statechart.ts
++scripts=$(cd "$(dirname "$self")" && pwd -P) || exit 1
++entry=$scripts/statechart.ts
++installed=
++case $scripts in
++  */node_modules/*) installed=1 ;;
++esac
+ version() {
+   command -v "$1" >/dev/null || { echo 0; return; }
+   "$1" --version 2>/dev/null | sed -n '1s/[^0-9]*\([0-9]*\)\.\([0-9]*\)\.\([0-9]*\).*/\1 \2 \3/p' | {
+@@ -17,13 +22,17 @@ version() {
+ }
+ node=$(version node)
+ if [ "$node" -ge 23006000 ] || { [ "$node" -ge 22018000 ] && [ "$node" -lt 23000000 ]; }; then
+-  exec node --disable-warning=ExperimentalWarning "$entry" "$@"
++  set -- "$entry" "$@"
++  if [ "$installed" ]; then set -- --require "$scripts/strip-types.cjs" "$@"; fi
++  exec node --disable-warning=ExperimentalWarning "$@"
+ fi
+ if [ "$(version bun)" -ge 1001005 ]; then
+   exec bun "$entry" "$@"
+ fi
+ if [ "$(version deno)" -ge 2000000 ]; then
+-  exec deno run --quiet --no-prompt --allow-read --allow-write --allow-run --allow-env "$entry" "$@"
++  set -- --allow-read --allow-write --allow-run --allow-env "$entry" "$@"
++  if [ "$installed" ]; then set -- --node-modules-dir=none "$@"; fi
++  exec deno run --quiet --no-prompt "$@"
+ fi
+ echo "statechart needs Node 22.18 to 22.x, Node 23.6 or later, Bun 1.1.5 or later, or Deno 2.0 or later." >&2
+ exit 127
+diff --git a/skills/statechart/scripts/statechart.ts b/skills/statechart/scripts/statechart.ts
+index 7ca45e769b782fb0022feca4935d59d0a9768826..3f6c3b04beb7313b7573a9e04d287f660e5a16b4 100644
+--- a/skills/statechart/scripts/statechart.ts
++++ b/skills/statechart/scripts/statechart.ts
+@@ -154,6 +154,9 @@ try {
+           "--allow-write",
+           "--allow-run",
+           "--allow-env",
++          ...(import.meta.dirname.split(path.sep).includes("node_modules")
++            ? ["--node-modules-dir=none"]
++            : []),
+         ]
+       : process.execArgv;
+     const workerArgs =
+diff --git a/skills/statechart/scripts/strip-types.cjs b/skills/statechart/scripts/strip-types.cjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e20aab46d7b4028bdf22948e01decac9ef5f2c7b
+--- /dev/null
++++ b/skills/statechart/scripts/strip-types.cjs
+@@ -0,0 +1,15 @@
++const { readFileSync } = require("node:fs");
++const { registerHooks, stripTypeScriptTypes } = require("node:module");
++const { pathToFileURL } = require("node:url");
++
++const scripts = new URL(".", pathToFileURL(__filename)).href;
++registerHooks({
++  load(url, context, nextLoad) {
++    if (!url.startsWith(scripts) || !url.endsWith(".ts")) return nextLoad(url, context);
++    return {
++      format: "module",
++      shortCircuit: true,
++      source: stripTypeScriptTypes(readFileSync(new URL(url), "utf8")),
++    };
++  },
++});
+diff --git a/skills/swarm/SKILL.md b/skills/swarm/SKILL.md
+index 0848ef87411d1d1f528e3e7ba8af4c86e1861479..308aa8bed3638b30df5e80709c982d6b89dd8651 100644
+--- a/skills/swarm/SKILL.md
++++ b/skills/swarm/SKILL.md
+@@ -6,7 +6,7 @@ disable-model-invocation: true
+ 
+ # Swarm
+ 
+-In Claude Code, read [the Claude Code adapter](../../docs/harness/claude-code.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Claude Code.
++In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
+ 
+ ## Start
+ 
+diff --git a/skills/teach/SKILL.md b/skills/teach/SKILL.md
+index a7846077d5116f0149b4e6516b473f8b37e95c5e..61ad39441643d7b8dc2e64dfab34152bbbdfb3d2 100644
+--- a/skills/teach/SKILL.md
++++ b/skills/teach/SKILL.md
+@@ -6,7 +6,7 @@ disable-model-invocation: true
+ 
+ # Teach
+ 
+-In Claude Code, read [the Claude Code adapter](../../docs/harness/claude-code.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Claude Code.
++In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
+ 
+ **You explain what a thing is, how it works, and why it's built that way, in one plain account at the person's pace. The goal is that they understand it, not that you change anything.**
+ 
+diff --git a/skills/technical-writing/SKILL.md b/skills/technical-writing/SKILL.md
+index c4079df3e31204299d8ae999508c08dad06d774c..d8236a6a61b446823eaad141ca360b2a853c1c9d 100644
+--- a/skills/technical-writing/SKILL.md
++++ b/skills/technical-writing/SKILL.md
+@@ -6,7 +6,7 @@ disable-model-invocation: true
+ 
+ # Technical writing
+ 
+-In Claude Code, read [the Claude Code adapter](../../docs/harness/claude-code.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Claude Code.
++In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
+ 
+ Write so a tired engineer understands on the first read.
+ 
