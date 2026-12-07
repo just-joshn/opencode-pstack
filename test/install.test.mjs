@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import {
   access,
+  cp,
   mkdir,
   readdir,
   mkdtemp,
@@ -786,6 +787,230 @@ test("a structured file or agent mention takes precedence at the start of the pr
       candidate.tools?.length && hasMessageText(candidate, marker)), marker);
     assert.equal(hasMessageText(request, "## Non-negotiables"), attached, marker);
   }
+});
+
+async function storedSkills(prompt) {
+  model.script = () => ({ text: "Mention probe" });
+  const session = await api("/api/session", { model: { providerID: "scripted", id: "test" } });
+  await api(`/api/session/${session.id}/prompt`, prompt);
+  const user = await until(async () =>
+    (await api(`/api/session/${session.id}/message`)).find(({ type }) => type === "user"), "stored prompt");
+  return (user.skills ?? []).map(({ id }) => id);
+}
+
+test("a skill picked from the autocomplete at the start is stored once", async () => {
+  const picked = { id: "poteto-mode", mention: { start: 0, end: 12, text: "@poteto-mode" } };
+  assert.deepEqual(await storedSkills({ text: "@poteto-mode PICKED_ONCE", skills: [picked] }), ["poteto-mode"]);
+  assert.deepEqual(await storedSkills({ text: "@tdd @poteto-mode PICKED_SECOND", skills: [{ ...picked, mention: { start: 5, end: 17, text: "@poteto-mode" } }] }),
+    ["poteto-mode", "tdd"]);
+});
+
+test("every mention in the leading run attaches and later mentions stay text", async () => {
+  const mention = (start, token) => ({ start, end: start + token.length, text: token });
+  const cases = [
+    ["@tdd @unslop LEADING_RUN", {}, ["tdd", "unslop"]],
+    ["  @tdd\n@unslop\t@poteto-mode LEADING_RUN", {}, ["tdd", "unslop", "poteto-mode"]],
+    ["@tdd @tdd LEADING_REPEAT", {}, ["tdd"]],
+    ["@tdd LEADING_STOP @unslop", {}, ["tdd"]],
+    ["@tdd @nobody @unslop LEADING_UNKNOWN", {}, ["tdd", "unslop"]],
+    ["@tdd, @unslop LEADING_COMMA", {}, ["tdd"]],
+    ["@tdd @unslop LEADING_AGENT", { agents: [{ name: "unslop", mention: mention(5, "@unslop") }] }, ["tdd"]],
+  ];
+  for (const [text, extra, expected] of cases) {
+    assert.deepEqual(await storedSkills({ text, ...extra }), expected, text);
+  }
+});
+
+test("a leading mention ends at punctuation but not at a filename, path or longer id", async () => {
+  const cases = [
+    ["@tdd... MENTION_ELLIPSIS", true],
+    ["@tdd) MENTION_PAREN", true],
+    ['@tdd" MENTION_QUOTE', true],
+    ["@tdd's MENTION_POSSESSIVE", true],
+    ["@tdd.", true],
+    ["@tdd.md MENTION_FILE", false],
+    ["@tdd/foo MENTION_PATH", false],
+    ["@tdd-x MENTION_LONGER", false],
+    ["@tdd_x MENTION_UNDERSCORE", false],
+    ["@tdd@unslop MENTION_CHAINED", false],
+  ];
+  for (const [text, attached] of cases) {
+    assert.deepEqual(await storedSkills({ text }), attached ? ["tdd"] : [], text);
+  }
+});
+
+async function serveOn(pluginPath) {
+  const dir = await mkdtemp(path.join(root, "alt-"));
+  const home = path.join(dir, "home");
+  const altProject = path.join(dir, "project");
+  await Promise.all([mkdir(home, { recursive: true }), mkdir(altProject)]);
+  const config = JSON.parse(await readFile(path.join(project, "opencode.json"), "utf8"));
+  await writeFile(path.join(altProject, "opencode.json"), JSON.stringify({ ...config, plugins: [pluginPath] }));
+  const password = crypto.randomUUID();
+  const child = spawn("opencode", ["serve", "--hostname", "127.0.0.1", "--port", "0"], {
+    cwd: altProject,
+    env: {
+      PATH: process.env.PATH,
+      HOME: home,
+      XDG_CONFIG_HOME: path.join(home, ".config"),
+      XDG_CACHE_HOME: path.join(home, ".cache"),
+      XDG_DATA_HOME: path.join(home, ".data"),
+      XDG_STATE_HOME: path.join(home, ".state"),
+      OPENCODE_PASSWORD: password,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let log = "";
+  const exited = new Promise((resolve) => child.once("close", resolve));
+  child.stdout.on("data", (d) => (log += d));
+  child.stderr.on("data", (d) => (log += d));
+  const url = await until(() => log.match(/listening on (http:\/\/127\.0\.0\.1:\d+)/)?.[1], "alternate server URL");
+  const authorization = `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`;
+  const call = async (route, body) => {
+    const response = await fetch(`${url}${route}`, {
+      headers: { authorization, "content-type": "application/json" },
+      ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }),
+    });
+    const value = await response.json();
+    if (!response.ok) throw new Error(`${route} ${response.status} ${JSON.stringify(value)}`);
+    return value?.data ?? value;
+  };
+  return {
+    api: call,
+    log: () => log,
+    close: async () => { child.kill(); await exited; },
+  };
+}
+
+test("a malformed skill or agent file is skipped with a warning and everything else registers", async () => {
+  const copy = path.join(root, "broken", "node_modules");
+  const broken = path.join(copy, PACKAGE);
+  await mkdir(path.dirname(broken), { recursive: true });
+  await cp(pkgDir, broken, { recursive: true });
+  await cp(path.join(root, "fixture", "node_modules", "yaml"), path.join(copy, "yaml"), { recursive: true });
+  const skill = (id) => path.join(broken, "skills", id, "SKILL.md");
+  await writeFile(skill("deslop"), "No frontmatter here.\n");
+  await writeFile(skill("tdd"), "---\nname: [unclosed\n---\nBody\n");
+  await writeFile(skill("unslop"), "---\ndescription: no name\n---\nBody\n");
+  await writeFile(skill("swarm"), "---\nname: swarm\n---\nBody\n");
+  await writeFile(skill("reframe"), '---\nname: reframe\ndescription: Odd metadata.\nmetadata:\n  opencode/autoinvoke: "yes"\n---\nBody\n');
+  await mkdir(path.join(broken, "skills", "empty-dir"));
+  await writeFile(skill("sharpen"), `\uFEFF${await readFile(skill("sharpen"), "utf8")}`);
+  await writeFile(path.join(broken, "agents", "comment-sicko.md"), "not an agent\n");
+
+  const alt = await serveOn(broken);
+  try {
+    const skills = await until(async () => {
+      const listed = (await alt.api("/api/skill")).map(({ id }) => id);
+      return listed.includes("poteto-mode") && listed;
+    }, "skills registered");
+    const plugin = (await alt.api("/api/plugin")).find(({ id }) => id === "pstack");
+    assert.equal(plugin.state.status, "active", alt.log());
+    for (const id of ["poteto-mode", "setup-pstack", "sharpen", "reframe"]) assert.ok(skills.includes(id), id);
+    for (const id of ["deslop", "tdd", "unslop", "swarm", "empty-dir"]) assert.ok(!skills.includes(id), id);
+    const agents = (await alt.api("/api/agent")).map(({ id }) => id);
+    assert.ok(agents.includes(AGENT));
+    assert.ok(!agents.includes("pstack/comment-sicko"));
+
+    const warnings = alt.log().split("\n").filter((line) => line.includes("[pstack] skipped"));
+    const warned = (file, reason) => assert.ok(
+      warnings.some((line) => line.includes(file) && line.includes(reason)), `${file}: ${reason}\n${alt.log()}`);
+    warned(skill("deslop"), "missing frontmatter");
+    warned(skill("tdd"), "");
+    warned(skill("unslop"), "missing name");
+    warned(skill("swarm"), "missing description");
+    warned(skill("empty-dir"), "ENOENT");
+    warned(path.join(broken, "agents", "comment-sicko.md"), "missing frontmatter");
+    assert.equal(warnings.length, 6, alt.log());
+
+    model.script = () => ({ text: "Broken copy probe" });
+    const session = await alt.api("/api/session", { model: { providerID: "scripted", id: "test" } });
+    await alt.api(`/api/session/${session.id}/prompt`, { text: "@poteto-mode BROKEN_COPY_MENTION" });
+    const user = await until(async () =>
+      (await alt.api(`/api/session/${session.id}/message`)).find(({ type }) => type === "user"), "stored prompt");
+    assert.deepEqual(user.skills.map(({ id }) => id), ["poteto-mode"]);
+  } finally {
+    await alt.close();
+  }
+});
+
+async function toolOutcome(agent, name, input) {
+  const before = model.requests.length;
+  let called = false;
+  model.script = (request) => {
+    if (!request.tools?.length || !hasMessageText(request, "TOOL_OUTCOME")) return { text: "Title" };
+    if (request.messages.some((message) => message.role === "tool")) return { text: "Outcome probe done" };
+    if (called) return { text: "Waiting" };
+    called = true;
+    return { call: { name, input } };
+  };
+  const session = await api("/api/session", { model: { providerID: "scripted", id: "test" }, agent });
+  await api(`/api/session/${session.id}/prompt`, { text: "TOOL_OUTCOME" });
+  return until(async () => {
+    const pending = await api(`/api/session/${session.id}/permission`);
+    if (pending.length) return { pending };
+    const request = model.requests.slice(before).find((candidate) =>
+      candidate.messages.some((message) => message.role === "tool"));
+    return request && { result: text(request.messages.findLast((message) => message.role === "tool").content) };
+  }, `${name} outcome`);
+}
+
+test("the comment reviewer denies secret reads without prompting and keeps ordinary reads open", async () => {
+  const home = path.join(root, "home");
+  const outside = path.join(root, "outside");
+  const files = {
+    [path.join(project, ".env")]: "ENV_SECRET\n",
+    [path.join(project, "app/.env.production")]: "ENV_PROD_SECRET\n",
+    [path.join(project, "app/.envrc")]: "ENVRC_SECRET\n",
+    [path.join(project, "app/.env.example")]: "ENV_EXAMPLE_PUBLIC\n",
+    [path.join(project, "src/notes.txt")]: "PROJECT_PUBLIC\n",
+    [path.join(home, ".ssh/id_rsa")]: "SSH_SECRET\n",
+    [path.join(home, ".local/share/opencode/auth.json")]: "AUTH_SECRET\n",
+    [path.join(outside, "scoped.diff")]: "EXTERNAL_PUBLIC\n",
+  };
+  for (const [file, content] of Object.entries(files)) {
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, content);
+  }
+  const reviewer = "pstack/comment-sicko";
+  const denied = [
+    ["read", { path: path.join(project, ".env") }],
+    ["read", { path: path.join(project, "app/.env.production") }],
+    ["read", { path: path.join(project, "app/.envrc") }],
+    ["read", { path: path.join(home, ".ssh/id_rsa") }],
+    ["grep", { pattern: "SSH_SECRET", path: path.join(home, ".ssh") }],
+    ["glob", { pattern: "*", path: path.join(home, ".ssh") }],
+    ["read", { path: path.join(home, ".local/share/opencode/auth.json") }],
+    ["grep", { pattern: "AUTH_SECRET", path: path.join(home, ".local/share/opencode") }],
+  ];
+  for (const [name, input] of denied) {
+    const outcome = await toolOutcome(reviewer, name, input);
+    assert.ok(outcome.result?.includes("Permission denied"), `${name} ${JSON.stringify(input)}: ${JSON.stringify(outcome)}`);
+    assert.ok(!/_SECRET/.test(outcome.result), outcome.result);
+  }
+  const allowed = [
+    ["read", { path: path.join(project, "app/.env.example") }, "ENV_EXAMPLE_PUBLIC"],
+    ["read", { path: path.join(project, "src/notes.txt") }, "PROJECT_PUBLIC"],
+    ["grep", { pattern: "PROJECT_PUBLIC", path: project }, "src/notes.txt"],
+    ["read", { path: path.join(outside, "scoped.diff") }, "EXTERNAL_PUBLIC"],
+    ["grep", { pattern: "EXTERNAL_PUBLIC", path: outside }, "scoped.diff"],
+  ];
+  for (const [name, input, marker] of allowed) {
+    const outcome = await toolOutcome(reviewer, name, input);
+    assert.ok(outcome.result?.includes(marker), `${name} ${JSON.stringify(input)}: ${JSON.stringify(outcome)}`);
+  }
+});
+
+test("the worker agent cannot ask a question that would block a background run", async () => {
+  model.script = () => ({ text: "Tool list probe" });
+  const before = model.requests.length;
+  const session = await api("/api/session", { model: { providerID: "scripted", id: "test" }, agent: AGENT });
+  await api(`/api/session/${session.id}/prompt`, { text: "QUESTION_TOOL_PROBE" });
+  const request = await until(() => model.requests.slice(before).find((candidate) =>
+    candidate.tools?.length && hasMessageText(candidate, "QUESTION_TOOL_PROBE")), "worker request");
+  const tools = request.tools.map(({ function: tool }) => tool.name);
+  assert.ok(!tools.includes("question"), tools.join());
+  for (const name of ["read", "edit", "write", "shell", "subagent"]) assert.ok(tools.includes(name), name);
 });
 
 test("a registered rule selects a model default and explicit export selects the older session", async () => {
