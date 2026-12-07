@@ -96,6 +96,7 @@ const fingerprint = (variants: readonly RoleVariant[]) =>
 
 export class RoleAgents {
   private variants: readonly RoleVariant[] = [];
+  private reload = Promise.resolve(false);
 
   private readonly ctx: Ctx;
 
@@ -129,11 +130,24 @@ export class RoleAgents {
     });
   }
 
-  async refresh(preloaded?: RoleModelInputs) {
+  refresh(preloaded?: RoleModelInputs) {
+    const reload = this.reload.then(() => this.reloadVariants(preloaded));
+    this.reload = reload.catch(() => false);
+    return reload;
+  }
+
+  private async reloadVariants(preloaded?: RoleModelInputs) {
     const next = await computeVariants(this.ctx, preloaded);
-    if (fingerprint(next) === fingerprint(this.variants)) return false;
+    const previous = this.variants;
+    if (fingerprint(next) === fingerprint(previous)) return false;
+    // OpenCode replays the agent transform during reload.
     this.variants = next;
-    await this.ctx.agent.reload();
+    try {
+      await this.ctx.agent.reload();
+    } catch (error) {
+      this.variants = previous;
+      throw error;
+    }
     return true;
   }
 }

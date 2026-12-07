@@ -106,12 +106,11 @@ async function worktreeHistory(
 async function scopedHistoryDirectory(
   ctx: Ctx,
   caller: Session,
-  directory: string,
   canonicalDirectory: string,
   request: CancellableRequest,
 ) {
   if (canonicalDirectory === (await canonicalPath(caller.location.directory)))
-    return directory;
+    return caller.location.directory;
 
   const { projectID } = caller;
   const findDirectory = async () => {
@@ -236,7 +235,6 @@ export function registerHistoryTool(
         const scopedDirectory = await scopedHistoryDirectory(
           ctx,
           caller,
-          directory,
           canonicalDirectory,
           request,
         );

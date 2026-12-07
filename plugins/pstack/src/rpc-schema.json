@@ -92,7 +92,9 @@
           "workers": { "type": "array", "items": { "type": "object" } },
           "automations": { "type": "array", "items": { "type": "object" } },
           "verdicts": { "type": "array", "items": { "type": "object" } },
-          "collisions": { "type": "object" }
+          "collisions": { "type": "object" },
+          "queued": { "type": "array", "items": { "type": "object" } },
+          "verifierFailures": { "type": "array", "items": { "type": "string" } }
         },
         "required": [
           "mode",

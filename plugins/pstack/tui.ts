@@ -132,7 +132,13 @@ export default Plugin.define({
         const session = context.data.session.get(sessionID);
         if (session === undefined)
           throw new Error(`Session ${sessionID} is not available.`);
-        const location = { directory: session.location.directory };
+        const { directory } = session.location;
+        // OpenCode's public session info omits the workspace.
+        const own = context.location;
+        const location: LocationRef =
+          own?.workspaceID !== undefined && own.directory === directory
+            ? { directory, workspaceID: own.workspaceID }
+            : { directory };
         const status = await context.client
           .rpc(PstackRpc)
           .status({ sessionID }, { location, signal: controller.signal });

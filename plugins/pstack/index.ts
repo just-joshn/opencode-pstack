@@ -130,6 +130,7 @@ async function setup(ctx: Plugin.Context) {
       if (run.status === "stopped") await continuation.cleanStop(run);
       else await continuation.disarm(run, `run ${run.status}`);
     },
+    onRunPaused: (run) => workers.interruptRunning(run),
     onRunChanged: (sessionID) => {
       authorization.forget(sessionID);
     },
@@ -193,6 +194,23 @@ async function setup(ctx: Plugin.Context) {
   ];
   await registerCommands(ctx, commands, existingCommands);
   await registerWebhookServer(ctx);
+  const queuedTasks = async (sessionID: string) =>
+    Promise.all(
+      (await store.getQueued(sessionID)).map(async (task) => {
+        const queued = await store.getRun(task.runID);
+        return {
+          runID: task.runID,
+          ...(task.inboxID === undefined ? {} : { inboxID: task.inboxID }),
+          ...(queued === undefined
+            ? {}
+            : {
+                status: queued.status,
+                ...(queued.goal === undefined ? {} : { goal: queued.goal }),
+                created: queued.created,
+              }),
+        };
+      }),
+    );
   // Collisions are read from the final registries at the caller's location, after every source's transform ran.
   const collisionsAt = async (
     sessionID?: string,
@@ -345,7 +363,7 @@ async function setup(ctx: Plugin.Context) {
       const record = await store.getMode(sessionID);
       const request = { signal };
       const run = await store.runForSession(ctx, sessionID, request);
-      const [runWorkers, automations, verdicts, collisions, hosted] =
+      const [runWorkers, automations, verdicts, collisions, hosted, queued] =
         await Promise.all([
           run ? store.listWorkers(run.id) : [],
           run ? store.listAutomations(run.id) : [],
@@ -354,6 +372,7 @@ async function setup(ctx: Plugin.Context) {
           run?.verify && run.sessionID === sessionID
             ? workers.hostedVerdicts(run, signal)
             : undefined,
+          queuedTasks(sessionID),
         ]);
       const snapshot: unknown = JSON.parse(
         JSON.stringify({
@@ -363,6 +382,8 @@ async function setup(ctx: Plugin.Context) {
           automations,
           verdicts: [...verdicts, ...(hosted?.verdicts ?? [])],
           collisions,
+          queued,
+          verifierFailures: hosted?.failures ?? [],
         }),
       );
       return snapshot;
@@ -411,14 +432,17 @@ async function setup(ctx: Plugin.Context) {
             break;
           case "session.execution.started":
             break;
-          case "session.deleted":
-            await workers.onEvent(event);
+          case "session.deleted": {
+            const { sessionID } = event.data;
             try {
-              await continuation.sessionDeleted(event.data.sessionID);
+              await continuation.sessionDeleted(sessionID, () =>
+                workers.onEvent(event),
+              );
             } finally {
-              authorization.forget(event.data.sessionID);
+              authorization.forget(sessionID);
             }
             continue;
+          }
         }
         await workers.onEvent(event);
       } catch (error) {

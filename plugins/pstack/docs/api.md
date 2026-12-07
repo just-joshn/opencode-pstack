@@ -44,11 +44,11 @@ distinct from the PR author. On a hosted verifier, configure that account on the
 The verdict is recorded before publication. A denied or failed review leaves the new verdict in force and does not
 authorize a merge.
 
-Shipping (remote verification required) and Autopilot-full can request `pstack_run` with `action: "merge"`. The
-request needs the operator's `pstack_merge` approval for that PR and SHA. GitHub receives the verified head as a
-write precondition, and pstack reports the commit after PR readback. The base is checked separately. Origin and
-required merge queues have no supported guarded write. The plugin action is not a restriction on what independent
-forge clients or raw shell commands can do; enforce repository rules and use credentials without protection bypass.
+Shipping (remote verification required) and Autopilot-full use `pstack_run` with `action: "merge-ready"` on GitHub.
+It reads the pinned head, base, and published independent review, then reports those refs for operator handoff.
+Readiness describes what GitHub returned during that check. Recheck both refs before landing. `action: "merge"` refuses
+direct merges because GitHub cannot enforce the verified base SHA on the write. The plugin does not approve or enqueue
+a merge. Origin has no equivalent readiness action; report the available verification evidence to the operator.
 
 For provisioned workers, `hosts[].url` accepts an HTTP or HTTPS endpoint. The plugin skips entries with credentials, queries, or fragments in the URL and reports their position in the OpenCode log. Put credentials in `hosts[].headers`; worker records contain the endpoint but never those headers.
 
@@ -59,9 +59,7 @@ Pass the OpenCode location for the session. Use an OpenCode client authenticated
 ```ts
 import { PstackRpc } from "@justjoshn/opencode-pstack/rpc";
 
-const status = await client
-  .rpc(PstackRpc)
-  .status({ sessionID }, { location: { directory } });
+const status = await client.rpc(PstackRpc).status({ sessionID }, { location });
 ```
 
 | Method                                                 | Response                                                                                                                                     |
@@ -72,13 +70,17 @@ const status = await client
 | `controlWorker({ sessionID, runID, action, notice? })` | Attempts a `hold` or `resume` on the hosted worker and its descendants. The response lists failures. An empty list indicates success.        |
 | `verifierReceipt({ sessionID, runID })`                | Reads a hosted verifier receipt from its own host after checking the checkout and transcript. `null` means there is no current receipt.      |
 
+When the session belongs to a workspace, `location` includes its `workspaceID`. `status` also returns `queued` tasks
+that OpenCode has not delivered and `verifierFailures` for hosted verifier receipts that it could not confirm.
+
 The [RPC schema](../src/rpc-schema.json) defines the wire envelope. Nested diagnostic records can gain fields. Invalid inputs, a wrong location, or a hosted session outside the specified run are RPC errors. The OpenCode host owns authentication. Do not give RPC access to untrusted clients.
 
 ## Terminal status
 
 Open `/pstack-status`, `/pstack`, or **Show pstack status** in the command palette. The read-only dialog uses the selected
-session's location. It lists the run, workers, verdicts, automations, and local permission and form requests. Press
-Enter on a row for the full text or `ctrl+r` to refresh.
+session's location. It lists the run, queued tasks, workers, verdicts, automations, and local permission and form
+requests. A `manual` verdict does not satisfy a pinned verification. Approval reads do not cover hosted workers.
+Press Enter on a row for the full text or `ctrl+r` to refresh.
 
 ## Desktop status
 

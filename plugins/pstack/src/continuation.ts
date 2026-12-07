@@ -568,18 +568,26 @@ export class Continuation {
       );
   }
 
-  async sessionDeleted(sessionID: string) {
+  async sessionDeleted(sessionID: string, observe?: () => Promise<void>) {
+    const errors: unknown[] = [];
+    try {
+      await observe?.();
+    } catch (error) {
+      errors.push(error);
+    }
     this.timerTicks.delete(sessionID);
+    const live = (status: RunRecord["status"]) =>
+      OPEN_STATUSES.has(status) || status === "queued";
     const owned = (await this.store.allRuns()).filter(
       (run) => !run.mirrored && run.sessionID === sessionID,
     );
     const results = await Promise.allSettled(
       owned.map(async (run) => {
-        if (!OPEN_STATUSES.has(run.status) && !run.stopCleanupPending)
+        if (!live(run.status) && !run.stopCleanupPending)
           return this.disarm(run, "its session was deleted");
         const stopped = await this.store.updateRun(run.id, (current) => ({
           ...current,
-          ...(OPEN_STATUSES.has(current.status)
+          ...(live(current.status)
             ? { status: "stopped", reason: "its session was deleted" }
             : {}),
           wake: { ...current.wake, idle: false },
@@ -588,7 +596,7 @@ export class Continuation {
         if (stopped) await this.cleanStop(stopped);
       }),
     );
-    const errors = rejectionReasons(results);
+    errors.push(...rejectionReasons(results));
     try {
       await this.store.removeMode(sessionID);
     } catch (error) {

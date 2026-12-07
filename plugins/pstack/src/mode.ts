@@ -53,6 +53,7 @@ export function parseModeArgs(text: string): ModeArgs {
 }
 
 type Prompt = CommandInput["prompt"];
+type ModeRecord = Awaited<ReturnType<RunStore["getMode"]>>;
 
 const hasAttachments = (prompt: Prompt) =>
   [prompt.files, prompt.agents, prompt.skills].some(
@@ -63,6 +64,8 @@ export interface ModeDeps {
   readonly store: RunStore;
   readonly modelsText: () => Promise<string>;
   readonly onRunClosed: (run: RunRecord) => Promise<void>;
+  /** Interrupts the workers of a run that turning the mode off paused. */
+  readonly onRunPaused?: (run: RunRecord) => Promise<readonly string[]>;
   readonly onRunChanged?: (sessionID: string) => void;
 }
 
@@ -122,29 +125,40 @@ export class ModeController {
     );
   }
 
+  private runOf(mode: ModeRecord) {
+    return nonEmptyString(mode?.runID)
+      ? this.deps.store.getRun(mode.runID)
+      : Promise.resolve(undefined);
+  }
+
+  private async retire(previous: RunRecord | undefined) {
+    if (previous?.stopCleanupPending) await this.deps.onRunClosed(previous);
+    if (!previous || !OPEN_STATUSES.has(previous.status)) return;
+    const closed = await this.deps.store.updateRun(previous.id, (run) =>
+      OPEN_STATUSES.has(run.status)
+        ? {
+            ...run,
+            status: "stopped",
+            stopCleanupPending: true,
+            reason: "superseded by a new /poteto-mode run",
+            wake: { ...run.wake, idle: false },
+          }
+        : run,
+    );
+    if (closed?.stopCleanupPending) await this.deps.onRunClosed(closed);
+  }
+
   private async supersede(sessionID: string) {
     const mode = await this.deps.store.getMode(sessionID);
-    if (!nonEmptyString(mode?.runID)) return mode;
-    const previous = await this.deps.store.getRun(mode.runID);
-    if (previous?.stopCleanupPending) await this.deps.onRunClosed(previous);
-    if (!previous || !OPEN_STATUSES.has(previous.status)) return mode;
-    const closed = await this.deps.store.updateRun(previous.id, (run) => ({
-      ...run,
-      status: "stopped",
-      stopCleanupPending: true,
-      reason: "superseded by a new /poteto-mode run",
-      wake: { ...run.wake, idle: false },
-    }));
-    if (closed) await this.deps.onRunClosed(closed);
+    await this.retire(await this.runOf(mode));
     return mode;
   }
 
   private async startRun(input: CommandInput, text: string) {
     const sessionID = input.sessionID;
     const queued = input.delivery === "queue";
-    const mode = queued
-      ? await this.deps.store.getMode(sessionID)
-      : await this.supersede(sessionID);
+    const mode = await this.deps.store.getMode(sessionID);
+    const previous = queued ? undefined : await this.runOf(mode);
     const persistent = mode?.mode === "persistent";
     const run = await this.deps.store.createRun(
       sessionID,
@@ -189,16 +203,15 @@ export class ModeController {
         await this.releaseIdleModelsEntry(sessionID);
       } else if ((await this.deps.store.getMode(sessionID))?.runID === run.id) {
         await this.deps.store.putMode(sessionID, {
-          mode: persistent ? "persistent" : null,
+          mode: mode?.mode ?? null,
+          ...(nonEmptyString(mode?.runID) && { runID: mode.runID }),
         });
-        if (!persistent)
-          await this.ctx.session.instructions.entry.remove({
-            sessionID,
-            key: MODELS_ENTRY,
-          });
+        this.deps.onRunChanged?.(sessionID);
+        await this.releaseIdleModelsEntry(sessionID);
       }
       throw error;
     }
+    if (!queued) await this.retire(previous);
   }
 
   private async dropQueued(
@@ -312,6 +325,7 @@ export class ModeController {
       mode: null,
       ...(run ? { runID: run.id } : {}),
     });
+    const failures: unknown[] = [];
     if (run?.status === "active") {
       const paused = await this.deps.store.updateRun(run.id, (current) =>
         current.status === "active"
@@ -323,7 +337,20 @@ export class ModeController {
             }
           : current,
       );
-      if (paused?.status === "paused") await this.deps.onRunClosed(paused);
+      if (paused?.status === "paused") {
+        const [wake, workers] = await Promise.allSettled([
+          this.deps.onRunClosed(paused),
+          this.deps.onRunPaused?.(paused) ?? [],
+        ]);
+        if (wake.status === "rejected") failures.push(wake.reason);
+        if (workers.status === "rejected") failures.push(workers.reason);
+        else if (workers.value.length > 0)
+          failures.push(
+            new Error(
+              `Could not confirm the stop for these workers:\n${workers.value.join("\n")}`,
+            ),
+          );
+      }
     }
     if (rest !== "" || hasAttachments(input.prompt))
       await this.ctx.session.prompt({
@@ -331,6 +358,12 @@ export class ModeController {
         sessionID,
         delivery: input.delivery,
       });
+    if (failures.length === 1) throw failures[0];
+    if (failures.length > 1)
+      throw new AggregateError(
+        failures,
+        `Turning poteto mode off left cleanup undone for run ${run?.id ?? ""}.`,
+      );
   }
 
   async preparePrompt(event: SessionPrompt) {

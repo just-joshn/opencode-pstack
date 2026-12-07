@@ -656,6 +656,13 @@ interface PstackStatus {
   }[];
   verdicts: { result: string; patch: string; verifier: string }[];
   collisions: { skills: string[]; agents: string[]; commands: string[] };
+  queued: {
+    runID: string;
+    inboxID?: string;
+    status?: string;
+    goal?: string;
+  }[];
+  verifierFailures: string[];
 }
 
 function isPstackStatus(value: unknown): value is PstackStatus {
@@ -666,6 +673,8 @@ function isPstackStatus(value: unknown): value is PstackStatus {
     Array.isArray(value["workers"]) &&
     Array.isArray(value["automations"]) &&
     Array.isArray(value["verdicts"]) &&
+    Array.isArray(value["queued"]) &&
+    Array.isArray(value["verifierFailures"]) &&
     isRecord(value["collisions"])
   );
 }

@@ -241,6 +241,35 @@ await test("refresh publishes variants once, reloads agents, and skips an unchan
   expect(roleAgents.get("poteto-agent-arena-runners-3")?.model).toBeUndefined();
 });
 
+await test("a failed agent reload is retried by the next refresh of the same catalog", async () => {
+  const { ctx: base, reloads } = fakeAgentCtx({});
+  let failures = 1;
+  const ctx: Ctx = {
+    ...base,
+    agent: {
+      ...base.agent,
+      reload: () => {
+        if (failures-- > 0)
+          return Promise.reject(new Error("transient reload"));
+        return base.agent.reload();
+      },
+    },
+  };
+  const roleAgents = new RoleAgents(ctx);
+  const preloaded = { roleFile: emptyRoleFile, models: modelList(MODELS) };
+
+  await expect(roleAgents.refresh(preloaded)).rejects.toThrow(
+    "transient reload",
+  );
+  expect(roleAgents.get("poteto-agent-bug-fix")).toBeUndefined();
+  expect(reloads()).toBe(0);
+
+  expect(await roleAgents.refresh(preloaded)).toBe(true);
+  expect(reloads()).toBe(1);
+  expect(roleAgents.get("poteto-agent-bug-fix")).toBeDefined();
+  expect(await roleAgents.refresh(preloaded)).toBe(false);
+});
+
 await test("refresh without preloaded inputs lists the catalog from the context", async () => {
   await withConfigDirectory({}, async () => {
     const { ctx, reloads } = fakeAgentCtx({});

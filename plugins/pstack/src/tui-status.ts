@@ -88,14 +88,15 @@ function runRows(
   const category = "Run";
   const modeName =
     mode?.["mode"] === null ? undefined : field(mode ?? {}, "mode");
+  const queued = records(status["queued"]).length;
   const rows: StatusRow[] = [
     row(category, 0, {
       title: `Mode: ${modeName ?? "off"}`,
-      ...(mode?.["queued"] === true ? { description: "queued" } : {}),
+      ...(queued > 0 ? { description: `${String(queued)} queued` } : {}),
       detail: lines([
         ["Mode", modeName ?? "off"],
         ["Run", mode === undefined ? undefined : field(mode, "runID")],
-        ["Queued", mode?.["queued"] === true ? "yes" : undefined],
+        ["Queued", queued > 0 ? String(queued) : undefined],
       ]),
     }),
   ];
@@ -210,7 +211,12 @@ function workerRows(status: Record<string, unknown>, now: number) {
   });
 }
 
-function approvalRows(approvals: Approvals) {
+function remoteWorkerCount(status: Record<string, unknown>) {
+  return records(status["workers"]).filter((worker) => isRecord(worker["host"]))
+    .length;
+}
+
+function approvalRows(approvals: Approvals, remote: number) {
   if (!approvals.ok)
     return [
       row("Pending approvals", 0, {
@@ -220,19 +226,53 @@ function approvalRows(approvals: Approvals) {
       }),
     ];
   const category = `Pending approvals (${String(approvals.items.length)})`;
-  return approvals.items.length === 0
-    ? [
-        row(category, 0, {
-          title: "None",
-          detail: "No pending permission or form requests.",
-        }),
-      ]
-    : approvals.items.map((item, index) =>
-        row(category, index, {
-          title: `${item.kind} · ${oneLine(item.title, 44)}`,
-          detail: item.detail,
-        }),
-      );
+  const scope =
+    remote === 0
+      ? []
+      : [
+          row(category, approvals.items.length + 1, {
+            title: "Remote workers not checked",
+            description: `${String(remote)} on other hosts`,
+            detail: `Approvals cover this session and its local workers. The ${String(remote)} remote worker${remote === 1 ? "" : "s"} ask for permission on their own host, so a request there does not show here.`,
+          }),
+        ];
+  return [
+    ...(approvals.items.length === 0
+      ? [
+          row(category, 0, {
+            title: "None",
+            detail: "No pending permission or form requests.",
+          }),
+        ]
+      : approvals.items.map((item, index) =>
+          row(category, index, {
+            title: `${item.kind} · ${oneLine(item.title, 44)}`,
+            detail: item.detail,
+          }),
+        )),
+    ...scope,
+  ];
+}
+
+function queuedRows(status: Record<string, unknown>, now: number) {
+  const tasks = records(status["queued"]);
+  const category = `Queued (${String(tasks.length)})`;
+  return tasks.map((task, index) => {
+    const goal = field(task, "goal");
+    const created = age(now, task["created"]);
+    return row(category, index, {
+      title: `queued · ${field(task, "runID") ?? "task"}`,
+      ...(goal === undefined ? {} : { description: oneLine(goal) }),
+      ...(created === undefined ? {} : { footer: created }),
+      detail: lines([
+        ["Run", field(task, "runID")],
+        ["Status", field(task, "status")],
+        ["Inbox", field(task, "inboxID")],
+        ["Goal", goal],
+        ["Queued", created],
+      ]),
+    });
+  });
 }
 
 function verdictRows(status: Record<string, unknown>, now: number) {
@@ -242,20 +282,52 @@ function verdictRows(status: Record<string, unknown>, now: number) {
     const head = field(verdict, "head");
     const evidence = field(verdict, "evidence");
     const created = age(now, verdict["created"]);
+    const verified = verdict["origin"] === "verifier";
     return row(category, index, {
-      title: joined([field(verdict, "result") ?? "?", head?.slice(0, 7)]),
+      title: joined([
+        field(verdict, "result") ?? "?",
+        head?.slice(0, 7),
+        verified ? undefined : "manual",
+      ]),
       ...(evidence === undefined ? {} : { description: oneLine(evidence) }),
       ...(created === undefined ? {} : { footer: created }),
       detail: lines([
         ["Result", field(verdict, "result")],
         ["Head", head],
         ["Patch", field(verdict, "patch")],
+        ["Check", field(verdict, "check")],
         ["Verifier", field(verdict, "verifier")],
+        [
+          "Origin",
+          verified
+            ? "recorded by the verifier session"
+            : "recorded manually by the run owner",
+        ],
+        [
+          "Gate",
+          verified
+            ? "counts when it matches the pinned head and check"
+            : "does not count toward a pinned verification",
+        ],
         ["Recorded", created],
         ["Evidence", evidence],
       ]),
     });
   });
+}
+
+function verifierFailureRows(status: Record<string, unknown>) {
+  const failures = Array.isArray(status["verifierFailures"])
+    ? status["verifierFailures"].filter(nonEmptyString)
+    : [];
+  const category = `Verifier receipts unavailable (${String(failures.length)})`;
+  return failures.map((failure, index) =>
+    row(category, index, {
+      title: "no current receipt",
+      description: oneLine(failure),
+      detail: `${failure}\nCompletion and merge wait for every hosted verifier on the pinned head to answer. A verifier whose placement is removed no longer blocks.`,
+    }),
+  );
 }
 
 function automationRows(status: Record<string, unknown>) {
@@ -299,14 +371,16 @@ export function statusRows(
       }),
     ];
   const pending = approvals.ok ? approvals.items.length > 0 : true;
-  const attention = pending ? approvalRows(approvals) : [];
+  const approval = approvalRows(approvals, remoteWorkerCount(status));
   return [
     ...runRows(status, now, location),
-    ...attention,
+    ...(pending ? approval : []),
+    ...queuedRows(status, now),
     ...workerRows(status, now),
     ...verdictRows(status, now),
+    ...verifierFailureRows(status),
     ...automationRows(status),
-    ...(pending ? [] : approvalRows(approvals)),
+    ...(pending ? [] : approval),
   ];
 }
 

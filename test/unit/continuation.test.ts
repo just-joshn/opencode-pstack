@@ -386,6 +386,50 @@ await test("a wake that cannot be recorded is deleted, and a failed delete is re
   );
 });
 
+await test("deleting a session stops a queued run that never started and drops its queue", async () => {
+  const { ctx, store, run } = await setup();
+  const queued = await store.createRun("ses_owner", { status: "queued" });
+  await store.putQueued("ses_owner", [
+    { runID: queued.id, inboxID: "inbox_1" },
+  ]);
+  const stopped: string[] = [];
+  const cleanup = new Continuation(ctx, store, (record) => {
+    stopped.push(record.id);
+    return Promise.resolve();
+  });
+
+  await cleanup.sessionDeleted(run.sessionID);
+
+  expect(await store.getRun(queued.id)).toMatchObject({
+    status: "stopped",
+    reason: "its session was deleted",
+  });
+  expect((await store.getRun(queued.id))?.stopCleanupPending).toBeUndefined();
+  expect(stopped.toSorted()).toEqual([queued.id, run.id].toSorted());
+  expect(await store.getQueued("ses_owner")).toEqual([]);
+});
+
+await test("deleting a session still cleans up when the observer fails, and reports that failure", async () => {
+  const { ctx, store, run } = await setup();
+  const stopped: string[] = [];
+  const cleanup = new Continuation(ctx, store, (record) => {
+    stopped.push(record.id);
+    return Promise.resolve();
+  });
+
+  await expect(
+    cleanup.sessionDeleted(run.sessionID, () =>
+      Promise.reject(new Error("observer failed")),
+    ),
+  ).rejects.toMatchObject({
+    errors: [{ message: "observer failed" }],
+  });
+
+  expect(stopped).toEqual([run.id]);
+  expect(await store.getRun(run.id)).toMatchObject({ status: "stopped" });
+  expect(await store.getMode(run.sessionID)).toBeUndefined();
+});
+
 await test("deletion stops the run and its workers even when deleting a wake fails", async () => {
   const { continuation, ctx, store, run } = await setup();
   await continuation.record(run, "aut_a", "heartbeat");

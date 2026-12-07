@@ -53,6 +53,8 @@ interface HarnessOptions {
     { parentID?: string; fork?: { sessionID: string } }
   >;
   readonly promptError?: Error;
+  readonly onPrompt?: () => Promise<void>;
+  readonly paused?: () => Promise<readonly string[]>;
   readonly putError?: (sessionID: string) => Error | undefined;
   readonly removeError?: (sessionID: string, key: string) => Error | undefined;
 }
@@ -63,6 +65,7 @@ function harness(options: HarnessOptions = {}) {
   const entries: EntryCall[] = [];
   const prompts: PromptCall[] = [];
   const closed: RunRecord[] = [];
+  const interrupted: RunRecord[] = [];
   const changed: string[] = [];
   const permissions: unknown[] = [];
   const { ctx } = fakeCtx({ storage });
@@ -91,10 +94,11 @@ function harness(options: HarnessOptions = {}) {
         location: { directory: "/workspace" },
         ...options.sessions?.[sessionID],
       }),
-    prompt: (input: PromptCall) => {
-      if (options.promptError) return Promise.reject(options.promptError);
+    prompt: async (input: PromptCall) => {
+      await options.onPrompt?.();
+      if (options.promptError) throw options.promptError;
       prompts.push(input);
-      return Promise.resolve({ id: `inbox_${String(prompts.length)}` });
+      return { id: `inbox_${String(prompts.length)}` };
     },
     instructions: {
       entry: {
@@ -121,11 +125,16 @@ function harness(options: HarnessOptions = {}) {
       closed.push(run);
       return Promise.resolve();
     },
+    onRunPaused: (run) => {
+      interrupted.push(run);
+      return options.paused?.() ?? Promise.resolve([]);
+    },
     onRunChanged: (sessionID) => {
       changed.push(sessionID);
     },
   });
   return {
+    interrupted,
     store,
     mode,
     entries,
@@ -420,6 +429,64 @@ await test("a superseded run whose stop cleanup is still pending is cleaned up a
   expect((await store.getRun(done.id))?.status).toBe("complete");
 });
 
+await test("an immediate task keeps the run it replaces active until OpenCode admits the task", async () => {
+  let atAdmission:
+    { statuses: string[]; runID: string | undefined } | undefined;
+  const fixture = harness({
+    onPrompt: async () => {
+      atAdmission = {
+        statuses: (await fixture.store.allRuns())
+          .map((run) => run.status)
+          .toSorted(),
+        runID: (await fixture.store.getMode("ses_a"))?.runID,
+      };
+    },
+  });
+  await fixture.mode.execute(input("first"));
+  const first = await currentRun(fixture.store, "ses_a");
+
+  await fixture.mode.execute(input("second"));
+
+  const second = await currentRun(fixture.store, "ses_a");
+  expect(atAdmission).toEqual({
+    statuses: ["active", "active"],
+    runID: second.id,
+  });
+  expect(await fixture.store.getRun(first.id)).toMatchObject({
+    status: "stopped",
+    reason: "superseded by a new /poteto-mode run",
+  });
+  expect(fixture.closed.map((run) => run.id)).toEqual([first.id]);
+});
+
+await test("an immediate task that OpenCode refuses leaves the active run and its mode untouched", async () => {
+  const options: { promptError?: Error } = {};
+  const { mode, store, closed, changed, entries } = harness(options);
+  await mode.execute(input("first"));
+  const first = await currentRun(store, "ses_a");
+  const modeBefore = await store.getMode("ses_a");
+  entries.length = 0;
+  changed.length = 0;
+  options.promptError = new Error("session is busy");
+
+  await expect(mode.execute(input("second"))).rejects.toThrow(
+    "session is busy",
+  );
+
+  expect(await store.getRun(first.id)).toEqual(first);
+  expect(await store.getMode("ses_a")).toMatchObject({
+    mode: modeBefore?.mode,
+    runID: first.id,
+  });
+  expect(closed).toEqual([]);
+  expect(changed).toEqual(["ses_a", "ses_a"]);
+  expect(entryKeys(entries)).toEqual([`put:ses_a:${MODELS_ENTRY}`]);
+  const stopped = (await store.allRuns()).filter((run) => run.id !== first.id);
+  expect(stopped).toMatchObject([
+    { status: "stopped", reason: "OpenCode did not admit the task" },
+  ]);
+});
+
 await test("a task in a persistent session starts a persistent-kind run and keeps the mode afterwards", async () => {
   const { mode, store, prompts } = harness();
   await store.putMode("ses_a", { mode: "persistent" });
@@ -536,6 +603,32 @@ await test("--off removes the instructions, clears the mode, and pauses the acti
   });
   expect(closed.map((item) => item.id)).toEqual([run.id]);
   expect(prompts).toHaveLength(1);
+});
+
+await test("--off interrupts the paused run's workers like pstack_run pause", async () => {
+  const { mode, store, interrupted } = harness();
+  await mode.execute(input("--on do the thing"));
+  const run = await currentRun(store, "ses_a");
+
+  await mode.execute(input("--off"));
+
+  expect(interrupted.map((item) => item.id)).toEqual([run.id]);
+  expect(interrupted[0]?.status).toBe("paused");
+});
+
+await test("--off sends its message before reporting workers it could not stop", async () => {
+  const { mode, store, prompts } = harness({
+    paused: () => Promise.resolve(["ses_worker: unreachable"]),
+  });
+  await mode.execute(input("--on do the thing"));
+  prompts.length = 0;
+
+  await expect(mode.execute(input("--off bye"))).rejects.toThrow(
+    "ses_worker: unreachable",
+  );
+
+  expect(prompts.map((prompt) => prompt.text)).toEqual(["bye"]);
+  expect(await store.getMode("ses_a")).toMatchObject({ mode: null });
 });
 
 await test("--off leaves a run that is not active alone and sends its message as a plain prompt", async () => {

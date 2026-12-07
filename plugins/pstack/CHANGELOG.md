@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Shipping and Autopilot-full report the pinned head, base, and independent review for operator handoff. Direct merge requests are refused because GitHub cannot enforce the base SHA on the write.
+- Only an operator-approved release can return a held run to a writable state. Stopping the run remains available.
+- Status shows queued tasks, unavailable hosted verifier receipts, and manual verdicts. Terminal requests retain the workspace from the current location.
+
 ## 0.5.0 - 2026-12-06
 
 ### Added

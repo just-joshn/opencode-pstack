@@ -1,3 +1,6 @@
+import { mkdtemp, realpath, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import { Schema } from "effect";
 import { expect } from "expect";
@@ -407,6 +410,34 @@ await test("list returns the project's sessions in the caller's directory, newes
       limit: 50,
     },
   ]);
+});
+
+await test("list through a symlink alias of the caller's directory queries and returns the registered directory", async () => {
+  const root = await realpath(
+    await mkdtemp(path.join(tmpdir(), "pstack-alias-")),
+  );
+  try {
+    const alias = path.join(root, "alias");
+    await symlink(root, alias, "dir");
+    const { run, listCalls } = await setup({
+      sessions: [
+        { id: "ses_caller", projectID: "proj_1", directory: root },
+        { id: "ses_target", projectID: "proj_1", directory: root },
+      ],
+    });
+
+    const viaAlias = Schema.decodeUnknownSync(SessionIDs)(
+      await run("ses_caller", { action: "list", directory: alias }),
+    );
+
+    expect(listCalls.map((call) => call.directory)).toEqual([root]);
+    expect(viaAlias.data.map((session) => session.id)).toEqual([
+      "ses_caller",
+      "ses_target",
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 await test("list of another checkout needs a recorded worktree of the project, refreshing the inventory once before giving up", async () => {

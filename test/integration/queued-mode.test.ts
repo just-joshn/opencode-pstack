@@ -86,6 +86,12 @@ await describe("a queued /poteto-mode task", async () => {
       expect(held.run?.id).toBe(first.id);
       expect(held.run?.status).toBe("active");
       expect(held.mode).toMatchObject({ mode: "one-shot", runID: first.id });
+      expect(held.queued).toHaveLength(1);
+      expect(held.queued[0]).toMatchObject({
+        status: "queued",
+        inboxID: expect.any(String),
+      });
+      expect(held.verifierFailures).toEqual([]);
       expect(await userTexts(sessionID)).not.toContain(
         "REPLY second-task-queued",
       );

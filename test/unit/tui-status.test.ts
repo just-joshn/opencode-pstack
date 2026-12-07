@@ -89,7 +89,7 @@ await test("a run shows its mode, status, progress, workers, verdicts and automa
     footer: "5s ago",
   });
   expect(groups["Verdicts (1)"]?.[0]).toMatchObject({
-    title: "PASS · 0123456",
+    title: "PASS · 0123456 · manual",
     description: "ran npm test, 12 passed",
     footer: "1h ago",
   });
@@ -183,6 +183,112 @@ await test("only local workers contribute to this client's permission and form r
       ],
     }),
   ).toEqual(["ses_local"]);
+});
+
+await test("queued tasks are listed and counted on the mode row, even with no current run", () => {
+  const rows = statusRows(
+    {
+      ...status,
+      mode: null,
+      run: null,
+      queued: [
+        {
+          runID: "run_q",
+          inboxID: "msg_1",
+          status: "queued",
+          goal: "next task",
+          created: NOW - 60_000,
+        },
+        { runID: "run_gone" },
+      ],
+    },
+    NONE,
+    NOW,
+    HERE,
+  );
+  const groups = byCategory(rows);
+  expect(groups["Run"]?.[0]).toMatchObject({
+    title: "Mode: off",
+    description: "2 queued",
+  });
+  expect(groups["Queued (2)"]?.[0]).toMatchObject({
+    title: "queued · run_q",
+    description: "next task",
+    footer: "1m ago",
+  });
+  expect(groups["Queued (2)"]?.[0]?.detail).toContain("Inbox: msg_1");
+  expect(groups["Queued (2)"]?.[1]?.title).toBe("queued · run_gone");
+});
+
+await test("a verdict says whether the verifier recorded it or the owner did, and whether it counts", () => {
+  const [manual, verified] = statusRows(
+    {
+      ...status,
+      verdicts: [
+        { result: "PASS", head: "a".repeat(40), verifier: "ses_owner" },
+        {
+          result: "PASS",
+          head: "a".repeat(40),
+          verifier: "ses_v",
+          origin: "verifier",
+        },
+      ],
+    },
+    NONE,
+    NOW,
+    HERE,
+  ).filter((row) => row.category === "Verdicts (2)");
+  expect(manual?.title).toBe("PASS · aaaaaaa · manual");
+  expect(manual?.detail).toContain("Origin: recorded manually");
+  expect(manual?.detail).toContain("Gate: does not count");
+  expect(verified?.title).toBe("PASS · aaaaaaa");
+  expect(verified?.detail).toContain("Origin: recorded by the verifier");
+  expect(verified?.detail).toContain("Gate: counts");
+});
+
+await test("hosted verifiers with no current receipt are listed apart from verdicts", () => {
+  const groups = byCategory(
+    statusRows(
+      {
+        ...status,
+        verifierFailures: ["ses_v on box: it holds no current receipt", 7],
+      },
+      NONE,
+      NOW,
+      HERE,
+    ),
+  );
+  const rows = groups["Verifier receipts unavailable (1)"] ?? [];
+  expect(rows).toHaveLength(1);
+  expect(rows[0]?.description).toBe(
+    "ses_v on box: it holds no current receipt",
+  );
+  expect(groups["Verdicts (1)"]).toHaveLength(1);
+});
+
+await test("approvals say when remote workers are outside their scope", () => {
+  const remote = {
+    ...status,
+    workers: [
+      { id: "ses_h1", state: "running", host: { name: "box" } },
+      { id: "ses_h2", state: "idle", host: { name: "box" } },
+    ],
+  };
+  const none = byCategory(statusRows(remote, NONE, NOW, HERE))[
+    "Pending approvals (0)"
+  ];
+  expect(none?.map((row) => row.title)).toEqual([
+    "None",
+    "Remote workers not checked",
+  ]);
+  expect(none?.[1]?.description).toBe("2 on other hosts");
+  expect(none?.[1]?.detail).toContain("2 remote workers");
+  expect(
+    byCategory(statusRows(status, NONE, NOW, HERE))["Pending approvals (0)"],
+  ).toHaveLength(1);
+  expect(
+    new Set(statusRows(remote, NONE, NOW, HERE).map((row) => row.value)).size,
+  ).toBe(statusRows(remote, NONE, NOW, HERE).length);
 });
 
 await test("a failed read becomes one row with the reason", () => {
