@@ -1,6 +1,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
+import { leadingMentions } from "./mentions.mjs";
 
 const skillsDir = new URL("./skills/", import.meta.url);
 const agentsDir = new URL("./agents/", import.meta.url);
@@ -36,24 +37,6 @@ async function loadEach(entries, load) {
     }
   }));
   return loaded.filter(Boolean);
-}
-
-const mention = /@([a-z0-9-]+)(?=$|\s|[:,;!?)"]|'s?(?:$|\s|[:,;!?)"]|\.+(?:\s|$))|\.+(?:\s|$))/iy;
-
-function leadingMentions(text) {
-  const found = [];
-  let at = 0;
-  for (;;) {
-    const gap = text.slice(at).search(/\S/);
-    if (gap < 0) return found;
-    at += gap;
-    if (text[at] !== "@") return found;
-    mention.lastIndex = at;
-    const match = mention.exec(text);
-    if (!match) return found;
-    found.push({ id: match[1].toLowerCase(), start: at });
-    at = mention.lastIndex;
-  }
 }
 
 export default {

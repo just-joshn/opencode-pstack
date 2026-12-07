@@ -14,6 +14,7 @@
   "files": [
     "CHANGELOG.md",
     "index.mjs",
+    "mentions.mjs",
     "agents",
     "skills",
     "docs/guide",
