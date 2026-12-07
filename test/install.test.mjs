@@ -705,8 +705,11 @@ test("the installed worktree audit holds a freshly used worktree and does not di
   await writeFile(path.join(withChild, "opencode"), [
     "#!/bin/sh",
     'case "$1 $2" in',
-    `"session list") cat <<'EOF'\n${JSON.stringify([parent])}\nEOF\n;;`,
-    `"api get") cat <<'EOF'\n${JSON.stringify({ data: [parent, child].map(asApi) })}\nEOF\n;;`,
+    `"api get") case "$3" in`,
+    `*cursor=page2) cat <<'EOF'\n${JSON.stringify({ data: [asApi(child)], cursor: { next: "page3" } })}\nEOF\n;;`,
+    `*cursor=page3) echo '{"data":[],"cursor":{"next":"page3"}}' ;;`,
+    `*) cat <<'EOF'\n${JSON.stringify({ data: [asApi(parent)], cursor: { next: "page2" } })}\nEOF\n;;`,
+    "esac ;;",
     "*) exit 1 ;;",
     "esac",
     "",

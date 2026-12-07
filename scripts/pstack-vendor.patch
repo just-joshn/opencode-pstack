@@ -2435,14 +2435,14 @@ index fcde2b226265e3597b9ca8681864aa7e0868e464..031e7c94e930885344c0a038ff499907
  3. Diff done vs pending. Compare what shipped against what was planned, name the resume point, do not re-run the prior repro or redo completed work. A "let me verify from scratch" pass means you're treating the trail as untrustworthy when it's authoritative.
  4. Route the remaining work to the matching playbook and pick the verdict: continue the execution, ship a finished recommendation, ratify or override a prior conclusion, or postmortem a failed run. The pickup playbook ends here. The routed playbook owns the rest.
 diff --git a/skills/poteto-mode/playbooks/worktree-cleanup.md b/skills/poteto-mode/playbooks/worktree-cleanup.md
-index 5ea9079b61ffc258aa713eb571eda7c2932bd81c..f6b4aff96b4e7480277b3f8667b0037e2e4c0931 100644
+index 5ea9079b61ffc258aa713eb571eda7c2932bd81c..1e3c43017ef15725a9773812184ef018e785ab30 100644
 --- a/skills/poteto-mode/playbooks/worktree-cleanup.md
 +++ b/skills/poteto-mode/playbooks/worktree-cleanup.md
 @@ -1,6 +1,6 @@
  ### Worktree and simulator cleanup
 
 -1. Snapshot and audit. Record `df -h /`, then run `scripts/worktree-audit.sh [-b <pr-base-ref>] [repo-path]` (principle-build-the-lever). Without `-b` it checks `MERGED` against `origin/HEAD`, so pass `-b origin/<branch>` when PRs target another branch. It reads paths from `git worktree list`, never hand-typed, since a hand-typed `myrepo-worktrees/x` misses one that lives at `.cursor/worktrees/myrepo/x` (principle-encode-lessons-in-structure). It classifies each worktree by size, age, merge state, uncommitted work, PR state, and the newest chat that touched it, then suggests a bucket. The transcript scan is slow, so background it.
-+1. Snapshot and audit. Record `df -h /`, then run `scripts/worktree-audit.sh [-b <pr-base-ref>] [repo-path]` (principle-build-the-lever). Without `-b` it checks `MERGED` against `origin/HEAD`, so pass `-b origin/<branch>` when PRs target another branch. It reads paths from `git worktree list`, never hand-typed, since a hand-typed `myrepo-worktrees/x` misses one that lives at `.cursor/worktrees/myrepo/x` (principle-encode-lessons-in-structure). It classifies each worktree by size, age, merge state, uncommitted work, PR state, and the newest chat that touched it, then suggests a bucket. When `gh` or `jq` is missing or `gh` is signed out, it warns on stderr, prints `?` in the PR column, and buckets nothing `safe`. The chat signal also reads OpenCode sessions through `opencode session list` when `opencode` is on PATH, and `verify-recent-chat` also covers a worktree whose git metadata changed in the last 4 days. The transcript scan is slow, so background it.
++1. Snapshot and audit. Record `df -h /`, then run `scripts/worktree-audit.sh [-b <pr-base-ref>] [repo-path]` (principle-build-the-lever). Without `-b` it checks `MERGED` against `origin/HEAD`, so pass `-b origin/<branch>` when PRs target another branch. It reads paths from `git worktree list`, never hand-typed, since a hand-typed `myrepo-worktrees/x` misses one that lives at `.cursor/worktrees/myrepo/x` (principle-encode-lessons-in-structure). It classifies each worktree by size, age, merge state, uncommitted work, PR state, and the newest chat that touched it, then suggests a bucket. When `gh` or `jq` is missing or `gh` is signed out, it warns on stderr, prints `?` in the PR column, and buckets nothing `safe`. The chat signal also reads OpenCode sessions, delegated child sessions included, through `opencode api get "/api/session?limit=1000"` when `opencode` is on PATH, and `verify-recent-chat` also covers a worktree whose git metadata changed in the last 4 days. The transcript scan is slow, so background it.
  2. The bucket is advice, not permission. The pinned and active chats are the real artifact (principle-prove-it-works). Get that set from the user or sidebar and cross-check every candidate. The lever has marked `safe` a worktree the user had pinned, so the pinned set wins.
  3. Verify usage before deleting. For every `verify-recent-chat` row, or anything you doubt, fan subagents out to read the transcripts and report whether the chat is pinned or ongoing and which worktrees it touches (principle-guard-the-context-window, transcripts are bulk). A pinned chat spawns arena and repro trees into sibling worktrees via background subagents, and those are in use even when their names never hit the sidebar. Pick each subagent's reasoning level for the job, per the Subagents section.
  4. Pause on irreversible loss. `wip:N` is N tracked uncommitted edits. Show the diff and get a decision first, since removing a clean worktree is recoverable from its branch but uncommitted work is gone. `scratch:N` is untracked throwaway, safe to drop, but name the files. Per Autonomy, clean and merged and not-in-use proceeds. `wip` and in-use pause.
@@ -2686,7 +2686,7 @@ index 99807d577c3b006cfe6ee9e149cf2914bfd4afd6..1b546934c5fe4ff823188462b798368d
 +fi
 +exec bun "$dir/entry.ts" "$@"
 diff --git a/skills/poteto-mode/scripts/worktree-audit.sh b/skills/poteto-mode/scripts/worktree-audit.sh
-index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..cbdbce30ac93502327fd7c2687ef5e43fae4815a 100755
+index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..812935410c1890a5322a7b07690c0b917d46204a 100755
 --- a/skills/poteto-mode/scripts/worktree-audit.sh
 +++ b/skills/poteto-mode/scripts/worktree-audit.sh
 @@ -15,26 +15,43 @@ set -u
@@ -2741,7 +2741,7 @@ index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..cbdbce30ac93502327fd7c2687ef5e43
  	echo "warn: no -b given; MERGED checks against $base" >&2
  fi
 
-@@ -42,93 +59,133 @@ fi
+@@ -42,93 +59,142 @@ fi
  # a first pass) and runs before the check, since -b may name a branch not
  # fetched yet. The explicit refspec creates it even in a single-branch clone.
  case "$base" in
@@ -2805,14 +2805,23 @@ index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..cbdbce30ac93502327fd7c2687ef5e43
  transcripts="$HOME/.cursor/projects/$slug/agent-transcripts"
  now=$(date +%s)
 
-+# OpenCode sessions of every worktree of this repo, fetched once as
-+# [{directory, updated}] with updated in epoch ms. Empty without opencode.
++# OpenCode sessions of every worktree of this repo, delegated child sessions
++# included, fetched once as [{directory, updated}] with updated in epoch ms.
++# `opencode session list` omits child sessions, so page through the API.
 +sessions=$(mktemp)
-+if [ "$have_jq" = yes ] && command -v opencode >/dev/null 2>&1 &&
-+	raw=$(cd "$main_wt" && opencode session list --format json 2>/dev/null); then
-+	printf '%s' "$raw" | jq '[.[] | {directory, updated}]' >"$sessions" 2>/dev/null
++echo "[]" >"$sessions"
++if [ "$have_jq" = yes ] && command -v opencode >/dev/null 2>&1; then
++	route="/api/session?limit=1000"
++	while page=$(cd "$main_wt" && opencode api get "$route" 2>/dev/null) &&
++		printf '%s' "$page" | jq -s '.[0] + [.[1].data[] | {directory: .location.directory, updated: .time.updated}]' \
++			"$sessions" - >"$sessions.page" 2>/dev/null; do
++		mv "$sessions.page" "$sessions"
++		next=$(printf '%s' "$page" | jq -r 'if (.data | length) > 0 then .cursor.next // empty else empty end')
++		[ -n "$next" ] || break
++		route="/api/session?cursor=$next"
++	done
++	rm -f "$sessions.page"
 +fi
-+[ -s "$sessions" ] || echo "[]" >"$sessions"
 +
  echo "# base: $base"
  printf "SIZE\tAGE\tMERGED\tDIRTY\tREMOTE\tPR\tLAST_CHAT\tBUCKET\tWORKTREE\n"
