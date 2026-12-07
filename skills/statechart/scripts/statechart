@@ -23,10 +23,21 @@ if [ "$node" -ge 23006000 ] || { [ "$node" -ge 22018000 ] && [ "$node" -lt 23000
       stamp=$(cd "$scripts" && find . -path ./test -prune -o -path ./node_modules -prune -o -type f -exec cksum {} + | sort | cksum | cut -d' ' -f1)
       copy=${XDG_CACHE_HOME:-$HOME/.cache}/pstack-statechart/$stamp
       if [ ! -f "$copy/statechart.ts" ]; then
-        mkdir -p "$(dirname "$copy")" || exit 1
-        staging=$(mktemp -d "$copy.XXXXXX") || exit 1
-        (cd "$scripts" && tar -cf - --exclude=./test --exclude=./node_modules .) | tar -xf - -C "$staging" || exit 1
-        mv "$staging" "$copy" 2>/dev/null || rm -rf "$staging"
+        (
+          mkdir -p "$(dirname "$copy")" || exit 1
+          staging=$(mktemp -d "$copy.XXXXXX") || exit 1
+          trap 'rm -rf "$staging"' 0
+          (cd "$scripts" && tar -cf - --exclude=./test --exclude=./node_modules .) | tar -xf - -C "$staging" || exit 1
+          node -e '
+            const { existsSync, renameSync } = require("node:fs");
+            const [, staging, copy] = process.argv;
+            try {
+              renameSync(staging, copy);
+            } catch (error) {
+              if (!existsSync(`${copy}/statechart.ts`)) throw error;
+            }
+          ' "$staging" "$copy"
+        ) || exit 1
       fi
       entry=$copy/statechart.ts
       ;;

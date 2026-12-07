@@ -25,12 +25,21 @@ You can attach any bundled skill by ID. With the plugin loaded, you can also sta
 opencode run "@poteto-mode trace how retry state is stored"
 ```
 
-The plugin registers [`pstack/poteto-agent`](./agents/poteto-agent.md) for delegated work and [`pstack/comment-sicko`](./agents/comment-sicko.md) for comment review. Neither agent pins a model. The reviewer reads the scoped diff and git history and reports findings. It cannot edit files or run other shell commands. The parent applies accepted changes.
+The plugin registers [`pstack/poteto-agent`](./agents/poteto-agent.md) for delegated work and [`pstack/comment-sicko`](./agents/comment-sicko.md) for comment review. Neither agent pins a model. The parent supplies the scoped diff and any relevant history. The reviewer can read and search files. The parent applies accepted changes.
 
 Read the [setup guide](./docs/guide/01-setup.md) for the model rule and [the shared guide](./docs/guide/README.md) for workflow examples. The package also bundles [`@deslop`](./skills/deslop/SKILL.md), [`@control-cli`](./skills/control-cli/SKILL.md), and [`@control-ui`](./skills/control-ui/SKILL.md) from Cursor's `cursor-team-kit`, which `poteto-mode` uses before commits and when verifying a CLI or UI. Their license is in [`LICENSES/cursor-team-kit`](./LICENSES/cursor-team-kit/LICENSE). The [adapter](./docs/harness/opencode.md#cursor-only-features) explains how to handle other Cursor services.
 
 ## Source and tests
 
-The bundled skills and shared guide are a snapshot of the verified hybrid's generated OpenCode tree, based on [`cursor/plugins` at `dc596cc`](https://github.com/cursor/plugins/tree/dc596cc050ee187d0a3d67360e764e4c8238f543). The npm entry point, agent IDs, model setup, report-only comment workflow, bundled `cursor-team-kit` skills, and the installed-package fixes to the `statechart` launcher and `poteto-mode/scripts/bootstrap.ts` are specific to this repo.
+The bundle is based on [`cursor/plugins` at `dc596cc`](https://github.com/cursor/plugins/tree/dc596cc050ee187d0a3d67360e764e4c8238f543). [`scripts/vendor-pstack.mjs`](./scripts/vendor-pstack.mjs) reads the pinned source files and applies [`scripts/pstack-vendor.patch`](./scripts/pstack-vendor.patch) to reproduce this repo's OpenCode version of the skills, agents, guide, adapter, and licenses.
+
+Use a local `cursor/plugins` checkout that contains the pinned commit. The command uses that commit regardless of which branch the checkout is on.
+
+```sh
+node scripts/vendor-pstack.mjs /path/to/cursor-plugins --check
+node scripts/vendor-pstack.mjs /path/to/cursor-plugins --export /path/to/new-directory
+```
+
+After editing a vendored file, run `--refresh` with the same checkout path to update the patch. Review the patch and rerun `--check`.
 
 Run `npm ci` and `npm test`. The tests install a packed tarball in a clean OpenCode server with a scripted local model.
