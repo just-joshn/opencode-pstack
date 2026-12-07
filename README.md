@@ -1,6 +1,6 @@
 # pstack for OpenCode
 
-Use [Lauren Tan's Cursor pstack](https://github.com/cursor/plugins/tree/main/pstack) skills and playbooks in OpenCode V2. The plugin registers pstack's OpenCode tree: its skills, its two agents, and the shared guide. The [OpenCode adapter](./docs/harness/opencode.md) maps the Cursor names in the skills to OpenCode.
+Use [Lauren Tan's Cursor pstack](https://github.com/cursor/plugins/tree/main/pstack) skills and playbooks in OpenCode V2. The plugin registers pstack's skills, its two agents, and the shared guide. The [OpenCode adapter](./docs/harness/opencode.md) maps the Cursor names in the skills to OpenCode.
 
 ## Install
 

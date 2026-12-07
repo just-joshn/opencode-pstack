@@ -181,6 +181,19 @@ index 3e70013b0a2374561b5f51c1d175a8f0bace7a04..5370aaf18c2b86d7284507d9256f019b
  
  Adversaries try to break a change or a design. A finding survives only when a run proves it. Report the findings. Do not apply fixes.
  
+diff --git a/skills/ketchup/SKILL.md b/skills/ketchup/SKILL.md
+index 9eef27f92f8029137a7bfa7378305b075df9dc4f..a13cffd012434c26c063940c88caf025e90a50a1 100644
+--- a/skills/ketchup/SKILL.md
++++ b/skills/ketchup/SKILL.md
+@@ -6,6 +6,8 @@ disable-model-invocation: true
+ 
+ # Ketchup
+ 
++In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
++
+ Catch the user up on what changed in this chat since the last message they wrote before `/ketchup`, and help them understand each change, not only where it stands. Then lay out every call waiting on them so they can make it from your reply alone. Notifications and subagent results are not their messages. Assume the user remembers their last message and nothing after it.
+ 
+ Use [`/bro`](../bro/SKILL.md)'s voice, not its task: plain words, short sentences, no jargon, like one person catching up another. Say what changed for the user, not how you did it. Say "the tests pass", not "CI is green". Leave out hashes, file paths, commands, build numbers, and test counts unless the user needs one to act. Call each PR, branch, or agent by a name the user would know, not by a label you invented. If a fact needs context to make sense, give the context or leave the fact out.
 diff --git a/skills/maintain-formal-verification-skill/SKILL.md b/skills/maintain-formal-verification-skill/SKILL.md
 index d56ef9ce9951b118f59db13e0baa0d33083e02b8..f4cd4c7390dfcb8293a7477c1c004182477c42d2 100644
 --- a/skills/maintain-formal-verification-skill/SKILL.md
@@ -247,7 +260,7 @@ index 15af317b4fc2cd368b536dd6793dcb815396505f..d0254f5f290f8811caa888c9b52140ab
  Audit unstructured agent-facing text in scope, replace enforceable rules with executable code, types, lints, or tests, and keep only prose that proves its value under blinded ablation.
  
 diff --git a/skills/poteto-help/SKILL.md b/skills/poteto-help/SKILL.md
-index e6bd086a25f95518f721d5d90f760414f73df773..48500714cc3d78a6692c937f835abbedec3db9d8 100644
+index e6bd086a25f95518f721d5d90f760414f73df773..9623a20c73a12c20ad8dbf51e56ee1d77c22aaa9 100644
 --- a/skills/poteto-help/SKILL.md
 +++ b/skills/poteto-help/SKILL.md
 @@ -6,7 +6,7 @@ disable-model-invocation: true
@@ -259,16 +272,16 @@ index e6bd086a25f95518f721d5d90f760414f73df773..48500714cc3d78a6692c937f835abbed
  
  Answer the user's question about pstack, hand them a prompt they can send, and link the file the answer came from. For a help question, don't start the work. The user asked how, and a pstack run spends real tokens, so let them send the prompt.
  
-@@ -45,7 +45,9 @@ Installing changes nothing until the user invokes a skill. Only `/setup-pstack`
+@@ -45,9 +45,7 @@ Installing changes nothing until the user invokes a skill. Only `/setup-pstack`
  
  If cost is the worry, say where the tokens go and how to spend fewer. pstack spends extra tokens on subagents and review panels. Rerun `/setup-pstack` and pick a smaller budget or cheaper models. A role set to `auto` or `inherit-parent` runs on the chat's model, which saves tokens when the chat runs on Auto or a cheaper model. A shorter panel list runs fewer subagents, one for each entry. Save `/poteto-mode` for work that needs rigor.
  
 -pstack is built for Cursor, and it also installs in Claude Code with `/plugin marketplace add cursor/plugins`, then `/plugin install pstack@cursor-plugins`. There, each command takes a `pstack:` prefix, such as `/pstack:poteto-mode`. The [Claude Code adapter](../../docs/harness/claude-code.md) maps the Cursor names, and a step that needs a Cursor-only feature, such as Bugbot or Automations, is skipped with a one-line note.
-+pstack is built for Cursor, and it also installs in Claude Code with `/plugin marketplace add cursor/plugins`, then `/plugin install pstack@cursor-plugins`. There, each command takes a `pstack:` prefix, such as `/pstack:poteto-mode`. The [Claude Code adapter](https://github.com/cursor/plugins/blob/main/pstack/docs/harness/claude-code.md) maps the Cursor names, and a step that needs a Cursor-only feature, such as Bugbot or Automations, is skipped with a one-line note.
-+
-+pstack also runs in OpenCode, with the install steps in the [README](../../README.md#install). There, the user types a skill as `@<name>`, such as `@poteto-mode`. The [OpenCode adapter](../../docs/harness/opencode.md) maps the Cursor names, and skips Cursor-only steps the same way.
+-
+-Other tools can read the skills, because they use the Agent Skills format. But most workflow skills, including `/poteto-mode`, `/how`, and `/teach`, spawn Cursor subagents, some with per-role models, and Custom Modes and `/loop` are Cursor features, so those parts may not work there.
++In OpenCode, follow the install steps in the [README](../../README.md#install). The user types a skill as `@<name>`, such as `@poteto-mode`. The [OpenCode adapter](../../docs/harness/opencode.md) maps the Cursor names and lists the Cursor-only steps it skips.
  
- Other tools can read the skills, because they use the Agent Skills format. But most workflow skills, including `/poteto-mode`, `/how`, and `/teach`, spawn Cursor subagents, some with per-role models, and Custom Modes and `/loop` are Cursor features, so those parts may not work there.
+ ## Start a task with `/poteto-mode`
  
 diff --git a/skills/poteto-mode/SKILL.md b/skills/poteto-mode/SKILL.md
 index 94e889568a91ef0c1bef9ea36c4b1e8fc0250b14..bd5a487314b0f2498a7105c7052a1d0eda997f14 100644

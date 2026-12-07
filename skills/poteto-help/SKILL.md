@@ -45,11 +45,7 @@ Installing changes nothing until the user invokes a skill. Only `/setup-pstack` 
 
 If cost is the worry, say where the tokens go and how to spend fewer. pstack spends extra tokens on subagents and review panels. Rerun `/setup-pstack` and pick a smaller budget or cheaper models. A role set to `auto` or `inherit-parent` runs on the chat's model, which saves tokens when the chat runs on Auto or a cheaper model. A shorter panel list runs fewer subagents, one for each entry. Save `/poteto-mode` for work that needs rigor.
 
-pstack is built for Cursor, and it also installs in Claude Code with `/plugin marketplace add cursor/plugins`, then `/plugin install pstack@cursor-plugins`. There, each command takes a `pstack:` prefix, such as `/pstack:poteto-mode`. The [Claude Code adapter](https://github.com/cursor/plugins/blob/main/pstack/docs/harness/claude-code.md) maps the Cursor names, and a step that needs a Cursor-only feature, such as Bugbot or Automations, is skipped with a one-line note.
-
-pstack also runs in OpenCode, with the install steps in the [README](../../README.md#install). There, the user types a skill as `@<name>`, such as `@poteto-mode`. The [OpenCode adapter](../../docs/harness/opencode.md) maps the Cursor names, and skips Cursor-only steps the same way.
-
-Other tools can read the skills, because they use the Agent Skills format. But most workflow skills, including `/poteto-mode`, `/how`, and `/teach`, spawn Cursor subagents, some with per-role models, and Custom Modes and `/loop` are Cursor features, so those parts may not work there.
+In OpenCode, follow the install steps in the [README](../../README.md#install). The user types a skill as `@<name>`, such as `@poteto-mode`. The [OpenCode adapter](../../docs/harness/opencode.md) maps the Cursor names and lists the Cursor-only steps it skips.
 
 ## Start a task with `/poteto-mode`
 
