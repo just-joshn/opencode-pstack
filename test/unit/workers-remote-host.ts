@@ -87,6 +87,9 @@ export function remoteHost(script: HostScript) {
     streams: 0,
     /** How many `model.list` calls answer with an empty catalog, as a host that is still loading does. */
     loadingPolls: 0,
+    worktreeRequests: [] as Record<string, unknown>[],
+    worktrees: [] as { directory: string }[],
+    worktreesRemoved: [] as string[],
     jobs: [] as { id: string }[],
     cancelled: [] as string[],
     controlFailures: [] as string[],
@@ -146,12 +149,29 @@ export function remoteHost(script: HostScript) {
       }),
     },
     worktree: {
-      create: io(() => {
+      create: io((input: Record<string, unknown>) => {
+        state.worktreeRequests.push(input);
         check("worktree.create");
+        // The host carried the request out, but its reply never arrived.
+        if (failing.has("worktree.reply-lost")) {
+          state.worktrees.push({
+            directory: `${worktree}/${String(input["name"])}`,
+          });
+          throw new Error("worktree.create reply lost");
+        }
+        state.worktrees.push({ directory: worktree });
         return { directory: worktree };
       }),
-      remove: io(() => {
+      remove: io(({ directory }: { directory: string }) => {
         check("worktree.remove");
+        state.worktrees = state.worktrees.filter(
+          (entry) => entry.directory !== directory,
+        );
+        state.worktreesRemoved.push(directory);
+      }),
+      list: io(() => {
+        check("worktree.list");
+        return [{ directory: hostDirectory }, ...state.worktrees];
       }),
     },
     session: {

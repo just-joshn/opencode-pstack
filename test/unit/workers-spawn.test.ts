@@ -1059,7 +1059,7 @@ await describe("workers spawn", async () => {
     );
     expect(w.log.worktreesCreated[0]).toMatchObject({
       branch: sha,
-      name: "tagged",
+      name: `tagged-${text(tagged.metadata["sessionID"]).slice(-14).toLowerCase()}`,
     });
     expect(tagged.metadata["sha"]).toBe(sha);
     expect(String(tagged.metadata["branch"])).toMatch(/^pstack\//);
@@ -1077,6 +1077,83 @@ await describe("workers spawn", async () => {
     expect(
       await w.store.workerForSession(text(must(w.log.created[1])["id"])),
     ).toMatchObject({ readOnly: true, createdWorktree: true });
+  });
+
+  await test("a created worktree is recorded under the worker's own name before it is requested", async () => {
+    const w = world(fx);
+    const run = await w.store.ensureRun("ses_parent");
+    const create = w.ctx.worktree.create;
+    let recorded: unknown[] = [];
+    Object.assign(w.ctx.worktree, {
+      create: async (input: Parameters<typeof create>[0]) => {
+        recorded = await w.store.listWorkers(run.id);
+        return create(input);
+      },
+    });
+    const spawned = await toResult(
+      w.workers().spawn(spawnInput({ worktree: true }), w.context),
+    );
+    const id = text(spawned.metadata["sessionID"]);
+    expect(recorded).toMatchObject([
+      {
+        id,
+        state: "pending",
+        projectID: "prj",
+        createdWorktree: true,
+        placement: "worktree",
+      },
+    ]);
+    expect(recorded[0]).not.toHaveProperty("directory");
+    expect(w.log.worktreesCreated).toMatchObject([
+      { name: `pstack-${id.slice(-14).toLowerCase()}` },
+    ]);
+    expect(await w.store.getWorker(run.id, id)).toMatchObject({
+      createdWorktree: true,
+      directory: await realpath(
+        path.join(fx.root, `pstack-${id.slice(-14).toLowerCase()}`),
+      ),
+    });
+  });
+
+  await test("a worktree request that fails after the host created the checkout still removes it", async () => {
+    const w = world(fx);
+    const run = await w.store.ensureRun("ses_parent");
+    const create = w.ctx.worktree.create;
+    Object.assign(w.ctx.worktree, {
+      create: async (input: Parameters<typeof create>[0]) => {
+        await create(input);
+        throw new Error("reply lost");
+      },
+    });
+    expect(
+      await message(
+        w.workers().spawn(spawnInput({ worktree: true }), w.context),
+      ),
+    ).toContain("reply lost");
+    const [worker] = await w.store.listWorkers(run.id);
+    expect(worker).toMatchObject({
+      state: "removed",
+      reason: "its checkout could not be created",
+    });
+    expect(w.log.worktreesRemoved).toEqual([
+      path.join(fx.root, `pstack-${must(worker).id.slice(-14).toLowerCase()}`),
+    ]);
+  });
+
+  await test("a placement that stops after the checkout exists closes the worker that owned it", async () => {
+    const w = world(fx);
+    const run = await w.store.ensureRun("ses_parent");
+    expect(
+      await message(
+        w
+          .workers()
+          .spawn(spawnInput({ worktree: true, agent: "build" }), w.context),
+      ),
+    ).toContain("build cannot run as a subagent");
+    expect(w.log.worktreesRemoved).toHaveLength(1);
+    expect(await w.store.listWorkers(run.id)).toMatchObject([
+      { state: "removed", createdWorktree: true },
+    ]);
   });
 
   await test("an arena runner's sanitized output directory must be a temporary directory outside any checkout", async () => {

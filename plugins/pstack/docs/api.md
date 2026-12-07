@@ -27,7 +27,8 @@ The [`/poteto-mode` playbook](../skills/poteto-mode/SKILL.md) defines the sessio
 To require independent verification, pass `verify: { head, check, patch?, remote? }` when starting or updating a run.
 Use the full commit SHA for `head` and the exact shell command for `check`. The run owner spawns a fresh verifier
 with `verifier: true` and `sha` set to that head. With `remote: true`, the spawn needs a provisioned `host` and `ref`,
-and it will not fall back to a local worktree. Both servers must support worker protocol 2.
+and it will not fall back to a local worktree. Every hosted worker requires the same pstack version,
+upstream revision, and worker protocol as the run owner. The current worker protocol is 2.
 
 The verifier records a verdict with the finished native shell call ID in `evidence`. OpenCode must record the pinned
 command at the assigned Git head, with clean tracked files before and after; a pass requires exit code zero.
@@ -37,12 +38,15 @@ verdicts stay visible but do not satisfy the gate. If the head, check, or merge 
 and obtain a verdict for the new requirement. The command should exercise the actual
 scenario; an exit code alone cannot establish that a test covered the user's predicate.
 
-For a guarded GitHub merge, pin `verify.target` with `forge`, `repository`, `pullRequest`, `baseRef`, and `baseHead`.
+A hosted verifier that failed or was interrupted can be replaced when its host confirms it recorded no receipt.
+An unreachable host, a stale receipt, or a recorded FAIL still blocks verification.
+
+For GitHub merge readiness, pin `verify.target` with `forge`, `repository`, `pullRequest`, `baseRef`, and `baseHead`.
 The designated verifier supplies `review` with public evidence in its verdict. The `pstack_review` permission covers
 the verifier's `gh` submission, and pstack binds the posted review to that receipt and head. Use a reviewer account
 distinct from the PR author. On a hosted verifier, configure that account on the verifier's server.
-The verdict is recorded before publication. A denied or failed review leaves the new verdict in force and does not
-authorize a merge.
+Pstack records the verdict before publication. A denied or failed review leaves the verdict in force for completion,
+but that receipt cannot establish merge readiness.
 
 Shipping (remote verification required) and Autopilot-full use `pstack_run` with `action: "merge-ready"` on GitHub.
 It reads the pinned head, base, and published independent review, then reports those refs for operator handoff.
@@ -62,13 +66,13 @@ import { PstackRpc } from "@justjoshn/opencode-pstack/rpc";
 const status = await client.rpc(PstackRpc).status({ sessionID }, { location });
 ```
 
-| Method                                                 | Response                                                                                                                                     |
-| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `identity({})`                                         | The package version, upstream revision, worker protocol version, and path to the installed worker rules.                                     |
-| `status({ sessionID })`                                | The session's mode and run, or `null` if absent. The envelope also contains worker, automation, verdict, and resource collision diagnostics. |
-| `workerTree({ sessionID, runID })`                     | The worker's descendants and the IDs of any unreachable remote workers. The session must be a hosted worker of the named run.                |
-| `controlWorker({ sessionID, runID, action, notice? })` | Attempts a `hold` or `resume` on the hosted worker and its descendants. The response lists failures. An empty list indicates success.        |
-| `verifierReceipt({ sessionID, runID })`                | Reads a hosted verifier receipt from its own host after checking the checkout and transcript. `null` means there is no current receipt.      |
+| Method                                                 | Response                                                                                                                                          |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `identity({})`                                         | The package version, upstream revision, worker protocol version, and path to the installed worker rules.                                          |
+| `status({ sessionID })`                                | The session's mode and run, or `null` if absent. The envelope also contains worker, automation, verdict, and resource collision diagnostics.      |
+| `workerTree({ sessionID, runID })`                     | The worker's descendants and the IDs of any unreachable remote workers. The session must be a hosted worker of the named run.                     |
+| `controlWorker({ sessionID, runID, action, notice? })` | Attempts a `hold` or `resume` on the hosted worker and its descendants. The response lists failures. An empty list indicates success.             |
+| `verifierReceipt({ sessionID, runID })`                | Reads a verifier's receipt from its host after checking the checkout and transcript. `null` means none was recorded. A stale receipt is an error. |
 
 When the session belongs to a workspace, `location` includes its `workspaceID`. `status` also returns `queued` tasks
 that OpenCode has not delivered and `verifierFailures` for hosted verifier receipts that it could not confirm.
@@ -85,8 +89,8 @@ Press Enter on a row for the full text or `ctrl+r` to refresh.
 ## Desktop status
 
 List the package in global `opencode.json(c)`. From a session, open **Show pstack status** in the command palette
-or the side panel's **+** menu. The panel reads the session's own server and location. It shows the current run,
-workers, verdicts, automations, and pending permission and form requests for local sessions.
+or the side panel's **+** menu. The panel reads the session's own server and location. It shows the same run, queue,
+verifier diagnostics, and local requests as the terminal dialog.
 
 `npm run build:gui` rebuilds the single-file bundle from `plugins/pstack/gui.ts`. The package includes the bundle
 because the release packs with scripts disabled.

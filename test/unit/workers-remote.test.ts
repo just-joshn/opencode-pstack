@@ -488,6 +488,59 @@ await describe("remote host workers", async () => {
       }
     });
 
+  await test("a remote worker is recorded under its own checkout name before the host is asked to create it", async () => {
+    const t = hostWorld();
+    try {
+      const run = await t.w.store.ensureRun("ses_parent");
+      const { create } = t.host.client.worktree;
+      let recorded: unknown[] = [];
+      t.host.client.worktree.create = async (input) => {
+        recorded = await t.w.store.listWorkers(run.id);
+        return create(input);
+      };
+      const result = await toResult(t.spawn({ name: "Remote WT" }));
+      const sessionID = text(result.metadata["sessionID"]);
+      expect(recorded).toMatchObject([
+        {
+          id: sessionID,
+          state: "pending",
+          projectID: "prj_remote",
+          createdWorktree: true,
+          host: { name: "box" },
+        },
+      ]);
+      expect(recorded[0]).not.toHaveProperty("directory");
+      expect(t.host.state.worktreeRequests).toMatchObject([
+        {
+          name: `remote-wt-${sessionID.slice(-14).toLowerCase()}`,
+          branch: sha,
+        },
+      ]);
+    } finally {
+      t.done();
+    }
+  });
+
+  await test("a host that created the checkout but never replied still has it removed by the worker's name", async () => {
+    const t = hostWorld();
+    try {
+      t.host.fail("worktree.reply-lost");
+      expect(await message(t.spawn())).toContain("reply lost");
+      const [record] = await t.w.store.listWorkers(
+        must(await t.w.store.runForSession(t.w.ctx, "ses_parent")).id,
+      );
+      expect(record).toMatchObject({
+        state: "removed",
+        reason: "the host could not start it",
+      });
+      expect(t.host.state.worktreesRemoved).toEqual([
+        `${t.host.directory}/pstack-${must(record).id.slice(-14).toLowerCase()}`,
+      ]);
+    } finally {
+      t.done();
+    }
+  });
+
   await test("a cleanup that also fails is appended to the placement error instead of replacing it", async () => {
     const t = hostWorld({ version: "9.9.9" });
     try {

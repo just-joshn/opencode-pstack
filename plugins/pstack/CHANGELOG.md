@@ -5,6 +5,9 @@
 - Shipping and Autopilot-full report the pinned head, base, and independent review for operator handoff. Direct merge requests are refused because GitHub cannot enforce the base SHA on the write.
 - Only an operator-approved release can return a held run to a writable state. Stopping the run remains available.
 - Status shows queued tasks, unavailable hosted verifier receipts, and manual verdicts. Terminal requests retain the workspace from the current location.
+- Pstack records a worker before requesting its worktree. New worktree names include a session ID suffix so recovery can find a checkout even if the spawn never recorded its directory.
+- A hosted verifier that failed or was interrupted can be replaced when its host confirms it recorded no receipt. Unreachable hosts, stale receipts, and recorded failures still block verification.
+- Every hosted worker requires the same pstack version, upstream revision, and worker protocol as the run owner. Protocol 1 is unsupported.
 
 ## 0.5.0 - 2026-12-06
 

@@ -188,6 +188,7 @@ await describe("workers-lifecycle", async () => {
       synthetic: [] as { sessionID: string; id?: string; text: string }[],
       tools: [] as { name: string; input: Record<string, unknown> }[],
       worktreesRemoved: [] as string[],
+      listed: [] as string[],
       options: [] as { call: string; signal: AbortSignal | undefined }[],
     };
     sessions.set("ses_parent", {
@@ -312,6 +313,8 @@ await describe("workers-lifecycle", async () => {
           log.worktreesRemoved.push(directory);
           return Promise.resolve();
         },
+        list: () =>
+          Promise.resolve(log.listed.map((directory) => ({ directory }))),
       },
       permission: { assert: () => Promise.resolve() },
       agent: { get: () => Promise.resolve({ data: { mode: "subagent" } }) },
@@ -1068,6 +1071,151 @@ await describe("workers-lifecycle", async () => {
     expect(w.log.worktreesRemoved).toEqual([path.join(root, "busy-wt")]);
     expect(w.log.removed).toEqual(["ses_busy"]);
     expect((await w.store.workerForSession("ses_busy"))?.state).toBe("removed");
+  });
+
+  await test("a crash before the checkout's directory was recorded is cleaned up by the worker's name, and nothing else is touched", async () => {
+    const w = world("apply");
+    const run = await w.store.createRun("ses_parent");
+    const intent = (id: string) => ({
+      id,
+      runID: run.id,
+      parentID: "ses_parent",
+      agent: "general",
+      description: "d",
+      placement: "worktree" as const,
+      linked: true,
+      projectID: "prj",
+      createdWorktree: true,
+      state: "pending" as const,
+      boot: "earlier-process",
+      created: 1,
+      updated: 1,
+    });
+    const ours = path.join(root, "pstack-abcdefghijklmn");
+    w.log.listed.push(
+      project,
+      ours,
+      path.join(root, "pstack-zzzzzzzzzzzzzz"),
+      path.join(root, "abcdefghijklmn"),
+      path.join(root, "pstack-abcdefghijklmn-2"),
+    );
+    await w.store.putWorker(intent("ses_AbCdEfGhIjKlMn"));
+    await w.store.putWorker(intent("ses_NeverCreated001"));
+    await w.workers().reconcile([run]);
+    expect(w.log.worktreesRemoved).toEqual([ours]);
+    expect(await w.store.workerForSession("ses_AbCdEfGhIjKlMn")).toMatchObject({
+      state: "removed",
+    });
+    expect(await w.store.workerForSession("ses_NeverCreated001")).toMatchObject(
+      { state: "removed" },
+    );
+  });
+
+  await test("a worker whose checkout cannot be looked up stays recorded and is retried on the next start", async () => {
+    const w = world("apply");
+    const run = await w.store.createRun("ses_parent");
+    await w.store.putWorker({
+      id: "ses_AbCdEfGhIjKlMn",
+      runID: run.id,
+      parentID: "ses_parent",
+      agent: "general",
+      description: "d",
+      placement: "worktree",
+      linked: true,
+      projectID: "prj",
+      createdWorktree: true,
+      state: "pending",
+      boot: "earlier-process",
+      created: 1,
+      updated: 1,
+    });
+    const ours = path.join(root, "pstack-abcdefghijklmn");
+    const list = w.ctx.worktree.list;
+    Object.assign(w.ctx.worktree, {
+      list: () => Promise.reject(new Error("listing unavailable")),
+    });
+    const warn = mock.method(console, "warn", () => undefined);
+    try {
+      await w.workers().reconcile([run]);
+    } finally {
+      warn.mock.restore();
+      Object.assign(w.ctx.worktree, { list });
+    }
+    expect((await w.store.workerForSession("ses_AbCdEfGhIjKlMn"))?.state).toBe(
+      "pending",
+    );
+    expect(w.log.worktreesRemoved).toEqual([]);
+
+    w.log.listed.push(ours);
+    await w.workers().reconcile([run]);
+    expect(w.log.worktreesRemoved).toEqual([ours]);
+    expect((await w.store.workerForSession("ses_AbCdEfGhIjKlMn"))?.state).toBe(
+      "removed",
+    );
+  });
+
+  await test("a remote spawn cut short before its directory was recorded is cleaned up by the worker's name on the host", async () => {
+    const w = world("apply");
+    const worktreesRemoved: string[] = [];
+    const spy = mockRemoteClient(() => ({
+      session: { remove: () => Promise.resolve() },
+      worktree: {
+        list: ({ projectID }: { projectID: string }) =>
+          Promise.resolve(
+            projectID === "prj_remote"
+              ? [
+                  { directory: "/srv/box" },
+                  { directory: "/srv/box-wt/pstack-abcdefghijklmn" },
+                  { directory: "/srv/box-wt/pstack-zzzzzzzzzzzzzz" },
+                ]
+              : [],
+          ),
+        remove: ({ directory }: { directory: string }) => {
+          worktreesRemoved.push(directory);
+          return Promise.resolve();
+        },
+      },
+    }));
+    try {
+      const run = await w.store.createRun("ses_parent");
+      await w.store.putWorker({
+        id: "ses_AbCdEfGhIjKlMn",
+        runID: run.id,
+        parentID: "ses_parent",
+        agent: "general",
+        description: "d",
+        placement: "host",
+        linked: false,
+        host: { name: "box", url: "https://box.invalid" },
+        projectID: "prj_remote",
+        createdWorktree: true,
+        state: "pending",
+        boot: "earlier-process",
+        created: 1,
+        updated: 1,
+      });
+      const workers = new Workers(w.ctx, {
+        store: w.store,
+        options: {
+          hosts: [
+            { name: "box", url: "https://box.invalid", directory: "/srv/box" },
+          ],
+          subagentDepth: 2,
+        },
+        ensureRun: (sessionID) => w.store.createRun(sessionID),
+        location: async (...args: [string, string, AbortSignal]) => ({
+          agent: (await w.ctx.agent.get({ agentID: args[1] })).data,
+          models: await w.ctx.model.list(),
+        }),
+      });
+      await workers.reconcile([run]);
+      expect(worktreesRemoved).toEqual(["/srv/box-wt/pstack-abcdefghijklmn"]);
+      expect(
+        await w.store.workerForSession("ses_AbCdEfGhIjKlMn"),
+      ).toMatchObject({ state: "removed" });
+    } finally {
+      spy.mock.restore();
+    }
   });
 
   await test("a remote worker whose host is no longer configured is reported without stopping the reconciliation of the others", async () => {
@@ -1993,6 +2141,7 @@ await describe("workers-lifecycle", async () => {
             return Promise.reject(new Error("disk full"));
           return Promise.resolve({ directory: "/srv/host-wt-1" });
         },
+        list: () => Promise.resolve([]),
         remove: ({ directory }: { directory: string }) => {
           if (worktreeRemoveFails)
             return Promise.reject(new Error("worktree busy"));

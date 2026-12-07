@@ -271,7 +271,11 @@ export function world(fx: Fixture, options: WorldOptions = {}) {
       create: async (input: Record<string, unknown>) => {
         log.worktreesCreated.push(input);
         const n = fx.nextWorktree();
-        const directory = path.join(fx.root, `wt-${String(n)}`);
+        const name = input["name"];
+        const directory = path.join(
+          fx.root,
+          typeof name === "string" ? name : `wt-${String(n)}`,
+        );
         const branch = input["branch"];
         await git(
           project,
@@ -286,6 +290,13 @@ export function world(fx: Fixture, options: WorldOptions = {}) {
       },
       remove: io(({ directory }: { directory: string }) => {
         log.worktreesRemoved.push(directory);
+      }),
+      list: io(async () => {
+        const listing = await git(project, "worktree", "list", "--porcelain");
+        return listing
+          .split("\n")
+          .filter((line) => line.startsWith("worktree "))
+          .map((line) => ({ directory: line.slice("worktree ".length) }));
       }),
     },
     permission: {

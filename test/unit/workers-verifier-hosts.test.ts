@@ -61,6 +61,101 @@ const shellCheck = (id: string, exit: number, command = CHECK) => ({
 
 let fx: Fixture;
 let sha: string;
+let pairs = 0;
+
+async function hostedPair() {
+  const hostDirectory = path.join(
+    fx.root,
+    `verifier-worktree-${String(++pairs)}`,
+  );
+  await git(
+    fx.project,
+    "worktree",
+    "add",
+    "-q",
+    "--detach",
+    hostDirectory,
+    sha,
+  );
+  const t = remoteWorkerWorld(fx, { sha }, {}, 300);
+  const host = world(fx, { project: hostDirectory });
+  const hostWorkers = host.workers();
+  const control: {
+    tamper?: ((reply: unknown) => unknown) | undefined;
+    unreachable?: ReadonlySet<string> | undefined;
+  } = {};
+  const rpc = t.host.client.rpc();
+  Object.assign(rpc, {
+    verifierReceipt: async (input: { sessionID: string; runID: string }) => {
+      if (control.unreachable?.has(input.sessionID) === true)
+        throw new Error("host unreachable");
+      const reply = await hostWorkers.hostedReceipt(
+        input.sessionID,
+        input.runID,
+        signal,
+      );
+      return control.tamper ? control.tamper(reply) : reply;
+    },
+  });
+  t.host.client.rpc = () => rpc;
+
+  await registerRunTool(
+    host.ctx,
+    host.store,
+    hooks({
+      hostedVerdict: (input, context) =>
+        hostWorkers.recordHostedVerdict(input, context),
+    }),
+  );
+  await registerRunTool(
+    t.w.ctx,
+    t.w.store,
+    hooks({
+      hostedVerdicts: (run, abort) => t.workers.hostedVerdicts(run, abort),
+    }),
+  );
+  const tool = (world: typeof host) => {
+    const execute: unknown = must(
+      world.registered.find((entry) => entry.name === "run"),
+    ).execute;
+    if (!isExecute(execute)) throw new Error("no run tool");
+    return execute;
+  };
+  const ownerRun = (input: RunInput) =>
+    tool(t.w)(input, toolContext("ses_parent"));
+  const verifierRun = (id: string, input: RunInput) =>
+    tool(host)(input, toolContext(id));
+  const place = async () => {
+    const spawned = await toResult(
+      t.workers.spawn(
+        spawnInput({ host: "box", ref: "main", sha, verifier: true }),
+        t.w.context,
+      ),
+    );
+    const id = text(spawned.metadata["sessionID"]);
+    host.sessions.set(id, {
+      id,
+      location: { directory: hostDirectory },
+      metadata: must(t.host.sessions.get(id)).metadata,
+    });
+    host.transcripts[id] = [
+      shellCheck("check_green", 0),
+      shellCheck("check_red", 1),
+    ];
+    return id;
+  };
+  return {
+    place,
+    t,
+    host,
+    hostWorkers,
+    hostDirectory,
+    ownerRun,
+    verifierRun,
+    control,
+    rpc,
+  };
+}
 
 await describe("a hosted verifier proves completion to the owner from its own host", async () => {
   beforeAll(async () => {
@@ -72,60 +167,16 @@ await describe("a hosted verifier proves completion to the owner from its own ho
   });
 
   await test("only the host's own receipts for the verified placement, at the head it still holds, complete the run", async () => {
-    const hostDirectory = path.join(fx.root, "verifier-worktree");
-    await git(
-      fx.project,
-      "worktree",
-      "add",
-      "-q",
-      "--detach",
+    const {
+      t,
+      host,
+      hostWorkers,
       hostDirectory,
-      sha,
-    );
-    const t = remoteWorkerWorld(fx, { sha }, {}, 300);
-    const host = world(fx, { project: hostDirectory });
-    const hostWorkers = host.workers();
-    let tamper: ((reply: unknown) => unknown) | undefined;
-    const rpc = t.host.client.rpc();
-    Object.assign(rpc, {
-      verifierReceipt: async (input: { sessionID: string; runID: string }) => {
-        const reply = await hostWorkers.hostedReceipt(
-          input.sessionID,
-          input.runID,
-          signal,
-        );
-        return tamper ? tamper(reply) : reply;
-      },
-    });
-    t.host.client.rpc = () => rpc;
-
-    await registerRunTool(
-      host.ctx,
-      host.store,
-      hooks({
-        hostedVerdict: (input, context) =>
-          hostWorkers.recordHostedVerdict(input, context),
-      }),
-    );
-    await registerRunTool(
-      t.w.ctx,
-      t.w.store,
-      hooks({
-        hostedVerdicts: (run, abort) => t.workers.hostedVerdicts(run, abort),
-      }),
-    );
-    const tool = (world: typeof host) => {
-      const execute: unknown = must(
-        world.registered.find((entry) => entry.name === "run"),
-      ).execute;
-      if (!isExecute(execute)) throw new Error("no run tool");
-      return execute;
-    };
-    const ownerRun = (input: RunInput) =>
-      tool(t.w)(input, toolContext("ses_parent"));
-    const verifierRun = (id: string, input: RunInput) =>
-      tool(host)(input, toolContext(id));
-
+      ownerRun,
+      verifierRun,
+      control,
+      rpc,
+    } = await hostedPair();
     try {
       const run = await t.w.store.ensureRun("ses_parent");
       await t.w.store.updateRun(run.id, (current) => ({
@@ -143,8 +194,28 @@ await describe("a hosted verifier proves completion to the owner from its own ho
         ),
       ).toContain("requires its verifier on a separate host");
 
-      // A host that does not speak this release's protocol is refused at placement and leaves nothing behind.
+      // A host on another release is refused at placement, for any worker, and leaves nothing behind. Release 0.4.0
+      // reported its own version and worker protocol 1.
       const identity = rpc.identity;
+      rpc.identity = () =>
+        Promise.resolve({
+          version: "0.4.0",
+          upstream: release.upstream,
+          workerProtocol: 1,
+          workerRules: "/srv/pkg/skills/poteto-mode/worker.md",
+        });
+      for (const verifier of [true, false])
+        expect(
+          await message(
+            t.workers.spawn(
+              spawnInput({ host: "box", ref: "main", sha, verifier }),
+              t.w.context,
+            ),
+          ),
+        ).toContain(
+          "same pstack version, upstream revision and worker protocol",
+        );
+      // This release's version with another protocol is refused as well.
       rpc.identity = () =>
         Promise.resolve({
           ...release,
@@ -154,18 +225,12 @@ await describe("a hosted verifier proves completion to the owner from its own ho
       expect(
         await message(
           t.workers.spawn(
-            spawnInput({ host: "box", ref: "main", sha, verifier: true }),
+            spawnInput({ host: "box", ref: "main", sha }),
             t.w.context,
           ),
         ),
       ).toContain("same pstack version, upstream revision and worker protocol");
       expect(t.host.sessions.size).toBe(0);
-      await toResult(
-        t.workers.spawn(
-          spawnInput({ host: "box", ref: "main", sha }),
-          t.w.context,
-        ),
-      );
       rpc.identity = identity;
 
       const spawned = await toResult(
@@ -235,14 +300,14 @@ await describe("a hosted verifier proves completion to the owner from its own ho
 
       // A reply that does not describe the verified placement is not accepted.
       await verifierRun(verifierID, verdict());
-      tamper = (reply) =>
+      control.tamper = (reply) =>
         JSON.parse(
           JSON.stringify(reply).replace(sha, "e".repeat(sha.length)),
         ) as unknown;
       expect(await message(complete())).toContain(
         "does not match the verified placement",
       );
-      tamper = undefined;
+      control.tamper = undefined;
 
       // A receipt stops counting once the host's worktree leaves the verified head.
       await git(
@@ -257,7 +322,9 @@ await describe("a hosted verifier proves completion to the owner from its own ho
         "-m",
         "drift",
       );
-      expect(await message(complete())).toContain("holds no current receipt");
+      expect(await message(complete())).toContain(
+        "recorded receipt no longer holds",
+      );
       expect(await message(verifierRun(verifierID, verdict()))).toContain(
         "not the head this verifier was assigned",
       );
@@ -269,13 +336,13 @@ await describe("a hosted verifier proves completion to the owner from its own ho
         verify: { head: sha, check: "npm run verify", remote: true },
       });
       let queriedOldVerifier = false;
-      tamper = (reply) => {
+      control.tamper = (reply) => {
         queriedOldVerifier = true;
         return reply;
       };
       expect(await message(complete())).toContain(refusal("None is on file."));
       expect(queriedOldVerifier).toBe(false);
-      tamper = undefined;
+      control.tamper = undefined;
       await ownerRun({
         action: "update",
         verify: { head: sha, check: CHECK, remote: true },
@@ -299,6 +366,99 @@ await describe("a hosted verifier proves completion to the owner from its own ho
     } finally {
       t.done();
       hostWorkers.dispose();
+    }
+  });
+
+  const verdict = (extra: Partial<RunInput> = {}): RunInput => ({
+    action: "verdict",
+    patch: "0123456789abcdef0123",
+    result: "PASS",
+    evidence: "check_green",
+    ...extra,
+  });
+
+  await test("a verifier that failed without a receipt can be replaced, and the replacement's PASS completes the run", async () => {
+    const pair = await hostedPair();
+    const { t, ownerRun, verifierRun } = pair;
+    try {
+      const run = await t.w.store.ensureRun("ses_parent");
+      await t.w.store.updateRun(run.id, (current) => ({
+        ...current,
+        verify: { head: sha, check: CHECK, remote: true },
+      }));
+      const failed = await pair.place();
+      await t.w.store.updateWorker(run.id, failed, (worker) => ({
+        ...worker,
+        state: "failed",
+      }));
+      const refusal = await message(
+        ownerRun({ action: "complete", reason: "verified" }),
+      );
+      expect(refusal).toContain("None is on file");
+      expect(refusal).not.toContain("No current receipt");
+
+      // A verifier that is still working, or finished without a verdict, is not a failed attempt.
+      const replacement = await pair.place();
+      expect(
+        await message(ownerRun({ action: "complete", reason: "verified" })),
+      ).toContain(`No current receipt from: ${replacement}`);
+
+      await verifierRun(replacement, verdict());
+      expect(
+        (await ownerRun({ action: "complete", reason: "verified" })).content,
+      ).toContain("(complete: verified)");
+    } finally {
+      t.done();
+      pair.hostWorkers.dispose();
+    }
+  });
+
+  await test("an unreachable or stale verifier, and a FAIL it recorded, still block a run that another verifier passed", async () => {
+    const pair = await hostedPair();
+    const { t, host, ownerRun, verifierRun, control } = pair;
+    try {
+      const run = await t.w.store.ensureRun("ses_parent");
+      await t.w.store.updateRun(run.id, (current) => ({
+        ...current,
+        verify: { head: sha, check: CHECK, remote: true },
+      }));
+      const first = await pair.place();
+      await t.w.store.updateWorker(run.id, first, (worker) => ({
+        ...worker,
+        state: "failed",
+      }));
+      const second = await pair.place();
+      await verifierRun(second, verdict());
+      const complete = () =>
+        message(ownerRun({ action: "complete", reason: "verified" }));
+
+      // The failed verifier's host cannot be asked, so its answer is unknown.
+      control.unreachable = new Set([first]);
+      expect(await complete()).toContain(
+        `No current receipt from: ${first} on box: host unreachable`,
+      );
+      control.unreachable = undefined;
+
+      // It recorded a PASS whose evidence the host no longer holds, so its answer is unknown as well.
+      await verifierRun(first, verdict());
+      const evidence = must(host.transcripts[first]);
+      host.transcripts[first] = [];
+      expect(await complete()).toContain(
+        `No current receipt from: ${first} on box: its recorded receipt no longer holds`,
+      );
+      host.transcripts[first] = evidence;
+
+      // A FAIL it recorded counts against the head, whoever else passed.
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      await verifierRun(
+        first,
+        verdict({ result: "FAIL", evidence: "check_red" }),
+      );
+      expect(await complete()).toContain(`a verifier recorded FAIL at ${sha}`);
+      expect((await t.w.store.getRun(run.id))?.status).toBe("active");
+    } finally {
+      t.done();
+      pair.hostWorkers.dispose();
     }
   });
 });

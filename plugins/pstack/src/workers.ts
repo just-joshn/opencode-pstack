@@ -64,6 +64,43 @@ const exec = promisify(execFile);
 const PLACEMENT_TIMEOUT_MS = 15_000;
 const PLACEMENT_RETRY_MS = 200;
 
+const WORKTREE_TOKEN_LENGTH = 14;
+
+function worktreeName(requested: string | undefined, workerID: string) {
+  const base = (requested ?? "")
+    .toLowerCase()
+    .replaceAll(/[^a-z0-9]+/g, "-")
+    .replaceAll(/^-+|-+$/g, "")
+    .slice(0, 40);
+  return `${base || "pstack"}-${workerID.slice(-WORKTREE_TOKEN_LENGTH).toLowerCase()}`;
+}
+
+function ownsWorktree(directory: string, workerID: string) {
+  return path
+    .basename(directory)
+    .endsWith(`-${workerID.slice(-WORKTREE_TOKEN_LENGTH).toLowerCase()}`);
+}
+
+type WorktreeClient = Pick<Ctx["worktree"], "list" | "remove">;
+
+async function reclaimWorktree(
+  api: WorktreeClient,
+  projectID: string,
+  worker: Pick<WorkerRecord, "id" | "directory">,
+) {
+  if (filled(worker.directory)) {
+    await api.remove({
+      projectID,
+      directory: worker.directory,
+      force: false,
+    });
+    return;
+  }
+  for (const entry of await api.list({ projectID }))
+    if (ownsWorktree(entry.directory, worker.id))
+      await api.remove({ projectID, directory: entry.directory, force: false });
+}
+
 function withText<Key extends string>(key: Key, value: unknown) {
   const result: Partial<Record<Key, string>> = {};
   if (filled(value)) result[key] = value;
@@ -707,6 +744,11 @@ export interface WorkerDeps {
   ) => Promise<LocationInventory>;
   readonly moveTimeout?: number;
   readonly watchTimeout?: number;
+}
+
+interface ChildIDs {
+  readonly runID: string;
+  readonly id: string;
 }
 
 interface Checkout {
@@ -1373,12 +1415,21 @@ export class Workers {
     });
   }
 
+  private async discardCheckout(
+    child: ChildIDs,
+    projectID: string,
+    place: { readonly directory: string; readonly created: boolean },
+    reason: string,
+  ) {
+    if (!place.created) return;
+    await this.removeWorktree(projectID, place);
+    await this.setState(child, "removed", reason);
+  }
+
   private async checkout(
     input: SpawnInput,
-    caller: {
-      readonly projectID: string;
-      readonly location: { readonly directory: string };
-    },
+    caller: CallerSession,
+    child: ChildIDs,
     signal: AbortSignal,
   ): Promise<Checkout> {
     const sanitized = await this.sanitizedOutput(input, caller, signal);
@@ -1407,12 +1458,17 @@ export class Workers {
           created: false,
           targetSha: undefined,
         }
-      : await this.createdCheckout(input, caller, parentRoot, signal);
+      : await this.createdCheckout(input, caller, parentRoot, child, signal);
     try {
       return await this.verifiedCheckout(input, place, signal);
     } catch (error) {
       return rethrowAfterCleanup(error, () =>
-        this.removeWorktree(caller.projectID, place),
+        this.discardCheckout(
+          child,
+          caller.projectID,
+          place,
+          "its checkout could not be verified",
+        ),
       );
     }
   }
@@ -1499,26 +1555,50 @@ export class Workers {
 
   private async createdCheckout(
     input: SpawnInput,
-    caller: { readonly projectID: string },
+    caller: CallerSession,
     parentRoot: string,
+    child: ChildIDs,
     signal: AbortSignal,
   ) {
     signal.throwIfAborted();
     const targetSha = filled(input.ref)
       ? await commitOf(parentRoot, input.ref, signal)
       : undefined;
-    // Keep waiting for the OpenCode reply so checkout can remove the worktree on cancellation.
-    const worktree = await this.ctx.worktree.create({
+    await this.deps.store.putWorker({
+      ...pendingWorker(input, { ...child, parentID: caller.id }),
+      placement: "worktree",
+      linked: true,
       projectID: caller.projectID,
-      from: parentRoot,
-      ...withText("branch", targetSha),
-      ...withText("name", input.name),
+      ...withText("ref", input.ref),
+      createdWorktree: true,
     });
-    return {
-      directory: await realpathOrResolveMissing(worktree.directory),
-      created: true,
-      targetSha,
-    };
+    try {
+      // Keep waiting for the OpenCode reply so checkout can remove the worktree on cancellation.
+      const created = await this.ctx.worktree.create({
+        projectID: caller.projectID,
+        from: parentRoot,
+        ...withText("branch", targetSha),
+        name: worktreeName(input.name, child.id),
+      });
+      const directory = await realpathOrResolveMissing(created.directory);
+      await this.deps.store.updateWorker(child.runID, child.id, (current) => ({
+        ...current,
+        directory,
+      }));
+      return { directory, created: true, targetSha };
+    } catch (error) {
+      return rethrowAfterCleanup(error, () =>
+        this.discardSpawn(child, "its checkout could not be created"),
+      );
+    }
+  }
+
+  private async discardSpawn(child: ChildIDs, reason: string) {
+    const record = await this.deps.store.getWorker(child.runID, child.id);
+    if (!record) return;
+    const owner = await this.deps.store.getRun(child.runID);
+    if (!owner) return;
+    await this.removeInterruptedSpawn(owner, record, reason);
   }
 
   private async verifiedCheckout(
@@ -1645,7 +1725,8 @@ export class Workers {
   ) {
     await this.assertSubagent(context, input.agent);
     const { signal } = context;
-    const place = await this.checkout(input, caller, signal);
+    const child = { runID: run.id, id: newSessionID() };
+    const place = await this.checkout(input, caller, child, signal);
     const { sha } = place;
     if (!filled(sha))
       await this.assertExternalDirectory(context, place.directory);
@@ -1657,7 +1738,12 @@ export class Workers {
       rejected,
     ).catch((error: unknown) =>
       rethrowAfterCleanup(error, () =>
-        this.removeWorktree(caller.projectID, place),
+        this.discardCheckout(
+          child,
+          caller.projectID,
+          place,
+          "no worker model could be confirmed at its checkout",
+        ),
       ),
     );
     const permissions = workerPermissions(caller, input.readOnly ?? false);
@@ -1667,11 +1753,12 @@ export class Workers {
         caller,
         run,
         choice,
-        place,
+        { child, place },
         permissions,
         signal,
       );
     return this.spawnLinked(input, context, caller, run, choice, {
+      child,
       place: { ...place, sha },
       permissions,
     });
@@ -1695,14 +1782,14 @@ export class Workers {
     run: RunRecord,
     choice: WorkerModel,
     placement: {
+      readonly child: ChildIDs;
       readonly place: Checkout & { readonly sha: string };
       readonly permissions: readonly PermissionRule[];
     },
   ) {
-    const { place, permissions } = placement;
+    const { child, place, permissions } = placement;
     const { signal } = context;
     const { resolved, model, agent, agentModel } = choice;
-    const child = { runID: run.id, id: newSessionID() };
     // Pending until the brief: the move runs a control-only round of its own, which is not the worker's work.
     await this.deps.store.putWorker({
       ...pendingWorker(
@@ -1714,6 +1801,7 @@ export class Workers {
       placement: input.worktree === true ? "worktree" : "directory",
       linked: true,
       directory: place.directory,
+      projectID: caller.projectID,
       ...withText("branch", place.branch),
       ...withText("ref", input.ref),
       sha: place.sha,
@@ -1768,12 +1856,13 @@ export class Workers {
           child,
           "its move into the checkout was not confirmed in time",
         );
+        // A fresh ID: the abandoned session's ID is spent.
         return await this.spawnIndependent(
           input,
           caller,
           run,
           choice,
-          place,
+          { child: { runID: run.id, id: newSessionID() }, place },
           permissions,
           signal,
         );
@@ -1859,7 +1948,7 @@ export class Workers {
     caller: CallerSession,
     run: RunRecord,
     { resolved, model, agent, agentModel }: WorkerModel,
-    place: Checkout,
+    { child, place }: { readonly child: ChildIDs; readonly place: Checkout },
     permissions: readonly PermissionRule[],
     signal: AbortSignal,
   ) {
@@ -1868,7 +1957,6 @@ export class Workers {
     const reason = filled(place.sha)
       ? "its linked move could not be confirmed"
       : "it has a separate temporary output directory";
-    const child = { runID: run.id, id: newSessionID() };
     const sessionID = child.id;
     await this.deps.store.putWorker({
       ...pendingWorker(
@@ -1880,6 +1968,7 @@ export class Workers {
       placement: "independent",
       linked: false,
       directory: place.directory,
+      projectID: caller.projectID,
       ...withText("branch", place.branch),
       ...withText("ref", input.ref),
       ...withText("sha", place.sha),
@@ -2152,7 +2241,6 @@ export class Workers {
     );
     const client = this.client(host);
     const sessionID = newSessionID();
-    let place: { projectID: string; directory: string } | undefined;
     let releaseFetchedRef: (() => Promise<void>) | undefined;
     try {
       const at = { location: { directory: host.directory } };
@@ -2169,20 +2257,9 @@ export class Workers {
         ref,
         input.sha,
         signal,
-        input.verifier === true,
       );
       releaseFetchedRef = cleanup;
       signal.throwIfAborted();
-      // Not cancellable, as with a local worktree: the catch below can remove it only once its directory is known.
-      const { directory } = await client.worktree.create({
-        projectID: location.project.id,
-        from: location.directory,
-        branch: input.sha,
-        ...withText("name", input.name),
-      });
-      place = { projectID: location.project.id, directory };
-      releaseFetchedRef = undefined;
-      await cleanup();
       await this.deps.store.putWorker({
         ...pendingWorker(input, {
           id: sessionID,
@@ -2192,7 +2269,6 @@ export class Workers {
         placement: "host",
         linked: false,
         host: { name: host.name, url: host.url },
-        directory,
         projectID: location.project.id,
         ref,
         sha: input.sha,
@@ -2201,6 +2277,18 @@ export class Workers {
           : {}),
         createdWorktree: true,
       });
+      const { directory } = await client.worktree.create({
+        projectID: location.project.id,
+        from: location.directory,
+        branch: input.sha,
+        name: worktreeName(input.name, sessionID),
+      });
+      releaseFetchedRef = undefined;
+      await this.deps.store.updateWorker(run.id, sessionID, (current) => ({
+        ...current,
+        directory,
+      }));
+      await cleanup();
       await client.session.create(
         {
           id: sessionID,
@@ -2233,12 +2321,7 @@ export class Workers {
       );
       if (head !== input.sha)
         throw new Error(`the worker's HEAD is ${head}, expected ${input.sha}`);
-      const workerRules = await this.hostIdentity(
-        client,
-        directory,
-        signal,
-        input.verifier === true,
-      );
+      const workerRules = await this.hostIdentity(client, directory, signal);
       const { resolved, model } = await this.hostWorkerModel(
         client,
         directory,
@@ -2323,7 +2406,7 @@ export class Workers {
       };
     } catch (error) {
       return this.discardHostSpawn(
-        { client, host, runID: run.id, sessionID, place, releaseFetchedRef },
+        { client, host, run, sessionID, releaseFetchedRef },
         error,
       );
     }
@@ -2389,14 +2472,13 @@ export class Workers {
     start: {
       readonly client: HostClient;
       readonly host: HostOption;
-      readonly runID: string;
+      readonly run: RunRecord;
       readonly sessionID: string;
-      readonly place: { projectID: string; directory: string } | undefined;
       readonly releaseFetchedRef: (() => Promise<void>) | undefined;
     },
     error: unknown,
   ): Promise<never> {
-    const { client, host, runID, sessionID, place, releaseFetchedRef } = start;
+    const { client, host, run, sessionID, releaseFetchedRef } = start;
     let failure = error;
     const keep = (cleanupError: unknown) => {
       failure = appendCleanupError(failure, cleanupError);
@@ -2407,17 +2489,25 @@ export class Workers {
       .remove({ sessionID })
       .catch(ignoreSessionNotFound)
       .catch(keep);
-    if (place)
-      await client.worktree.remove({ ...place, force: false }).catch(keep);
-    try {
-      await this.setState(
-        { runID, id: sessionID },
-        "removed",
-        "the host could not start it",
-      );
-    } catch (stateError) {
-      keep(stateError);
-    }
+    let checkoutGone = true;
+    const record = await this.deps.store.getWorker(run.id, sessionID);
+    if (record?.createdWorktree === true && filled(record.projectID))
+      try {
+        await reclaimWorktree(client.worktree, record.projectID, record);
+      } catch (cleanupError) {
+        checkoutGone = false;
+        keep(cleanupError);
+      }
+    if (checkoutGone)
+      try {
+        await this.setState(
+          { runID: run.id, id: sessionID },
+          "removed",
+          "the host could not start it",
+        );
+      } catch (stateError) {
+        keep(stateError);
+      }
     throw new Error(
       `BLOCKED: Host ${host.name} could not start the worker: ${errorText(failure)}`,
       { cause: error },
@@ -2457,7 +2547,6 @@ export class Workers {
     client: ReturnType<typeof OpenCode.make>,
     directory: string,
     signal: AbortSignal,
-    verifier: boolean,
   ) {
     const at = { location: { directory }, signal };
     const value = await client.rpc(PstackRpc).identity({}, at);
@@ -2465,8 +2554,7 @@ export class Workers {
       !isRecord(value) ||
       value["version"] !== release.version ||
       value["upstream"] !== release.upstream ||
-      (value["workerProtocol"] !== release.workerProtocol &&
-        (verifier || value["workerProtocol"] !== 1)) ||
+      value["workerProtocol"] !== release.workerProtocol ||
       typeof value["workerRules"] !== "string"
     )
       throw new Error(
@@ -2500,7 +2588,6 @@ export class Workers {
     ref: string,
     sha: string,
     signal: AbortSignal,
-    verifier: boolean,
   ) {
     const sessionID = newSessionID();
     const privateRef = `refs/pstack/placements/${sessionID}`;
@@ -2538,7 +2625,7 @@ export class Workers {
     try {
       const expected = repositoryKey(repository);
       await this.activateHostLocation(client, sessionID, signal);
-      await this.hostIdentity(client, directory, signal, verifier);
+      await this.hostIdentity(client, directory, signal);
       // The verification session only needs fetch endpoints; strip URL user info before recording its output.
       const listFetchRemotes = String.raw`git remote -v | sed -nE '/ \(fetch\)$/ { s#(://)[^/@[:space:]]*@#\1#; p; }'`;
       const remotes = await this.remoteShell(
@@ -2922,9 +3009,10 @@ export class Workers {
       signal,
     );
     const receipt = await this.deps.store.getReceipt(runID, sessionID);
+    if (!receipt) return { receipt: null };
     const holds =
       head === assigned &&
-      receipt?.head === head &&
+      receipt.head === head &&
       receipt.check === check &&
       (await executedCheck(
         this.ctx,
@@ -2934,9 +3022,12 @@ export class Workers {
         head,
         signal,
       )) === receipt.check;
-    if (!holds) return { receipt: null };
     const latest = await this.deps.store.getReceipt(runID, sessionID);
-    return { receipt: latest?.id === receipt.id ? latest : null };
+    if (!holds || latest?.id !== receipt.id)
+      throw new Error(
+        "its recorded receipt no longer holds at the pinned head",
+      );
+    return { receipt: latest };
   }
 
   async hostedVerdicts(run: RunRecord, signal: AbortSignal) {
@@ -2948,7 +3039,7 @@ export class Workers {
         !isGone(worker),
     );
     const results = await Promise.allSettled(
-      verifiers.map(async (worker): Promise<VerdictRecord> => {
+      verifiers.map(async (worker): Promise<VerdictRecord | undefined> => {
         const reply = await this.remoteClient(worker)
           .rpc(PstackRpc)
           .verifierReceipt(
@@ -2959,7 +3050,11 @@ export class Workers {
             },
           );
         const receipt = isRecord(reply) ? reply["receipt"] : undefined;
-        if (receipt === null) throw new Error("it holds no current receipt");
+        if (receipt === null) {
+          if (worker.state === "failed" || worker.state === "interrupted")
+            return undefined;
+          throw new Error("it holds no current receipt");
+        }
         if (
           !isHostedReceipt(receipt) ||
           receipt.runID !== run.id ||
@@ -2990,7 +3085,9 @@ export class Workers {
     );
     return {
       verdicts: results.flatMap((result) =>
-        result.status === "fulfilled" ? [result.value] : [],
+        result.status === "fulfilled" && result.value !== undefined
+          ? [result.value]
+          : [],
       ),
       failures: results.flatMap((result, index) =>
         result.status === "rejected"
@@ -3402,36 +3499,26 @@ export class Workers {
     }));
   }
 
-  /**
-   * Removes the session and created checkout of a spawn an earlier process cut short before its brief. A failure keeps
-   * the record as it was, so the next start retries instead of marking a half-removed spawn as removed. Each order
-   * leaves a retry able to finish. An already absent session is expected if the crash preceded its creation.
-   */
-  private async removeInterruptedSpawn(run: RunRecord, worker: WorkerRecord) {
+  private async removeInterruptedSpawn(
+    run: RunRecord,
+    worker: WorkerRecord,
+    reason = "its spawn was interrupted before the brief",
+  ) {
     try {
       if (worker.host) {
         const client = this.remoteClient(worker);
         await client.session
           .remove({ sessionID: worker.id })
           .catch(ignoreSessionNotFound);
-        if (
-          worker.createdWorktree === true &&
-          filled(worker.directory) &&
-          filled(worker.projectID)
-        )
-          await client.worktree.remove({
-            projectID: worker.projectID,
-            directory: worker.directory,
-            force: false,
-          });
+        if (worker.createdWorktree === true && filled(worker.projectID))
+          await reclaimWorktree(client.worktree, worker.projectID, worker);
       } else {
-        if (worker.createdWorktree === true && filled(worker.directory)) {
-          const owner = await getSessionIfFound(this.ctx, run.sessionID);
-          if (owner)
-            await this.removeWorktree(owner.projectID, {
-              directory: worker.directory,
-              created: true,
-            });
+        if (worker.createdWorktree === true) {
+          const projectID =
+            worker.projectID ??
+            (await getSessionIfFound(this.ctx, run.sessionID))?.projectID;
+          if (filled(projectID))
+            await reclaimWorktree(this.ctx.worktree, projectID, worker);
         }
         await this.ctx.session
           .remove({ sessionID: worker.id })
@@ -3444,11 +3531,7 @@ export class Workers {
       );
       return;
     }
-    await this.setState(
-      worker,
-      "removed",
-      "its spawn was interrupted before the brief",
-    );
+    await this.setState(worker, "removed", reason);
   }
 
   async reconcile(runs: readonly RunRecord[]) {
