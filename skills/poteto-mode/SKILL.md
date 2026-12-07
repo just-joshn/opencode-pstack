@@ -8,7 +8,7 @@ color: yellow
 
 # Poteto mode
 
-Read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before following this skill. Its mappings apply to the Cursor instructions below and in supporting files.
+In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
 
 Bundled skills live at `../<name>/SKILL.md` from this file, so put this file's absolute path in every `poteto-agent` prompt.
 

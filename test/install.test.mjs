@@ -157,14 +157,18 @@ let serverExit;
 let serverLog = "";
 let pkgDir;
 let api;
+let cli;
+let project;
+let configDir;
 
 before(async () => {
   root = await realpath(
     await mkdtemp(path.join(process.env.PSTACK_TEST_TMP ?? tmpdir(), "pstack-install-")),
   );
   const fixture = path.join(root, "fixture");
-  const project = path.join(root, "project");
+  project = path.join(root, "project");
   const home = path.join(root, "home");
+  configDir = path.join(home, ".config", "opencode");
   await Promise.all([
     mkdir(fixture, { recursive: true }),
     mkdir(project),
@@ -234,20 +238,25 @@ before(async () => {
 
   const port = await freePort();
   const password = crypto.randomUUID();
+  const url = `http://127.0.0.1:${port}`;
+  const env = {
+    PATH: process.env.PATH,
+    HOME: home,
+    XDG_CONFIG_HOME: path.dirname(configDir),
+    XDG_CACHE_HOME: path.join(home, ".cache"),
+    XDG_DATA_HOME: path.join(home, ".data"),
+    XDG_STATE_HOME: path.join(home, ".state"),
+    OPENCODE_PASSWORD: password,
+  };
+  cli = (...args) => run("opencode", [...args, "--server", url], {
+    cwd: project, env, timeout: 15_000,
+  });
   server = spawn(
     "opencode",
     ["serve", "--hostname", "127.0.0.1", "--port", String(port)],
     {
       cwd: project,
-      env: {
-        PATH: process.env.PATH,
-        HOME: home,
-        XDG_CONFIG_HOME: path.join(home, ".config"),
-        XDG_CACHE_HOME: path.join(home, ".cache"),
-        XDG_DATA_HOME: path.join(home, ".data"),
-        XDG_STATE_HOME: path.join(home, ".state"),
-        OPENCODE_PASSWORD: password,
-      },
+      env,
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
@@ -260,7 +269,7 @@ before(async () => {
     "content-type": "application/json",
   };
   api = async (route, body) => {
-    const response = await fetch(`http://127.0.0.1:${port}${route}`, {
+    const response = await fetch(`${url}${route}`, {
       headers,
       ...(body === undefined
         ? {}
@@ -310,14 +319,12 @@ test("installed tarball registers the pstack plugin, skills and agents", async (
       path.join(pkgDir, "skills/poteto-mode/scripts/watch-pr/watch-pr"),
       constants.X_OK,
     );
-    await access(path.join(pkgDir, "LICENSES/cursor-team-kit/LICENSE"));
+    await access(path.join(pkgDir, "LICENSE"));
 
     const agents = await api("/api/agent");
     for (const id of [
       AGENT,
       "pstack/comment-sicko",
-      "ci-watcher",
-      "thermo-nuclear-code-quality-review",
     ]) {
       assert.equal(
         agents.find((agent) => agent.id === id)?.mode,
@@ -465,4 +472,113 @@ test("setup-pstack attaches the OpenCode setup instructions", async () => {
       (message) => text(message.content).includes("docs/harness/opencode.md#setup-pstack"),
     ),
   );
+});
+
+function hasMessageText(request, marker) {
+  return request.messages.some((message) => text(message.content).includes(marker));
+}
+
+function hasToolResultText(request, marker) {
+  return request.messages.some((message) =>
+    message.role === "tool" && text(message.content).includes(marker));
+}
+
+async function promptSession(title, prompt) {
+  const session = await api("/api/session", {
+    title,
+    model: { providerID: "scripted", id: "test" },
+  });
+  await api(`/api/session/${session.id}/prompt`, { text: prompt });
+  return session;
+}
+
+test("the installed comment reviewer reads the scoped diff and cannot write a file", async () => {
+  const diff = path.join(project, "review-input.diff");
+  const target = path.join(project, "reviewer-output.txt");
+  await writeFile(diff, "+ // REVIEW_SCOPED_COMMENT\n");
+  let dispatched = false;
+  let writeAttempted = false;
+  model.script = (request) => {
+    if (!request.tools?.length) return { text: "Review probe" };
+    if (hasMessageText(request, "REVIEW_CHILD") &&
+        hasMessageText(request, "You are a subagent spawned by another session.")) {
+      if (!request.messages.some((message) => message.role === "tool")) {
+        return { call: { name: "read", input: { path: diff } } };
+      }
+      if (!writeAttempted && hasToolResultText(request, "REVIEW_SCOPED_COMMENT")) {
+        writeAttempted = true;
+        return { call: { name: "write", input: { path: target, content: "fixture write" } } };
+      }
+      return { text: "REVIEW_CHILD_DONE" };
+    }
+    if (!dispatched && hasMessageText(request, "REVIEW_PARENT")) {
+      dispatched = true;
+      return {
+        call: {
+          name: "subagent",
+          input: {
+            agent: "pstack/comment-sicko",
+            description: "Review a scoped diff",
+            prompt: `REVIEW_CHILD. Read ${diff} as the scoped diff.`,
+          },
+        },
+      };
+    }
+    return { text: "Review parent" };
+  };
+
+  await promptSession("Review probe", "REVIEW_PARENT");
+  await until(
+    () => model.requests.find((request) =>
+      request.tools?.length && hasMessageText(request, "REVIEW_PARENT") &&
+      hasMessageText(request, "<background-result") && hasMessageText(request, "REVIEW_CHILD_DONE")),
+    "reviewer's background report",
+  );
+  assert.equal(writeAttempted, true, "the reviewer read the diff and tried the write");
+  await assert.rejects(access(target), { code: "ENOENT" });
+  const reviewer = await api("/api/agent/pstack%2Fcomment-sicko");
+  assert.ok(reviewer.permissions.some(({ action, resource, effect }) =>
+    action === "shell" && resource === "*" && effect === "deny"));
+});
+
+test("headless prompts attach a leading mention and leave incidental mentions as text", async () => {
+  model.script = () => ({ text: "Headless prompt received." });
+  const { stdout } = await cli("run", "@poteto-mode HEADLESS_ATTACH");
+  assert.match(stdout, /Headless prompt received/);
+  await cli("run", "HEADLESS_PLAIN describes @poteto-mode");
+  const attached = model.requests.find((request) =>
+    request.tools?.length && hasMessageText(request, "HEADLESS_ATTACH"));
+  const plain = model.requests.find((request) =>
+    request.tools?.length && hasMessageText(request, "HEADLESS_PLAIN"));
+  assert.ok(attached);
+  assert.ok(plain);
+  assert.ok(hasMessageText(attached, "## Non-negotiables"));
+  assert.ok(!hasMessageText(plain, "## Non-negotiables"));
+});
+
+test("a registered model rule loads and explicit export selects the older session", async () => {
+  const rule = path.join(configDir, "rules", "pstack-models.md");
+  const config = path.join(configDir, "opencode.jsonc");
+  model.script = () => ({ text: "Rule probe" });
+  const older = await promptSession("Older session", "RULE_BEFORE");
+  const before = await until(() => model.requests.find((request) =>
+    request.tools?.length && hasMessageText(request, "RULE_BEFORE")), "prompt before rule");
+  assert.ok(!hasMessageText(before, "MODEL_RULE_PROBE"));
+
+  await mkdir(path.dirname(rule), { recursive: true });
+  await writeFile(rule, "bug-fix: scripted/delegate#medium\nMODEL_RULE_PROBE\n");
+  await writeFile(config, JSON.stringify({ instructions: [rule] }));
+  await api("/api/location/reload", {});
+  const newer = await promptSession("Newer session", "RULE_AFTER");
+  const after = await until(() => model.requests.find((request) =>
+    request.tools?.length && hasMessageText(request, "RULE_AFTER")), "prompt after rule");
+  assert.ok(hasMessageText(after, "MODEL_RULE_PROBE"));
+
+  const { stdout: list } = await cli("session", "list", "--format", "json");
+  const sessions = JSON.parse(list);
+  assert.equal(sessions[0].id, newer.id);
+  assert.equal(sessions.find(({ id }) => id === older.id)?.directory, sessions[0].directory);
+  const { stdout: exported } = await cli("session", "export", "--sanitize", older.id);
+  assert.ok(JSON.stringify(JSON.parse(exported)).includes(older.id));
+  assert.ok(!exported.includes(newer.id));
 });

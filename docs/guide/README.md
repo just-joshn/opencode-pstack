@@ -1,5 +1,7 @@
 # The pstack guide
 
+In OpenCode, start with [Set up pstack](./01-setup.md). The shared pages use Cursor syntax. Use the [OpenCode adapter](../harness/opencode.md) to translate their examples.
+
 pstack works best when you stop micromanaging the agent. You describe what you want and how you'll know it's done. `/poteto-mode` picks the playbook, runs the other skills as the steps need them, and shows you the evidence. This guide teaches that habit with realistic prompts.
 
 Here's what you'll learn:

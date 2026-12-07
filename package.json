@@ -17,8 +17,7 @@
     "agents",
     "skills",
     "docs/guide",
-    "docs/harness",
-    "LICENSES"
+    "docs/harness"
   ],
   "scripts": {
     "test": "node scripts/check-pstack-docs.mjs && node --test test/install.test.mjs"
