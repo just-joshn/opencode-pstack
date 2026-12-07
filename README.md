@@ -8,7 +8,7 @@ Add the package to `plugins` in your `opencode.json` or `opencode.jsonc`. Pin th
 
 ```jsonc
 {
-  "plugins": ["@justjoshn/opencode-pstack@0.8.0"]
+  "plugins": ["@justjoshn/opencode-pstack@0.8.1"]
 }
 ```
 
