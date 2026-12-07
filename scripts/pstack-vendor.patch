@@ -1951,7 +1951,7 @@ index fb8360ac759260d643a7e66bfb97d9ed2b7d07b4..bbcd84aa877a7b55b2577d4b26d76115
  ## 2. Enforce first and delete dead prose
 
 diff --git a/skills/poteto-help/SKILL.md b/skills/poteto-help/SKILL.md
-index 62d7b73db5306800761025fd969cac52354ac6b6..988e50ca4238f6f57fe5cefeaa22f784761879fb 100644
+index 62d7b73db5306800761025fd969cac52354ac6b6..932e6bc2eb0fc235d7b1975f58ddab16bf935302 100644
 --- a/skills/poteto-help/SKILL.md
 +++ b/skills/poteto-help/SKILL.md
 @@ -1,127 +1,127 @@
@@ -1990,7 +1990,7 @@ index 62d7b73db5306800761025fd969cac52354ac6b6..988e50ca4238f6f57fe5cefeaa22f784
 -- No `~/.cursor/rules/pstack-models.mdc` means `/setup-pstack` hasn't run for this user, so every role uses its default model.
 -- No `verify-*` skill or other app harness in the project means agents have no scripted way to drive the app. Mention `/create-verification-skill` when the question is about proving a change works.
 -- No formal verification skill in the project means no property is checked past what tests reach. Mention `/create-formal-verification-skill` when the question is about a race, an invariant, or another case tests rarely hit. When one exists and the code it covers changed after the commit it records as last in sync, mention `/maintain-formal-verification-skill` if the question touches that code.
-+- No `<config>/rules/pstack-models.md` (see the adapter's Paths) means `@setup-pstack` hasn't run for this user, so every role uses its default model.
++- No `<config>/rules/pstack-models.md` (see the adapter's Paths) means `@setup-pstack` hasn't run for this user. OpenCode passes a subagent model only when the user chose it, so every role runs on the chat's model, and each review panel runs all its seats on that one model.
 +- No `verify-*` skill or other app harness in the project means agents have no scripted way to drive the app. Mention `@create-verification-skill` when the question is about proving a change works.
 +- No formal verification skill in the project means no property is checked past what tests reach. Mention `@create-formal-verification-skill` when the question is about a race, an invariant, or another case tests rarely hit. When one exists and the code it covers changed after the commit it records as last in sync, mention `@maintain-formal-verification-skill` if the question touches that code.
 
@@ -1999,7 +1999,7 @@ index 62d7b73db5306800761025fd969cac52354ac6b6..988e50ca4238f6f57fe5cefeaa22f784
 -- Now: give them `/setup-pstack` to type, and answer their question too.
 -- Later: answer their question, and add one line saying every role keeps its default model until they run `/setup-pstack`.
 +- Now: give them `@setup-pstack` to type, and answer their question too.
-+- Later: answer their question, and add one line saying every role keeps its default model until they run `@setup-pstack`.
++- Later: answer their question, and add one line saying every role runs on the chat's model until they run `@setup-pstack`.
 
  ## Get set up
 
