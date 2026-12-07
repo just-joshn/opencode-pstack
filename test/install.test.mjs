@@ -695,6 +695,25 @@ test("the installed worktree audit holds a freshly used worktree and does not di
     const { stdout } = await run(audit, ["-b", "origin/main", main], { env: { PATH: `${stubs}:${PATH}`, HOME: home } });
     assert.deepEqual(buckets(stdout), { "fresh work": "verify-recent-chat", "old work": "safe" }, `pass ${pass}`);
   }
+  const withChild = path.join(dir, "with-child");
+  await mkdir(withChild);
+  await writeFile(path.join(withChild, "gh"), "#!/bin/sh\necho '[]'\n", { mode: 0o755 });
+  const now = Date.now();
+  const parent = { id: "ses_parent", directory: main, updated: now };
+  const child = { id: "ses_child", parentID: parent.id, directory: path.join(dir, "old work"), updated: now };
+  const asApi = ({ directory, updated, ...session }) => ({ ...session, location: { directory }, time: { updated } });
+  await writeFile(path.join(withChild, "opencode"), [
+    "#!/bin/sh",
+    'case "$1 $2" in',
+    `"session list") cat <<'EOF'\n${JSON.stringify([parent])}\nEOF\n;;`,
+    `"api get") cat <<'EOF'\n${JSON.stringify({ data: [parent, child].map(asApi) })}\nEOF\n;;`,
+    "*) exit 1 ;;",
+    "esac",
+    "",
+  ].join("\n"), { mode: 0o755 });
+  const { stdout: delegated } = await run(audit, ["-b", "origin/main", main], { env: { PATH: `${withChild}:${PATH}`, HOME: home } });
+  assert.equal(buckets(delegated)["old work"], "verify-recent-chat", "a delegated session working in the worktree");
+
   const signedOut = path.join(dir, "signed-out");
   await mkdir(signedOut);
   await writeFile(path.join(signedOut, "gh"), "#!/bin/sh\necho 'To get started with GitHub CLI, please run:  gh auth login' >&2\nexit 4\n", { mode: 0o755 });
