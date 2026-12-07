@@ -4,10 +4,11 @@
 
 ### Fixed
 
-- A leading mention now attaches any registered skill, not only the bundled ones. Typing `@verify-<app>` at the start of a prompt attaches the project skill that `@create-verification-skill` writes. The guide's `/verify-<app>` recipes attached nothing and now lead with `@verify-<app>`.
+- A leading mention now attaches any registered skill, not only the bundled ones. Typing `@verify-<app>` at the start of a prompt attaches the project skill that `@create-verification-skill` writes. IDs with capitals, underscores, or dots, such as `@VerifyDemo`, `@verify_demo`, and `@verify.demo`, attach too. A mention matches an exact ID first, then one that differs only in case. The guide's `/verify-<app>` recipes attached nothing and now lead with `@verify-<app>`.
 - Eleven example prompts in the guide and `poteto-help` put a skill mention after the start, such as `use @how first ... then use @why` and `ask @arena for a second opinion`. Typed or pasted, they attached no skill. Every example now leads with its mentions, and the README and `poteto-help` say that a later mention attaches only when you pick it from the TUI autocomplete.
 - The overnight contract ended with `/loop until done`, and `poteto-help` said OpenCode had no equivalent. OpenCode ships `/goal`, which keeps a session working until a reviewer judges the finish condition met. The guide, `poteto-help`, and the adapter now send the `@poteto-mode` handoff first and then `/goal <finish condition>`. A mention inside `/goal` attaches nothing.
 - Guide pages 2 and 7 told you to type `/in-cloud` and to use Cursor Projects, whose subagents keep working with the laptop closed. Neither exists in OpenCode. The pages now describe worktrees and a coordinator session, and say that subagents stop when the OpenCode server stops.
+- Five guide illustrations showed Cursor commands on their signs and cards, such as `/poteto-mode`, `/how`, `/tdd`, and `/loop`. They now read `@poteto-mode`, `@how`, `@tdd`, and `/goal`, matching their alt text.
 - `poteto-help` said that until you run `@setup-pstack` every role keeps its default model. Without the model rule, every role runs on the chat's model, and each review panel runs all its seats on that one model.
 - `worktree-audit.sh` read `opencode session list`, which omits child sessions, so it could bucket a worktree `safe` while a pstack delegate was working in it. The audit now pages through `opencode api get "/api/session?limit=1000"`, which includes delegated sessions.
 
