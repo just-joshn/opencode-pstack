@@ -244,7 +244,7 @@ index c5813550d4e8fa8a844a9dd557307c8f7c0e2891..9e7a2c136136ff558fcd5dc8a8ecceb8
 -Next: [Route work through `/poteto-mode`](./02-poteto-mode.md).
 +Next, [route work through Poteto mode](./02-poteto-mode.md).
 diff --git a/docs/guide/02-poteto-mode.md b/docs/guide/02-poteto-mode.md
-index 665f935ca675f29dcec6afef5d88dd7c59599caa..d88d81888d5b4bf83bcc344855f637dc89fff8b0 100644
+index 665f935ca675f29dcec6afef5d88dd7c59599caa..1edf0fde25ed766e97008e3f716e4e4de4dd4639 100644
 --- a/docs/guide/02-poteto-mode.md
 +++ b/docs/guide/02-poteto-mode.md
 @@ -1,8 +1,8 @@
@@ -320,7 +320,7 @@ index 665f935ca675f29dcec6afef5d88dd7c59599caa..d88d81888d5b4bf83bcc344855f637dc
  ```
 
  ```text
-@@ -98,17 +98,17 @@ continue
+@@ -98,26 +98,24 @@ continue
  keep going until done
  ```
 
@@ -339,10 +339,13 @@ index 665f935ca675f29dcec6afef5d88dd7c59599caa..d88d81888d5b4bf83bcc344855f637dc
 -"new task" tells `/poteto-mode` to re-match rather than continue the prior playbook. "don't change any code yet" pins this one to Investigation. Without those two phrases, a mode mid-Feature tends to treat your question as the next feature step.
 +"new task" tells `@poteto-mode` to re-match rather than continue the prior playbook. "don't change any code yet" pins this one to Investigation. Without those two phrases, a mode mid-Feature tends to treat your question as the next feature step.
 
- ## Give parallel work its own machine
+-## Give parallel work its own machine
++## Give parallel work its own worktree
 
-@@ -117,7 +117,7 @@ If you run several agents against one repository on one computer, they will figh
- When the work has to stay local, ask for a worktree up front:
+-If you run several agents against one repository on one computer, they will fight over the working tree, the ports, and the build output. The cleanest isolation is a [cloud subagent](https://cursor.com/docs/subagents#cloud-subagents). Each one gets its own VM and branch, so it can install dependencies, run your app, and record video of the result without touching your machine. Type `/in-cloud` before the task, or ask the parent chat to hand work to cloud subagents.
+-
+-When the work has to stay local, ask for a worktree up front:
++If you run several agents against one repository on one computer, they will fight over the working tree, the ports, and the build output. OpenCode subagents run on your machine, in the server that started them, so isolate them with worktrees. Ask for one up front:
 
  ```text
 -/poteto-mode new task. branch off <base> in a fresh worktree, then port the parser change there.
@@ -350,7 +353,7 @@ index 665f935ca675f29dcec6afef5d88dd7c59599caa..d88d81888d5b4bf83bcc344855f637dc
  ```
 
  Each task in its own branch and worktree means no agent stomps another's files. Worktrees cost disk and machine resources, so a laptop runs only a handful at once. The [Opening a PR playbook](../../skills/poteto-mode/playbooks/opening-a-pr.md) already works from a worktree for code changes, so mostly you only say this when a specific base or location matters.
-@@ -125,7 +125,7 @@ Each task in its own branch and worktree means no agent stomps another's files.
+@@ -125,7 +123,7 @@ Each task in its own branch and worktree means no agent stomps another's files.
  Worktrees accumulate. When disk gets tight, ask:
 
  ```text
@@ -359,7 +362,7 @@ index 665f935ca675f29dcec6afef5d88dd7c59599caa..d88d81888d5b4bf83bcc344855f637dc
  ```
 
  The [Worktree cleanup playbook](../../skills/poteto-mode/playbooks/worktree-cleanup.md) classifies every worktree by merge state, uncommitted work, and which chats still touch it. It deletes only what that evidence clears and pauses for your call on anything holding uncommitted work.
-@@ -135,12 +135,12 @@ The [Worktree cleanup playbook](../../skills/poteto-mode/playbooks/worktree-clea
+@@ -135,12 +133,12 @@ The [Worktree cleanup playbook](../../skills/poteto-mode/playbooks/worktree-clea
  When you step away, say what done means and go:
 
  ```text
@@ -887,10 +890,18 @@ index 13d05372c84ca815eaedb213527cbeb3fb79342b..c1f9f664a00feb48dc3791acb8bb58ed
 
  The [Shipping playbook](../../skills/poteto-mode/playbooks/shipping.md) verifies each PR independently before it arms anything. One fresh agent per PR proves the behavior live, and the agent that judges a change is never the one that wrote it. Then Shipping lands only the contiguous verified run from the bottom, one PR at a time through GitHub by default or Origin when its CLI is available, and reports the first PR that breaks the chain. A verified PR sitting above an unverified one waits, because merging it would pull the gap in underneath.
 diff --git a/docs/guide/07-overnight.md b/docs/guide/07-overnight.md
-index 3f9ee8bdde67b1baa302f85e2ff0b395c05de7cc..0be1213d84fc3f96308dbe5d177863aed0a4dca7 100644
+index 3f9ee8bdde67b1baa302f85e2ff0b395c05de7cc..4606b0af77a92cfebaa2188c837c80d1f765cbe7 100644
 --- a/docs/guide/07-overnight.md
 +++ b/docs/guide/07-overnight.md
-@@ -20,7 +20,7 @@ Make the loop autonomous only after all four hold. Until then, run it while you
+@@ -1,6 +1,6 @@
+ # Run work while you sleep
+
+-This is the payoff for everything before it. An agent you can trust to verify its own work is an agent you can leave alone with a hard task. What makes that safe isn't hope. It's a checkable finish condition, an isolated worktree or cloud agent, and a decision log you audit in the morning.
++This is the payoff for everything before it. An agent you can trust to verify its own work is an agent you can leave alone with a hard task. What makes that safe isn't hope. It's a checkable finish condition, an isolated worktree, and a decision log you audit in the morning.
+
+ ![She waves goodnight from the door while robots keep the factory running, one updating a DECISION LOG wall board under a BUILD LOOP ACTIVE sign.](./images/overnight.jpg)
+
+@@ -20,10 +20,16 @@ Make the loop autonomous only after all four hold. Until then, run it while you
  A good handoff has the goal, the finish condition, permissions, and an escape hatch. It doesn't need to be long:
 
  ```text
@@ -898,17 +909,34 @@ index 3f9ee8bdde67b1baa302f85e2ff0b395c05de7cc..0be1213d84fc3f96308dbe5d177863ae
 +@poteto-mode im going to bed. migrate every caller to the new parser in a fresh worktree off <base>.
  done means zero old callers, all parser fixtures pass, old api deleted.
  keep a decision log. don't ask me before committing.
- /loop until done. if you're truly stuck after a few hours, stop and write up why.
-@@ -35,7 +35,7 @@ Walk through what each line buys you:
- - `/loop` is Cursor's built-in wake mechanism, not a pstack skill. The [Autonomous run playbook](../../skills/poteto-mode/playbooks/autonomous-run.md) uses it to re-check the finish condition on events or a heartbeat.
+-/loop until done. if you're truly stuck after a few hours, stop and write up why.
++if you're truly stuck after a few hours, stop and write up why.
++```
++
++Then send OpenCode's `/goal` with the finish condition, even while the agent is still working:
++
++```text
++/goal zero old callers, all parser fixtures pass, old api deleted
+ ```
+
+ Walk through what each line buys you:
+@@ -32,12 +38,12 @@ Walk through what each line buys you:
+ - "done means..." turns the goal into checks every iteration can run.
+ - "fresh worktree off `<base>`" keeps the run from colliding with anything else you have open.
+ - "don't ask me before committing" pre-answers the permission the agent would otherwise block on.
+-- `/loop` is Cursor's built-in wake mechanism, not a pstack skill. The [Autonomous run playbook](../../skills/poteto-mode/playbooks/autonomous-run.md) uses it to re-check the finish condition on events or a heartbeat.
++- `/goal` is OpenCode's built-in loop, not a pstack skill. When the agent ends a turn, a reviewer checks the finish condition and sends it back to work until the condition holds or the agent reports a blocker. A skill mention inside `/goal` attaches nothing, so `@poteto-mode` goes in the handoff. Type `/goal pause` to hold the loop, `/goal resume` to restart it, and `/goal clear` to end it.
  - The escape hatch lets it stop at a genuine dead end and write up why, which beats eight hours of creative goal reinterpretation.
 
 -Because you'll review this work after stepping away, `/poteto-mode` routes it through [`/figure-it-out`](../../skills/figure-it-out/SKILL.md), which designs the run's phases before any code and wires in the decision log.
 +Because you'll review this work after stepping away, `@poteto-mode` routes it through [`@figure-it-out`](../../skills/figure-it-out/SKILL.md), which designs the run's phases before any code and wires in the decision log.
 
- To stop a run on purpose, tell the agent to pause, or that you're about to go offline or restart Cursor. The [Pause safely playbook](../../skills/poteto-mode/playbooks/pause-safely.md) finishes or backs out of the current step, commits a work-in-progress checkpoint, and writes a resume note. A fresh chat picks the work up from that note through the Session pickup playbook. Saying "keep going" never triggers a pause.
+-To stop a run on purpose, tell the agent to pause, or that you're about to go offline or restart Cursor. The [Pause safely playbook](../../skills/poteto-mode/playbooks/pause-safely.md) finishes or backs out of the current step, commits a work-in-progress checkpoint, and writes a resume note. A fresh chat picks the work up from that note through the Session pickup playbook. Saying "keep going" never triggers a pause.
++To stop a run on purpose, tell the agent to pause, or that you're about to go offline or restart OpenCode. The [Pause safely playbook](../../skills/poteto-mode/playbooks/pause-safely.md) finishes or backs out of the current step, commits a work-in-progress checkpoint, and writes a resume note. A fresh chat picks the work up from that note through the Session pickup playbook. Saying "keep going" never triggers a pause.
 
-@@ -57,17 +57,17 @@ One change, one check, one log row, every iteration. Changes that didn't help ge
+ ## What the loop does all night
+
+@@ -57,17 +63,17 @@ One change, one check, one log row, every iteration. Changes that didn't help ge
 
  ## The morning audit
 
@@ -929,7 +957,7 @@ index 3f9ee8bdde67b1baa302f85e2ff0b395c05de7cc..0be1213d84fc3f96308dbe5d177863ae
 
  ## When the night holds a queue, not a task
 
-@@ -76,24 +76,24 @@ The contract above drives one task to one finish condition. Some nights hold mor
+@@ -76,36 +82,36 @@ The contract above drives one task to one finish condition. Some nights hold mor
  [Autopilot-full](../../skills/poteto-mode/playbooks/autopilot-full.md) runs a queue of independent PRs to merged. Each PR gets one owner agent that carries it from build through merge, and no owner merges on its own verdict. A swarm of fresh verifiers checks the owner's code-ready head. A later rebase or minor fix gets one fresh verifier, and only new behavior or a large new diff calls the full swarm again. Only a clean verdict on the patch that merges authorizes the merge:
 
  ```text
@@ -955,12 +983,19 @@ index 3f9ee8bdde67b1baa302f85e2ff0b395c05de7cc..0be1213d84fc3f96308dbe5d177863ae
  ## Run many projects in parallel
 
 -A [Cursor Project](https://cursor.com/blog/projects) gives one coordinator agent a persistent thread. The coordinator doesn't write code. It directs subagents, which run in the cloud by default, so the work continues when your laptop is closed. Start your prompts to the coordinator with `/poteto-mode`, and the subagents it spawns follow the playbooks. Each agent it starts reads [`worker.md`](../../skills/poteto-mode/worker.md) first, so workers hold to the kickoff's bar, decide reversible calls instead of asking you, and open PRs ready for review.
-+A [Cursor Project](https://cursor.com/blog/projects) gives one coordinator agent a persistent thread. The coordinator doesn't write code. It directs subagents, which run in the cloud by default, so the work continues when your laptop is closed. Start your prompts to the coordinator with `@poteto-mode`, and the subagents it spawns follow the playbooks. Each agent it starts reads [`worker.md`](../../skills/poteto-mode/worker.md) first, so workers hold to the kickoff's bar, decide reversible calls instead of asking you, and open PRs ready for review.
++OpenCode has no Cursor Projects. Give one session the coordinator's job instead. The coordinator doesn't write code. It directs `pstack/poteto-agent` subagents. They run on your machine in the OpenCode server, so the work stops when that machine sleeps or the server exits. Start your prompts to the coordinator with `@poteto-mode`, and the subagents it spawns follow the playbooks. Each agent it starts reads [`worker.md`](../../skills/poteto-mode/worker.md) first, so workers hold to the kickoff's bar, decide reversible calls instead of asking you, and open PRs ready for review.
 
  A few habits help:
 
-@@ -105,7 +105,7 @@ A few habits help:
- One prompt can carry a whole Project, from research through execution:
+-- Give each body of work its own Project, such as a feature, a migration, a perf push, or a tech-debt cleanup. Several can run side by side.
+-- Drag related chats into the Project, finished ones included. They become context for every agent in it.
++- Give each body of work its own coordinator session, such as a feature, a migration, a perf push, or a tech-debt cleanup. Several can run side by side, each in its own worktree.
++- Point the coordinator at related past sessions. `@recall` finds them through `opencode session list`.
+ - Give each PR a verification swarm before it merges, and let Autopilot-stack or Autopilot-full carry the queue.
+ - Ask the coordinator for a plan backed by data, and have it answer open questions with prototypes before it asks you.
+
+-One prompt can carry a whole Project, from research through execution:
++One prompt can carry a whole body of work, from research through execution:
 
  ```text
 -/poteto-mode refactor this repo so its architecture is more agent friendly. use /correct and /architect on past commits and review comments to find the mistakes agents make most here. use /recall for context from past chats. answer open questions with prototypes instead of asking me. come back with a plan backed by real data. once i approve it, run it with autopilot-stack or autopilot-full, and ask me which.
@@ -968,15 +1003,17 @@ index 3f9ee8bdde67b1baa302f85e2ff0b395c05de7cc..0be1213d84fc3f96308dbe5d177863ae
  ```
 
  ## Let loops start themselves
-@@ -115,7 +115,7 @@ Every loop above still waits for you to start it. A scheduled or event-driven au
+@@ -115,8 +121,8 @@ Every loop above still waits for you to start it. A scheduled or event-driven au
  - Every stage can stop the line. Triage can decide the report is expected behavior, repro can fail to reproduce it, and the fixer can judge the change too risky. Each of those outcomes is useful, because it keeps bad work from reaching the next stage, where it costs more to undo.
  - Every stage hands over evidence. Repro attaches screenshots and video of the broken state, and the fix attaches before-and-after proof. A human can then check that the agent fixed the right thing before reading a line of code.
 
 -pstack ships this as a dormant [automation pack](../../automations/benny/README.md) for Slack issue reports. One automation triages each report. The other reproduces confirmed bugs and may prepare a small draft fix. Point an agent at its [`FOR_AGENTS.md`](../../automations/benny/FOR_AGENTS.md) and name the target repository to set it up.
 +pstack ships this as a dormant [automation pack](https://github.com/cursor/plugins/blob/main/pstack/automations/benny/README.md) for Slack issue reports. One automation triages each report. The other reproduces confirmed bugs and may prepare a small draft fix. Point an agent at its [`FOR_AGENTS.md`](https://github.com/cursor/plugins/blob/main/pstack/automations/benny/FOR_AGENTS.md) and name the target repository to set it up.
 
- **Pitfall:** a duration is not a finish condition. "work on this for 4 hours" gives the agent nothing to check, and you'll wake up to four hours of motion instead of a result. Give `/loop` a predicate that can pass or fail.
+-**Pitfall:** a duration is not a finish condition. "work on this for 4 hours" gives the agent nothing to check, and you'll wake up to four hours of motion instead of a result. Give `/loop` a predicate that can pass or fail.
++**Pitfall:** a duration is not a finish condition. "work on this for 4 hours" gives the agent nothing to check, and you'll wake up to four hours of motion instead of a result. Give `/goal` a predicate that can pass or fail.
 
+ Next: [Steer with principle names](./08-principles.md).
 diff --git a/docs/guide/08-principles.md b/docs/guide/08-principles.md
 index d2921500bb44643ac3f841fa03e19e0b3a240c8b..e9f813588c790932ae04bbcb967f1b04faa8498c 100644
 --- a/docs/guide/08-principles.md
@@ -1141,7 +1178,7 @@ index b43de185adc5aa5bcd6f3d1ef04bd1755a7471c8..cdd834271fbdaeacf651f8fa310fbafa
  **Pitfall:** don't edit a skill mid-task because it's misbehaving. Fix it in its own PR and keep the task moving. A skill edit that ships tangled into feature work is invisible to review and impossible to evaluate.
 
 diff --git a/docs/guide/10-recipes-and-pitfalls.md b/docs/guide/10-recipes-and-pitfalls.md
-index 3f339a80a99eac2b618f8deb30c3edfa8919432c..d8c189acd4dad982f206cf0d8eba41cdf33101d3 100644
+index 3f339a80a99eac2b618f8deb30c3edfa8919432c..a5962eaedbd545b6921350cf0554770fc378b274 100644
 --- a/docs/guide/10-recipes-and-pitfalls.md
 +++ b/docs/guide/10-recipes-and-pitfalls.md
 @@ -2,12 +2,12 @@
@@ -1149,7 +1186,7 @@ index 3f339a80a99eac2b618f8deb30c3edfa8919432c..d8c189acd4dad982f206cf0d8eba41cd
  Prompts worth copying, then the mistakes everyone makes once. Swap in your own paths and finish conditions. The recipes are deliberately informal. That's how they get typed in practice, and the skills read intent fine.
 
 -![She tastes a finished dish while robots cook from a recipe box, with pinned cards reading /how, /tdd, and /loop above the counter.](./images/recipes.jpg)
-+![She tastes a finished dish while robots cook from a recipe box, with pinned cards reading @how, @tdd, and /loop above the counter.](./images/recipes.jpg)
++![She tastes a finished dish while robots cook from a recipe box, with pinned recipe cards above the counter.](./images/recipes.jpg)
 
  ## Understand an unfamiliar subsystem
 
@@ -1313,8 +1350,9 @@ index 3f339a80a99eac2b618f8deb30c3edfa8919432c..d8c189acd4dad982f206cf0d8eba41cd
  ## The pitfalls
 
 -- **Enumerating skills in the prompt.** "use /architect then /arena then /interrogate" reorders steps the playbook already sequences. State the goal and constraints. Name a skill only to override a default.
+-- **A vague finish condition.** "make it better" gives `/loop` nothing to check. Give a command or artifact that can pass or fail.
 +- **Enumerating skills in the prompt.** "use @architect then @arena then @interrogate" reorders steps the playbook already sequences. State the goal and constraints. Name a skill only to override a default.
- - **A vague finish condition.** "make it better" gives `/loop` nothing to check. Give a command or artifact that can pass or fail.
++- **A vague finish condition.** "make it better" gives `/goal` nothing to check. Give a command or artifact that can pass or fail.
  - **Leading with your theory of the cause.** The agent searches wherever you pointed. Ask it to restate the problem first, then share your hunch.
 -- **Taking the first design.** One attempt locks in the first shape the model thought of. Ask for prototypes or `/architect` and pick from evidence.
 +- **Taking the first design.** One attempt locks in the first shape the model thought of. Ask for prototypes or `@architect` and pick from evidence.
@@ -1333,7 +1371,7 @@ index 3f339a80a99eac2b618f8deb30c3edfa8919432c..d8c189acd4dad982f206cf0d8eba41cd
  - **Reporting success off a green build.** A build proves it compiles. Ask for the real command, flow, stored value, or profile, and expect the evidence in the reply.
  - **Writing a `SKILL.md` freehand.** Route it through the [Authoring or modifying a skill playbook](../../skills/poteto-mode/playbooks/authoring-a-skill.md) so validation and review happen.
 diff --git a/docs/guide/README.md b/docs/guide/README.md
-index 17422b9921f1179b2a2b7137805267225ab271c2..50ba02a55f4f9717db53a337ceb0006c310eea66 100644
+index 17422b9921f1179b2a2b7137805267225ab271c2..fed7c88c5c3b090734955aecdccb8365aa279dfb 100644
 --- a/docs/guide/README.md
 +++ b/docs/guide/README.md
 @@ -1,26 +1,28 @@
@@ -1352,12 +1390,13 @@ index 17422b9921f1179b2a2b7137805267225ab271c2..50ba02a55f4f9717db53a337ceb0006c
 -4. [Design the change](./04-design.md). `/architect`, `/arena`, `/swarm`, `/interrogate`, prototypes, and plans before code locks in a shape.
 -5. [Build and clean the change](./05-build-and-clean.md). The build playbooks, `/tdd`, `/unslop`, and `/no-comments`.
 -6. [Verify and ship](./06-verify-and-ship.md). Prove behavior on the real app, formally verify what tests rarely reach, vet numbers with `/benchmark-checklist`, then open a focused PR and drive it to merged.
+-7. [Run work while you sleep](./07-overnight.md). Trust before loops, an overnight contract, a decision log you can audit, and Projects and automations that scale past one agent.
 +2. [Route work through `@poteto-mode`](./02-poteto-mode.md). Give it a goal and watch it pick a playbook.
 +3. [Understand the code](./03-understand.md). A read-only investigation, then `@how`, `@why`, `@teach`, and `@recall` before you edit anything.
 +4. [Design the change](./04-design.md). `@architect`, `@arena`, `@swarm`, `@interrogate`, prototypes, and plans before code locks in a shape.
 +5. [Build and clean the change](./05-build-and-clean.md). The build playbooks, `@tdd`, `@unslop`, and `@no-comments`.
 +6. [Verify and ship](./06-verify-and-ship.md). Prove behavior on the real app, formally verify what tests rarely reach, vet numbers with `@benchmark-checklist`, then open a focused PR and drive it to merged.
- 7. [Run work while you sleep](./07-overnight.md). Trust before loops, an overnight contract, a decision log you can audit, and Projects and automations that scale past one agent.
++7. [Run work while you sleep](./07-overnight.md). Trust before loops, an overnight contract, a decision log you can audit, and coordinator sessions and automations that scale past one agent.
  8. [Steer with principle names](./08-principles.md). The 24 names that redirect an agent mid-task.
 -9. [Make it yours](./09-make-it-yours.md). Your own mode, `/correct` for repeated mistakes, and how to test a skill change.
 +9. [Make it yours](./09-make-it-yours.md). Your own mode, `@correct` for repeated mistakes, and how to test a skill change.
@@ -1388,7 +1427,7 @@ index 17422b9921f1179b2a2b7137805267225ab271c2..50ba02a55f4f9717db53a337ceb0006c
  Next: [Set up pstack](./01-setup.md).
 diff --git a/docs/harness/opencode.md b/docs/harness/opencode.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..908f8431387110e201fa2eec3ea57782db18519b
+index 0000000000000000000000000000000000000000..99bf18fe2f1ade5588d659addceae456d774bd86
 --- /dev/null
 +++ b/docs/harness/opencode.md
 @@ -0,0 +1,93 @@
@@ -1471,7 +1510,7 @@ index 0000000000000000000000000000000000000000..908f8431387110e201fa2eec3ea57782
 +| Cursor cloud agents | Use local worktrees for disjoint outputs as in Subagent fields where permitted. Skip a step that needs the cloud agent itself, such as its dashboard status or its own machine. |
 +| A built-in PR tool | Use the forge command that the step gives, such as `gh pr create`. That is not a skip, so write no line. |
 +| Other Cursor commands, plugins or unavailable MCP tools | Use a separately installed, documented equivalent only if it provides the required behavior and permissions. Otherwise skip with the line. This package bundles `deslop`, `control-cli`, and `control-ui` from `cursor-team-kit`. Load them by ID. Do not invent a replacement for `/in-cloud`. |
-+| `/loop` | Use an authorized OpenCode automation only when present and able to honor the requested trigger and stop rule. Otherwise skip unattended operation. |
++| `/loop` | OpenCode's built-in `/goal <finish condition>` keeps a session working across turns. When the agent ends a turn, a reviewer checks the condition and sends it back to work until the condition holds or the agent reports a blocker. Only the user can start it, and an active goal shows as a message that begins `A goal is now active for this session.` When a step calls for `/loop` and no goal is active, tell the user once to send `/goal` with the finish condition, then keep working. Under a goal, end each turn with the condition's current state. Use an authorized OpenCode automation only for a time or event wake that `/goal` cannot express. |
 +| Custom Mode | OpenCode has no mode that keeps a skill on every turn. Tell the user to attach `@poteto-mode` at the start of each new task. |
 +| `/add-plugin`, Customize in the sidebar | Add the package to `plugins` in `opencode.json` or `opencode.jsonc`. See the [README install steps](../../README.md#install). |
 +| `make-bot-ui` | The skill needs Cursor Automations, so skip it with the line. Do not build a substitute webhook. |
@@ -1912,7 +1951,7 @@ index fb8360ac759260d643a7e66bfb97d9ed2b7d07b4..bbcd84aa877a7b55b2577d4b26d76115
  ## 2. Enforce first and delete dead prose
 
 diff --git a/skills/poteto-help/SKILL.md b/skills/poteto-help/SKILL.md
-index 62d7b73db5306800761025fd969cac52354ac6b6..ed30f920226e2f19b1b2c7c638e2a4dd9b102596 100644
+index 62d7b73db5306800761025fd969cac52354ac6b6..988e50ca4238f6f57fe5cefeaa22f784761879fb 100644
 --- a/skills/poteto-help/SKILL.md
 +++ b/skills/poteto-help/SKILL.md
 @@ -1,127 +1,127 @@
@@ -2104,7 +2143,7 @@ index 62d7b73db5306800761025fd969cac52354ac6b6..ed30f920226e2f19b1b2c7c638e2a4dd
 -- `/loop` and `/create-skill` are Cursor built-ins.
 -- pstack has no `/orchestrate` skill. If the slash menu shows `/orchestrate`, another plugin provides it.
 +- `deslop`, `control-cli`, and `control-ui` come from Cursor's `cursor-team-kit` plugin. The OpenCode package bundles them as `@deslop`, `@control-cli`, and `@control-ui`.
-+- `/loop` and `/create-skill` are Cursor built-ins. OpenCode has no equivalent slash command.
++- `/loop` and `/create-skill` are Cursor built-ins. In OpenCode, `/goal <finish condition>` keeps the session working until a reviewer judges the condition met. `/create-skill` has no OpenCode equivalent.
 +- pstack has no `orchestrate` skill. If a menu shows `/orchestrate`, another plugin provides it.
 
  ## Playbooks and principles
@@ -2159,7 +2198,7 @@ index 62d7b73db5306800761025fd969cac52354ac6b6..ed30f920226e2f19b1b2c7c638e2a4dd
 
  [Guide page 9](../../docs/guide/09-make-it-yours.md) covers each of these.
 diff --git a/skills/poteto-help/references/prompting.md b/skills/poteto-help/references/prompting.md
-index 6b72b2e6081fdb78a3261bd77cf7334596d1ee20..35291de253e48ae3b7a92d51c594e5a43da7b5a9 100644
+index 6b72b2e6081fdb78a3261bd77cf7334596d1ee20..4d940b883a144a6e3389cd991ad0ba2a0d5b7877 100644
 --- a/skills/poteto-help/references/prompting.md
 +++ b/skills/poteto-help/references/prompting.md
 @@ -19,9 +19,9 @@ A prompt states the intent and the check for done. The playbook supplies the ste
@@ -2175,8 +2214,17 @@ index 6b72b2e6081fdb78a3261bd77cf7334596d1ee20..35291de253e48ae3b7a92d51c594e5a4
 
  ## Design before the plan
 
+@@ -38,7 +38,7 @@ A prompt states the intent and the check for done. The playbook supplies the ste
+ ## Before stepping away
+
+ - Say "im going to bed" or "im stepping away" so the agent stops asking.
+-- Write done as checks every iteration can run, and give `/loop` that predicate.
++- Write done as checks every iteration can run, and send that predicate with `/goal` after the handoff.
+ - Ask for a fresh worktree off a named base.
+ - Pre-answer what the agent would stop for, such as "don't ask me before committing".
+ - Ask for a decision log to audit later.
 diff --git a/skills/poteto-help/references/recipes.md b/skills/poteto-help/references/recipes.md
-index e2cebc3e0fb86c4b56c5590421b2398a614a67df..9c88653f2a6b993aabfc1e9114dfc5487c95bdad 100644
+index e2cebc3e0fb86c4b56c5590421b2398a614a67df..253068008484d58c2d5a5aa0f369f2d0fd3f39e2 100644
 --- a/skills/poteto-help/references/recipes.md
 +++ b/skills/poteto-help/references/recipes.md
 @@ -4,50 +4,50 @@ Swap in the real paths, skills, and done checks. Informal wording works.
@@ -2258,7 +2306,7 @@ index e2cebc3e0fb86c4b56c5590421b2398a614a67df..9c88653f2a6b993aabfc1e9114dfc548
 -- `/poteto-mode autopilot these changes, but don't merge. i'll land them.`
 -- `/reflect capture what we learned so the next run doesn't repeat it.` Approve only edits that change a future decision.
 -- `/bro` restates the last reply in plain words.
-+- `@poteto-mode im going to bed. <goal> in a fresh worktree off <base>. done means <checks>. keep a decision log. don't ask me before committing. /loop until done. if you're truly stuck after a few hours, stop and write up why.`
++- `@poteto-mode im going to bed. <goal> in a fresh worktree off <base>. done means <checks>. keep a decision log. don't ask me before committing. if you're truly stuck after a few hours, stop and write up why.` Then send `/goal <checks>` so the session keeps working until they pass.
 +- `@show-me-your-work catch me up on what you did last night.` Read its Attention section first.
 +- `@ketchup` catches you up on this chat since your last message and lists every call that waits on you.
 +- `@poteto-mode full autopilot on this queue. each item is independent.`
