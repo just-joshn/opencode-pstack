@@ -9,6 +9,7 @@ import {
   readFile,
   realpath,
   rm,
+  symlink,
   utimes,
   writeFile,
 } from "node:fs/promises";
@@ -828,7 +829,10 @@ test("a leading mention ends at punctuation but not at a filename, path or longe
     ['@tdd" MENTION_QUOTE', true],
     ["@tdd's MENTION_POSSESSIVE", true],
     ["@tdd.", true],
+    ["@tdd's.", true],
     ["@tdd.md MENTION_FILE", false],
+    ["@tdd's.md MENTION_POSSESSIVE_FILE", false],
+    ["@tdd..md MENTION_DOUBLE_DOT_FILE", false],
     ["@tdd/foo MENTION_PATH", false],
     ["@tdd-x MENTION_LONGER", false],
     ["@tdd_x MENTION_UNDERSCORE", false],
@@ -897,6 +901,21 @@ test("a malformed skill or agent file is skipped with a warning and everything e
   await mkdir(path.join(broken, "skills", "empty-dir"));
   await writeFile(skill("sharpen"), `\uFEFF${await readFile(skill("sharpen"), "utf8")}`);
   await writeFile(path.join(broken, "agents", "comment-sicko.md"), "not an agent\n");
+  const agentFile = (id) => path.join(broken, "agents", `${id}.md`);
+  const agent = (id, { mode = "mode: subagent", permissions = "" } = {}) =>
+    `---\nname: pstack/${id}\ndescription: Fixture ${id}.\n${permissions}${mode}\n---\nBody\n`;
+  const badAgents = {
+    "perm-map": agent("perm-map", { permissions: "permissions:\n  read: allow\n" }),
+    "perm-number": agent("perm-number", { permissions: "permissions: 5\n" }),
+    "perm-string": agent("perm-string", { permissions: "permissions: read\n" }),
+    "perm-numbers": agent("perm-numbers", { permissions: "permissions: [1, 2]\n" }),
+    "perm-partial": agent("perm-partial", { permissions: "permissions:\n  - action: read\n" }),
+    "perm-effect": agent("perm-effect", { permissions: "permissions:\n  - action: read\n    resource: \"*\"\n    effect: maybe\n" }),
+    "no-mode": agent("no-mode", { mode: "" }).replace("\n\n---", "\n---"),
+    "bad-mode": agent("bad-mode", { mode: "mode: bogus" }),
+  };
+  for (const [id, content] of Object.entries(badAgents)) await writeFile(agentFile(id), content);
+  await writeFile(agentFile("fine"), agent("fine", { permissions: "permissions:\n  - action: read\n    resource: \"*\"\n    effect: allow\n" }));
 
   const alt = await serveOn(broken);
   try {
@@ -911,6 +930,8 @@ test("a malformed skill or agent file is skipped with a warning and everything e
     const agents = (await alt.api("/api/agent")).map(({ id }) => id);
     assert.ok(agents.includes(AGENT));
     assert.ok(!agents.includes("pstack/comment-sicko"));
+    assert.ok(agents.includes("pstack/fine"));
+    for (const id of Object.keys(badAgents)) assert.ok(!agents.includes(`pstack/${id}`), id);
 
     const warnings = alt.log().split("\n").filter((line) => line.includes("[pstack] skipped"));
     const warned = (file, reason) => assert.ok(
@@ -921,7 +942,8 @@ test("a malformed skill or agent file is skipped with a warning and everything e
     warned(skill("swarm"), "missing description");
     warned(skill("empty-dir"), "ENOENT");
     warned(path.join(broken, "agents", "comment-sicko.md"), "missing frontmatter");
-    assert.equal(warnings.length, 6, alt.log());
+    for (const id of Object.keys(badAgents)) warned(agentFile(id), id.endsWith("mode") ? "mode must be" : "permissions must be");
+    assert.equal(warnings.length, 6 + Object.keys(badAgents).length, alt.log());
 
     model.script = () => ({ text: "Broken copy probe" });
     const session = await alt.api("/api/session", { model: { providerID: "scripted", id: "test" } });
@@ -960,28 +982,38 @@ test("the comment reviewer denies secret reads without prompting and keeps ordin
   const outside = path.join(root, "outside");
   const files = {
     [path.join(project, ".env")]: "ENV_SECRET\n",
+    [path.join(project, ".envrc.local")]: "ENVRC_LOCAL_SECRET\n",
+    [path.join(project, ".env.production")]: "ENV_ROOT_PROD_SECRET\n",
+    [path.join(project, "app/.env")]: "ENV_APP_SECRET\n",
     [path.join(project, "app/.env.production")]: "ENV_PROD_SECRET\n",
     [path.join(project, "app/.envrc")]: "ENVRC_SECRET\n",
     [path.join(project, "app/.env.example")]: "ENV_EXAMPLE_PUBLIC\n",
+    [path.join(project, "src/config.env.ts")]: "CONFIG_ENV_TS_PUBLIC\n",
     [path.join(project, "src/notes.txt")]: "PROJECT_PUBLIC\n",
+    [path.join(project, ".ssh/id_rsa")]: "PROJECT_SSH_SECRET\n",
     [path.join(home, ".ssh/id_rsa")]: "SSH_SECRET\n",
-    [path.join(home, ".local/share/opencode/auth.json")]: "AUTH_SECRET\n",
+    [path.join(home, ".aws/credentials")]: "AWS_SECRET\n",
+    [path.join(home, ".config/gh/hosts.yml")]: "GH_SECRET\n",
+    [path.join(home, ".netrc")]: "NETRC_SECRET\n",
+    [path.join(home, ".data/opencode/auth.json")]: "AUTH_SECRET\n",
+    [path.join(home, ".local/share/opencode/auth.json")]: "AUTH_LEGACY_SECRET\n",
     [path.join(outside, "scoped.diff")]: "EXTERNAL_PUBLIC\n",
   };
   for (const [file, content] of Object.entries(files)) {
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, content);
   }
+  await symlink(path.join(home, ".ssh"), path.join(project, "sshlink"));
   const reviewer = "pstack/comment-sicko";
   const denied = [
-    ["read", { path: path.join(project, ".env") }],
-    ["read", { path: path.join(project, "app/.env.production") }],
-    ["read", { path: path.join(project, "app/.envrc") }],
-    ["read", { path: path.join(home, ".ssh/id_rsa") }],
+    ...[".env", ".envrc.local", ".env.production", "app/.env", "app/.env.production", "app/.envrc", ".ssh/id_rsa", "sshlink/id_rsa"]
+      .map((file) => ["read", { path: path.join(project, file) }]),
+    ...[".ssh/id_rsa", ".aws/credentials", ".config/gh/hosts.yml", ".netrc", ".data/opencode/auth.json", ".local/share/opencode/auth.json"]
+      .map((file) => ["read", { path: path.join(home, file) }]),
     ["grep", { pattern: "SSH_SECRET", path: path.join(home, ".ssh") }],
     ["glob", { pattern: "*", path: path.join(home, ".ssh") }],
-    ["read", { path: path.join(home, ".local/share/opencode/auth.json") }],
-    ["grep", { pattern: "AUTH_SECRET", path: path.join(home, ".local/share/opencode") }],
+    ["grep", { pattern: "AWS_SECRET", path: path.join(home, ".aws") }],
+    ["grep", { pattern: "AUTH_LEGACY_SECRET", path: path.join(home, ".local/share/opencode") }],
   ];
   for (const [name, input] of denied) {
     const outcome = await toolOutcome(reviewer, name, input);
@@ -990,6 +1022,7 @@ test("the comment reviewer denies secret reads without prompting and keeps ordin
   }
   const allowed = [
     ["read", { path: path.join(project, "app/.env.example") }, "ENV_EXAMPLE_PUBLIC"],
+    ["read", { path: path.join(project, "src/config.env.ts") }, "CONFIG_ENV_TS_PUBLIC"],
     ["read", { path: path.join(project, "src/notes.txt") }, "PROJECT_PUBLIC"],
     ["grep", { pattern: "PROJECT_PUBLIC", path: project }, "src/notes.txt"],
     ["read", { path: path.join(outside, "scoped.diff") }, "EXTERNAL_PUBLIC"],
@@ -999,6 +1032,45 @@ test("the comment reviewer denies secret reads without prompting and keeps ordin
     const outcome = await toolOutcome(reviewer, name, input);
     assert.ok(outcome.result?.includes(marker), `${name} ${JSON.stringify(input)}: ${JSON.stringify(outcome)}`);
   }
+});
+
+test("a background worker reading .env is denied without a prompt and the parent still gets its report", async () => {
+  await mkdir(path.join(project, "src"), { recursive: true });
+  await writeFile(path.join(project, ".env"), "WORKER_ENV_SECRET\n");
+  await writeFile(path.join(project, "src/config.env.ts"), "WORKER_CONFIG_PUBLIC\n");
+  const results = [];
+  model.script = (request) => {
+    if (!request.tools?.length) return { text: "Title" };
+    if (hasMessageText(request, "WORKER_CHILD") && hasMessageText(request, "You are a subagent spawned by another session.")) {
+      const seen = request.messages.filter((message) => message.role === "tool");
+      results.splice(0, results.length, ...seen.map((message) => text(message.content)));
+      if (seen.length === 0) return { call: { name: "read", input: { path: path.join(project, ".env") } } };
+      if (seen.length === 1) return { call: { name: "read", input: { path: path.join(project, "src/config.env.ts") } } };
+      return { text: "WORKER_CHILD_DONE" };
+    }
+    if (hasMessageText(request, "WORKER_PARENT")) {
+      if (hasMessageText(request, "WORKER_CHILD_DONE")) return { text: "WORKER_PARENT_SAW_REPORT" };
+      if (request.messages.some((message) => message.role === "tool")) return { text: "Dispatched" };
+      return {
+        call: {
+          name: "subagent",
+          input: { agent: AGENT, description: "Read env", prompt: "WORKER_CHILD. Read .env then src/config.env.ts." },
+        },
+      };
+    }
+    return { text: "Idle" };
+  };
+  const parent = await promptSession("Worker env probe", "WORKER_PARENT");
+  await until(() => model.requests.find((request) =>
+    request.tools?.length && hasMessageText(request, "WORKER_PARENT") && hasMessageText(request, "WORKER_CHILD_DONE") &&
+    hasMessageText(request, "<background-result")), "worker's background report");
+  const children = await api(`/api/session?parentID=${parent.id}`);
+  for (const child of Array.isArray(children) ? children : children.items) {
+    assert.deepEqual(await api(`/api/session/${child.id}/permission`), []);
+  }
+  assert.equal(results.length, 2, JSON.stringify(results));
+  assert.ok(results[0].includes("Permission denied") && !results[0].includes("WORKER_ENV_SECRET"), results[0]);
+  assert.ok(results[1].includes("WORKER_CONFIG_PUBLIC"), results[1]);
 });
 
 test("the worker agent cannot ask a question that would block a background run", async () => {
