@@ -40,6 +40,6 @@ node scripts/vendor-pstack.mjs /path/to/cursor-plugins --check
 node scripts/vendor-pstack.mjs /path/to/cursor-plugins --export /path/to/new-directory
 ```
 
-After editing a vendored file, run `--refresh` with the same checkout path to update the patch. Review the patch and rerun `--check`.
+After editing a vendored file, run `--refresh` with the same checkout path to update the patch. Review the patch and rerun `--check`. CI fetches the pinned commit and runs `--check` on every pull request.
 
 Run `npm ci` and `npm test`. The tests install a packed tarball in a clean OpenCode server with a scripted local model.

@@ -40,3 +40,22 @@ jobs:
           package-manager-cache: false
       - run: npm ci
       - run: npm test
+
+  vendor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Fetch the pinned cursor/plugins commit
+        run: |
+          upstream="$RUNNER_TEMP/cursor-plugins"
+          git init -q "$upstream"
+          git -C "$upstream" fetch -q --depth=1 https://github.com/cursor/plugins.git "$(node scripts/vendor-pstack.mjs --revision)"
+      - name: Check vendored files against the pinned source and patch
+        run: node scripts/vendor-pstack.mjs "$RUNNER_TEMP/cursor-plugins" --check

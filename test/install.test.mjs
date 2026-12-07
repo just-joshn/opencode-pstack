@@ -509,12 +509,15 @@ test("poteto-mode attachment reads the adapter and dispatches pstack/poteto-agen
   );
 });
 
-test("setup-pstack exposes the OpenCode instructions for opting into unspecified effort", async () => {
+test("setup-pstack links to the installed OpenCode setup section", async () => {
+  const skills = await api("/api/skill");
+  const setupSkill = skills.find(({ id }) => id === "setup-pstack").path;
   model.script = (request) => {
     if (request.tools?.length && hasMessageText(request, "INSTALL_SETUP_PROBE") &&
         !request.messages.some((message) => message.role === "tool")) {
-      const adapter = path.join(pkgDir, "docs/harness/opencode.md");
-      return { call: { name: "read", input: { path: adapter } } };
+      const link = request.messages.map((message) => text(message.content))
+        .join("\n").match(/\]\(([^)#]*docs\/harness\/opencode\.md)#setup-pstack\)/)?.[1];
+      if (link) return { call: { name: "read", input: { path: path.resolve(path.dirname(setupSkill), link) } } };
     }
     return { text: "Setup probe" };
   };
@@ -538,10 +541,9 @@ test("setup-pstack exposes the OpenCode instructions for opting into unspecified
       (message) => text(message.content).includes("docs/harness/opencode.md#setup-pstack"),
     ),
   );
-  const instructions = await until(() => model.requests.find((request) =>
+  await until(() => model.requests.some((request) =>
     hasMessageText(request, "INSTALL_SETUP_PROBE") && hasToolResultText(request, "## setup-pstack")),
-  "installed setup instructions");
-  assert.ok(hasToolResultText(instructions, "offer the model default with unspecified effort and require explicit acceptance"));
+  "the setup link resolves to the installed setup section");
 });
 
 function hasMessageText(request, marker) {

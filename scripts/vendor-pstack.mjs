@@ -21,9 +21,13 @@ const files = [
 const scope = ["skills", "agents", "docs/guide", "docs/harness", "LICENSE", "LICENSES"];
 
 const [upstream, mode = "--check", destination, ...extra] = process.argv.slice(2);
+if (upstream === "--revision" && process.argv.length === 3) {
+  console.log(revision);
+  process.exit(0);
+}
 if (!upstream || !["--check", "--refresh", "--export"].includes(mode) ||
     (mode === "--export" ? !destination : destination !== undefined) || extra.length) {
-  console.error("Usage: node scripts/vendor-pstack.mjs <cursor/plugins checkout> [--check | --refresh | --export <new-directory>]");
+  console.error("Usage: node scripts/vendor-pstack.mjs <cursor/plugins checkout> [--check | --refresh | --export <new-directory>]\n       node scripts/vendor-pstack.mjs --revision");
   process.exit(1);
 }
 
