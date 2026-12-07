@@ -661,7 +661,7 @@ test("the installed statechart and watch-pr helpers run without writing into the
 });
 
 test("the installed worktree audit holds a freshly used worktree and does not disturb the next run", async () => {
-  const dir = path.join(root, "worktree-audit");
+  const dir = path.join(root, "worktree audit");
   const main = path.join(dir, "repo");
   const home = path.join(dir, "home");
   await mkdir(home, { recursive: true });
@@ -673,20 +673,29 @@ test("the installed worktree audit holds a freshly used worktree and does not di
   await git("init", "-q", "--bare", path.join(dir, "origin.git"));
   await git("-C", main, "remote", "add", "origin", path.join(dir, "origin.git"));
   await git("-C", main, "push", "-q", "origin", "main");
-  for (const name of ["old", "fresh"]) await git("-C", main, "worktree", "add", "-q", "-b", name, path.join(dir, name));
+  for (const [branch, name] of [["old", "old work"], ["fresh", "fresh work"]]) {
+    await git("-C", main, "worktree", "add", "-q", "-b", branch, path.join(dir, name));
+  }
   const staleStat = new Date("2020-01-01");
-  await utimes(path.join(main, ".git/worktrees/old"), staleStat, staleStat);
-  await utimes(path.join(dir, "old/a"), staleStat, staleStat);
+  const { stdout: oldGitDir } = await git("-C", path.join(dir, "old work"), "rev-parse", "--absolute-git-dir");
+  await utimes(oldGitDir.trim(), staleStat, staleStat);
+  await utimes(path.join(dir, "old work/a"), staleStat, staleStat);
 
+  const stubs = path.join(dir, "bin");
+  await mkdir(stubs);
+  await writeFile(path.join(stubs, "gh"), "#!/bin/sh\necho '[]'\n", { mode: 0o755 });
   const { stdout: tools } = await run("sh", ["-c", "command -v git; command -v jq || true"]);
   const PATH = [...new Set(tools.trim().split("\n").map((tool) => path.dirname(tool))), "/usr/bin", "/bin"].join(":");
   const audit = path.join(pkgDir, "skills/poteto-mode/scripts/worktree-audit.sh");
+  const buckets = (stdout) => Object.fromEntries(stdout.trim().split("\n").slice(2)
+    .map((row) => row.split("\t")).map((cells) => [path.basename(cells[8]), cells[7]]));
   for (const pass of [1, 2]) {
-    const { stdout } = await run(audit, ["-b", "origin/main", main], { env: { PATH, HOME: home } });
-    const buckets = Object.fromEntries(stdout.trim().split("\n").slice(2)
-      .map((row) => row.split("\t")).map((cells) => [path.basename(cells[8]), cells[7]]));
-    assert.deepEqual(buckets, { fresh: "verify-recent-chat", old: "safe" }, `pass ${pass}`);
+    const { stdout } = await run(audit, ["-b", "origin/main", main], { env: { PATH: `${stubs}:${PATH}`, HOME: home } });
+    assert.deepEqual(buckets(stdout), { "fresh work": "verify-recent-chat", "old work": "safe" }, `pass ${pass}`);
   }
+  const { stdout, stderr } = await run(audit, ["-b", "origin/main", main], { env: { PATH, HOME: home } });
+  assert.match(stderr, /gh not found/);
+  assert.notEqual(buckets(stdout)["old work"], "safe");
 });
 
 test("concurrent statechart runs succeed from a read-only install and write no cache", async () => {

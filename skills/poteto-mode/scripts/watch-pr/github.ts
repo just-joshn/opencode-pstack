@@ -44,7 +44,20 @@ function run(argv: readonly [string, ...string[]]): Promise<CommandResult> {
     child.stderr.on("data", (chunk: string) => {
       stderr += chunk;
     });
-    child.on("error", reject);
+    child.on("error", (error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") return reject(error);
+      reject(
+        new WatcherQueryError({
+          kind: "command-exit",
+          retryable: false,
+          code: 127,
+          detail:
+            argv[0] === "gh"
+              ? "gh not found on PATH; install the GitHub CLI (https://cli.github.com) and run `gh auth login`"
+              : `${argv[0]} not found on PATH`,
+        })
+      );
+    });
     child.on("close", (code) => resolve({ code: code ?? -1, stdout, stderr }));
   });
 }
@@ -59,16 +72,22 @@ function parseJson(text: string, label: string): unknown {
     });
   }
 }
+const isAuthFailure = (result: CommandResult): boolean =>
+  result.code === 4 ||
+  /gh auth login|not logged in|bad credentials|HTTP 401/i.test(result.stderr);
 async function runJson(argv: readonly [string, ...string[]]): Promise<unknown> {
   const result = await run(argv);
-  if (result.code !== 0)
+  if (result.code !== 0) {
+    const authFailure = isAuthFailure(result);
     throw new WatcherQueryError({
       kind: "command-exit",
-      retryable: true,
+      retryable: !authFailure,
       code: result.code,
-      detail:
-        firstLine(result.stderr) || `${argv.join(" ")} exited ${result.code}`,
+      detail: authFailure
+        ? "gh is not authenticated; run `gh auth login`"
+        : firstLine(result.stderr) || `${argv.join(" ")} exited ${result.code}`,
     });
+  }
   return parseJson(result.stdout, argv.join(" "));
 }
 function raw(value: unknown): string {

@@ -1122,6 +1122,31 @@ for (const [what, args, words] of [
   });
 }
 
+for (const flag of ["--help", "-h"])
+  test(`${flag} prints the usage and exits 0`, () => {
+    const r = spawnSync(process.execPath, [path.join(here, "../statechart.ts"), flag], {
+      encoding: "utf8",
+    });
+    assert.equal(r.status, 0);
+    assert.match(r.stdout, /^Usage: statechart SPEC\.tla/);
+    assert.equal(r.stderr, "");
+  });
+
+for (const [what, file, words] of [
+  ["a spec that does not exist", "Missing.tla", /^Cannot find the spec Missing\.tla\./],
+  ["a file that is not a spec", "notes.md", /^Cannot check notes\.md\. Give a \.tla spec/],
+] satisfies [string, string, RegExp][])
+  test(`${what} is named as the problem with exit 2`, () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-spec-"));
+    fs.writeFileSync(path.join(dir, "notes.md"), "notes\n");
+    const r = spawnSync(process.execPath, [path.join(here, "../statechart.ts"), file], {
+      encoding: "utf8",
+      cwd: dir,
+    });
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, words);
+  });
+
 const contents = (p: string) => {
   const stat = fs.lstatSync(p);
   if (stat.isSymbolicLink()) return fs.readlinkSync(p);
