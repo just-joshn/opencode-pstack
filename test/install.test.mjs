@@ -178,6 +178,9 @@ async function until(fn, label, attempts = 300) {
   throw new Error(`Not reached: ${label}${last ? ` (${last.message})` : ""}`);
 }
 
+const pluginReady = (call) => until(async () =>
+  (await call("/api/plugin")).find(({ id }) => id === "pstack")?.state.status === "active", "pstack plugin active");
+
 let root;
 let model;
 let server;
@@ -331,7 +334,7 @@ before(async () => {
       throw new Error(`${route} ${response.status} ${JSON.stringify(value)}`);
     return value?.data ?? value;
   };
-  await until(() => api("/api/skill"), "server ready");
+  await pluginReady(api);
 });
 
 after(async () => {
@@ -924,6 +927,13 @@ async function serveOn(pluginPath) {
     if (!response.ok) throw new Error(`${route} ${response.status} ${JSON.stringify(value)}`);
     return value?.data ?? value;
   };
+  try {
+    await pluginReady(call);
+  } catch (error) {
+    child.kill();
+    await exited;
+    throw new Error(`${error.message}\n${log}`);
+  }
   return {
     api: call,
     log: () => log,
@@ -964,12 +974,7 @@ test("a malformed skill or agent file is skipped with a warning and everything e
 
   const alt = await serveOn(broken);
   try {
-    const skills = await until(async () => {
-      const listed = (await alt.api("/api/skill")).map(({ id }) => id);
-      return listed.includes("poteto-mode") && listed;
-    }, "skills registered");
-    const plugin = (await alt.api("/api/plugin")).find(({ id }) => id === "pstack");
-    assert.equal(plugin.state.status, "active", alt.log());
+    const skills = (await alt.api("/api/skill")).map(({ id }) => id);
     for (const id of ["poteto-mode", "setup-pstack", "sharpen", "reframe"]) assert.ok(skills.includes(id), id);
     for (const id of ["deslop", "tdd", "unslop", "swarm", "empty-dir"]) assert.ok(!skills.includes(id), id);
     const agents = (await alt.api("/api/agent")).map(({ id }) => id);
