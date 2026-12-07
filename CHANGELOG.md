@@ -4,10 +4,10 @@
 
 ### Changed
 
-- Rebuild the bundle from the verified hybrid of the generated `cursor/plugins` OpenCode tree at `dc596cc`. The OpenCode adapter validates model choices against the live catalog, keeps panel order, and requires explicit session IDs for transcript exports.
+- Rebuild the bundle from `cursor/plugins` at `dc596cc`. It vendors `pstack/` and the `cursor-team-kit` skills `deslop`, `control-cli`, and `control-ui`, then applies the checked-in `scripts/pstack-vendor.patch`. The OpenCode adapter validates model choices against the live catalog, keeps panel order, and requires explicit session IDs for transcript exports.
 - `pstack/comment-sicko` uses read and search tools to report findings. The parent supplies the scoped diff and relevant history, and `@no-comments` applies accepted findings in the parent session.
 - A prompt that starts with a bundled skill mention, such as `opencode run "@poteto-mode ..."`, attaches that skill once. A file or agent selected at the same position takes precedence.
-- The `statechart` launcher runs from an installed package on Node by copying its scripts to `$XDG_CACHE_HOME/pstack-statechart`, because Node does not strip TypeScript types under `node_modules`. `watch-pr` uses the package's `commander` dependency instead of installing into the package directory.
+- The `statechart` launcher runs from an installed package on Node with a `--require` hook, `strip-types.cjs`, that strips TypeScript types from its own scripts, because Node does not strip them under `node_modules`. It writes no cache and nothing into the package, so it works from a read-only install. On Deno it passes `--node-modules-dir=none`. `watch-pr` uses the package's `commander` dependency instead of installing into the package directory.
 - The npm package excludes nested `node_modules` directories.
 - `scripts/vendor-pstack.mjs` replaces the old generator. It can verify or export the vendored files from a pinned `cursor/plugins` checkout and the checked-in patch.
 
