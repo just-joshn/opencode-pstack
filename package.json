@@ -1,95 +1,36 @@
 {
-  "name": "oc-pstack-workspace",
-  "version": "0.5.0",
-  "private": true,
+  "name": "@justjoshn/opencode-pstack",
+  "version": "0.6.0",
+  "description": "Cursor pstack skills and agents for OpenCode V2",
   "type": "module",
-  "engines": {
-    "node": "26.14.0",
-    "npm": "11.21.3"
-  },
-  "devEngines": {
-    "runtime": {
-      "name": "node",
-      "version": "26.14.0",
-      "onFail": "error"
-    },
-    "packageManager": {
-      "name": "npm",
-      "version": "11.21.3",
-      "onFail": "error"
-    }
-  },
-  "packageManager": "npm@11.21.3",
   "license": "MIT",
-  "description": "Development workspace for the opencode-pstack plugin in plugins/pstack.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/just-joshn/opencode-pstack.git"
   },
-  "homepage": "https://github.com/just-joshn/opencode-pstack#readme",
-  "bugs": {
-    "url": "https://github.com/just-joshn/opencode-pstack/issues"
+  "exports": {
+    ".": "./index.mjs"
   },
-  "workspaces": [
-    "plugins/pstack"
+  "files": [
+    "index.mjs",
+    "agents",
+    "skills",
+    "docs/guide",
+    "docs/harness",
+    "LICENSES"
   ],
   "scripts": {
-    "format": "prettier --write .",
-    "format:check": "prettier --check .",
-    "lint": "eslint . --max-warnings 0 --ignore-pattern \"upstream/snapshot/\" --ignore-pattern \"plugins/pstack/skills/*/\" --ignore-pattern \"!plugins/pstack/skills/create-skill/\" --ignore-pattern \"plugins/pstack/automations/benny/*\"",
-    "lint:fix": "eslint . --fix --max-warnings 0 --ignore-pattern \"upstream/snapshot/\" --ignore-pattern \"plugins/pstack/skills/*/\" --ignore-pattern \"!plugins/pstack/skills/create-skill/\" --ignore-pattern \"plugins/pstack/automations/benny/*\"",
-    "typecheck": "npm run setup && tsc --project tsconfig.json && tsc --project tsconfig.tui.json && tsc --project tsconfig.gui.json",
-    "clean": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true }); rmSync('.test-dist', { recursive: true, force: true });\"",
-    "build:gui": "vite build plugins/pstack --logLevel warn",
-    "build": "npm run setup && npm run clean && tsc --project plugins/pstack/tsconfig.build.json && node --input-type=module -e \"await import('./dist/index.js')\" && npm run build:gui",
-    "test:compile": "npm run setup && node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('.test-dist', { recursive: true, force: true });\" && tsc --project tsconfig.test.json",
-    "test": "node --test --test-forbid-only --test-timeout=300000 \"test/unit/**/*.test.ts\"",
-    "test:integration": "npm run setup && node --test --test-forbid-only --test-timeout=300000 \"test/integration/**/*.test.ts\"",
-    "test:coverage": "npm run setup && node --test --test-forbid-only --test-timeout=300000 --experimental-test-coverage --test-coverage-include-all --test-coverage-include=\"plugins/pstack/src/**/*.{ts,js}\" --test-coverage-lines=90 --test-coverage-branches=90 --test-coverage-functions=90 \"test/{unit,integration}/**/*.test.ts\"",
-    "test:vendored": "npm run setup && node scripts/vendored-tests.ts",
-    "test:e2e": "npm run setup && node --test --test-forbid-only --test-timeout=1800000 \"test/e2e/**/*.test.ts\"",
-    "test:e2e:playbooks": "npm run setup && node test/e2e/playbooks.ts",
-    "test:e2e:providers": "npm run setup && node test/e2e/providers.ts",
-    "setup": "node scripts/setup.ts",
-    "vendor": "node scripts/vendor.ts",
-    "hooks:install": "husky",
-    "audit": "npm audit --audit-level=low",
-    "check": "npm run format:check && npm run typecheck && npm run lint && npm run build && npm run test:compile && npm run test:coverage && npm run audit"
+    "test": "node --test test/install.test.mjs"
   },
-  "devDependencies": {
-    "@eslint/js": "10.0.1",
-    "@opencode/ai": "2.4.3",
-    "@opencode/cli": "2.4.3",
-    "@opencode/client": "2.4.3",
-    "@opencode/plugin": "2.4.3",
-    "@opencode/schema": "2.4.3",
-    "@opencode/theme": "2.4.3",
-    "@opentui/core": "0.9.9",
-    "@opentui/solid": "0.9.9",
-    "@types/node": "26.6.11",
-    "bun": "1.4.5",
-    "effect": "4.1.0",
-    "eslint": "10.16.0",
-    "eslint-config-prettier": "10.1.8",
-    "expect": "30.5.2",
-    "globals": "17.13.0",
-    "husky": "9.1.7",
-    "lint-staged": "17.6.3",
-    "prettier": "3.10.2",
-    "solid-js": "1.9.17",
-    "typescript": "6.0.3",
-    "typescript-eslint": "8.74.0",
-    "vite": "7.3.7",
-    "vite-plugin-solid": "2.11.10",
+  "dependencies": {
     "yaml": "2.9.1"
   },
-  "lint-staged": {
-    "**/*": "prettier --check --ignore-unknown"
+  "devDependencies": {
+    "@opencode/cli": "2.4.5"
   },
-  "overrides": {
-    "cross-spawn": "7.1.2",
-    "glob": "15.0.0",
-    "minimatch": "11.0.10",
-    "tar": "8.1.2"
+  "publishConfig": {
+    "access": "public",
+    "provenance": true,
+    "registry": "https://registry.npmjs.org"
   }
 }
