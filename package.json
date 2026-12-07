@@ -19,6 +19,9 @@
     "docs/guide",
     "docs/harness",
     "LICENSES",
+    "!skills/statechart/scripts/dist",
+    "!skills/statechart/scripts/test/*",
+    "skills/statechart/scripts/test/lean-corpus",
     "!**/node_modules"
   ],
   "scripts": {
