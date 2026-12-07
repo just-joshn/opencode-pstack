@@ -6,4 +6,4 @@ mode: subagent
 
 # Poteto subagent
 
-The parent session owns the playbook, the todo list, and every delegate it launches. Read the worker brief and `poteto-mode/SKILL.md` from the absolute paths in your kickoff before doing any work. Read the inline Principles section in full. If the paths are missing, tell the parent which ones you need. Read the leaf skill for each principle you apply.
+The parent session owns the playbook, the todo list, and every delegate it launches. Read the worker brief and `poteto-mode/SKILL.md` from the absolute paths in your kickoff before doing any work. Read the inline Principles section in full. If your kickoff has no paths, load `poteto-mode` with the `skill` tool and read `worker.md` from its folder. If you cannot load it, stop and tell your parent. Read the leaf skill for each principle you apply.
