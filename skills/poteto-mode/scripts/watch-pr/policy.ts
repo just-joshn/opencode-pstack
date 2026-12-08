@@ -284,11 +284,14 @@ export interface VerdictStamp<M extends T.WatchMode = T.WatchMode> {
     mode: M2
   ): Envelope<M2> & P;
 }
+export interface SequenceCounter {
+  value: number;
+}
 export function verdictFactory<M extends T.WatchMode>(
   clock: WatchClock,
-  mode: M
+  mode: M,
+  sequence: SequenceCounter = { value: 0 }
 ): VerdictStamp<M> {
-  let sequence = 0;
   function stamp<const P extends VerdictPayload>(payload: P): Envelope<M> & P;
   function stamp<const P extends VerdictPayload, M2 extends T.WatchMode>(
     payload: P,
@@ -300,7 +303,7 @@ export function verdictFactory<M extends T.WatchMode>(
   ): Envelope<T.WatchMode> & P {
     return {
       schemaVersion: 1,
-      sequence: (sequence += 1),
+      sequence: (sequence.value += 1),
       observedAt: clock.observedAt(),
       mode: override ?? mode,
       ...payload,
@@ -424,6 +427,7 @@ async function pollUntilTerminal<V>(args: {
 export function queryUntilAnswered<V>(args: {
   readonly dependencies: RunDependencies;
   readonly mode: T.WatchMode;
+  readonly sequence: SequenceCounter;
   readonly statusOnly: boolean;
   readonly options: T.PollingOptions;
   readonly startedAt?: number;
@@ -432,7 +436,7 @@ export function queryUntilAnswered<V>(args: {
   return pollUntilTerminal({
     dependencies: args.dependencies,
     options: args.statusOnly ? { ...args.options, maxQueryErrors: 1 } : args.options,
-    stamp: verdictFactory(args.dependencies.clock, args.mode),
+    stamp: verdictFactory(args.dependencies.clock, args.mode, args.sequence),
     step: async () => ({ kind: "terminal", verdict: { kind: "answered", value: await args.query() } as const }),
     startedAt: args.startedAt,
   });
@@ -445,8 +449,9 @@ export async function runSimple(args: {
   readonly statusOnly: boolean;
   readonly options: T.PollingOptions;
   readonly startedAt?: number;
+  readonly sequence?: SequenceCounter;
 }): Promise<T.TerminalVerdict> {
-  const stamp = verdictFactory(args.dependencies.clock, args.mode);
+  const stamp = verdictFactory(args.dependencies.clock, args.mode, args.sequence);
   const noChecksSince = new Map<string, number>();
   const step = async (): Promise<StepResult<T.TerminalVerdict>> => {
     const rows: T.PrSnapshot[] = [];
@@ -782,10 +787,11 @@ export async function runQueued(args: {
   readonly contexts: T.NonEmpty<T.PrContext>;
   readonly options: T.PollingOptions;
   readonly startedAt?: number;
+  readonly sequence?: SequenceCounter;
 }): Promise<T.QueueTerminalVerdict> {
   const now = args.dependencies.clock.now();
   let state = createQueueState(args.contexts, now, args.startedAt ?? now);
-  const stamp = verdictFactory(args.dependencies.clock, "queued-stack");
+  const stamp = verdictFactory(args.dependencies.clock, "queued-stack", args.sequence);
   args.dependencies.emit(
     stamp({ kind: "QUEUE", terminal: false, queue: args.contexts })
   );

@@ -238,9 +238,11 @@ async function watch(
   startedAt: number
 ): Promise<T.TerminalVerdict> {
   const dependencies = { reader: runtime.reader, clock: runtime.clock, emit };
+  const sequence = { value: 0 };
   const resolved = await queryUntilAnswered({
     dependencies,
     mode: options.mode,
+    sequence,
     statusOnly: options.statusOnly,
     options: options.polling,
     startedAt,
@@ -262,7 +264,7 @@ async function watch(
   if (resolved.kind !== "answered") return resolved;
   const contexts = resolved.value;
   return options.mode === "queued-stack" && !options.statusOnly
-    ? runQueued({ dependencies, contexts, options: options.polling, startedAt })
+    ? runQueued({ dependencies, contexts, options: options.polling, startedAt, sequence })
     : runSimple({
         dependencies,
         contexts,
@@ -270,6 +272,7 @@ async function watch(
         statusOnly: options.statusOnly,
         options: options.polling,
         startedAt,
+        sequence,
       });
 }
 function progressTracker(mode: T.WatchMode) {
