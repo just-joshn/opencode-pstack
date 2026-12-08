@@ -76,8 +76,6 @@ else
 	fmt_day() { date -r "$1" '+%Y-%m-%d'; }
 fi
 
-# PR state by branch, fetched once as [{number, state, head}] with a lowercase
-# state. Origin when its CLI can read this repo's PRs, otherwise gh.
 prs=$(mktemp)
 pr_known=no
 have_jq=yes
@@ -87,13 +85,13 @@ if [ "$have_jq" = no ]; then
 elif command -v origin >/dev/null 2>&1 &&
 	raw=$(origin pr list --author "@me" --state all --limit 1000 \
 		--json number,status,headRef 2>/dev/null) &&
-	printf '%s' "$raw" | jq '[.[] | {number, state: .status, head: .headRef}]' >"$prs" 2>/dev/null; then
+	printf '%s' "$raw" | jq '[.[] | {number, state: (.status // "" | ascii_downcase), head: .headRef, oid: null}]' >"$prs" 2>/dev/null; then
 	pr_known=yes
 elif ! command -v gh >/dev/null 2>&1; then
 	echo "warn: gh not found; PR data unavailable, PR column is ? and nothing is bucketed safe" >&2
 elif raw=$(gh pr list --author "@me" --state all --limit 1000 \
-	--json number,state,headRefName 2>/dev/null) &&
-	printf '%s' "$raw" | jq '[.[] | {number, state: (.state | ascii_downcase), head: .headRefName}]' >"$prs" 2>/dev/null; then
+	--json number,state,headRefName,headRefOid 2>/dev/null) &&
+	printf '%s' "$raw" | jq '[.[] | {number, state: (.state // "" | ascii_downcase), head: .headRefName, oid: .headRefOid}]' >"$prs" 2>/dev/null; then
 	pr_known=yes
 else
 	echo "warn: gh pr list failed (not authenticated? run gh auth login); PR data unavailable, PR column is ? and nothing is bucketed safe" >&2
@@ -110,17 +108,31 @@ now=$(date +%s)
 # `opencode session list` omits child sessions, so page through the API.
 sessions=$(mktemp)
 echo "[]" >"$sessions"
+sessions_known=no
 if [ "$have_jq" = yes ] && command -v opencode >/dev/null 2>&1; then
 	route="/api/session?limit=1000"
-	while page=$(cd "$main_wt" && opencode api get "$route" 2>/dev/null) &&
-		printf '%s' "$page" | jq -s '.[0] + [.[1].data[] | {directory: .location.directory, updated: .time.updated}]' \
-			"$sessions" - >"$sessions.page" 2>/dev/null; do
-		mv "$sessions.page" "$sessions"
-		next=$(printf '%s' "$page" | jq -r 'if (.data | length) > 0 then .cursor.next // empty else empty end')
-		[ -n "$next" ] || break
+	while :; do
+		if ! page=$(cd "$main_wt" && opencode api get "$route" 2>/dev/null) ||
+			! next=$(printf '%s' "$page" | jq -er '
+				select((.data | type) == "array" and
+					all(.data[]; (.location.directory | type) == "string" and (.time.updated | type) == "number")) |
+				if (.data | length) == 0 then "" else (.cursor.next // "" | strings) end' 2>/dev/null) ||
+			! printf '%s' "$page" | jq -s '.[0] + [.[1].data[] | {directory: .location.directory, updated: .time.updated}]' \
+				"$sessions" - >"$sessions.page" 2>/dev/null; then
+			break
+		fi
+		mv "$sessions.page" "$sessions" || break
+		[ -n "$next" ] || {
+			sessions_known=yes; break
+		}
+		[ "$route" != "/api/session?cursor=$next" ] || break
 		route="/api/session?cursor=$next"
 	done
 	rm -f "$sessions.page"
+	[ "$sessions_known" = yes ] ||
+		echo "warn: opencode api get /api/session failed; OpenCode session data incomplete, LAST_CHAT may be ? and nothing is bucketed safe" >&2
+elif [ "$have_jq" = yes ]; then
+	echo "warn: opencode not found; OpenCode session data unavailable, LAST_CHAT may be ? and nothing is bucketed safe" >&2
 fi
 
 echo "# base: $base"
@@ -137,9 +149,7 @@ git worktree list --porcelain | sed -n 's/^worktree //p' | while IFS= read -r wt
 	head_ts=$(git -C "$wt" log -1 --format='%ct' HEAD 2>/dev/null || echo 0)
 	age=$([ "$head_ts" -gt 0 ] 2>/dev/null && echo "$(((now - head_ts) / 86400))d" || echo "?")
 
-	# Squash-merged branches are not ancestors of the base, so PR state is the
-	# real signal; merge-base only catches fast-forward/rebase merges.
-	git merge-base --is-ancestor "$head" "$base" 2>/dev/null && merged=YES || merged=no
+	git merge-base --is-ancestor "$head" "$base" 2>/dev/null && head_in_base=YES || head_in_base=no
 
 	# Distinguish real WIP (tracked edits) from disposable untracked scratch.
 	porcelain=$(git -C "$wt" --no-optional-locks status --porcelain 2>/dev/null)
@@ -158,10 +168,15 @@ git worktree list --porcelain | sed -n 's/^worktree //p' | while IFS= read -r wt
 			remote="ahead$(git -C "$wt" rev-list --count "origin/$branch..HEAD" 2>/dev/null)"
 	else remote=no-remote; fi
 
+	pr_merged=no
 	if [ "$pr_known" = yes ]; then
-		pr=$([ -n "$branch" ] && jq -r --arg b "$branch" \
-			'.[] | select(.head==$b) | "#\(.number)/\(.state)"' "$prs" 2>/dev/null | head -1)
+		pr=$([ -n "$branch" ] && jq -r --arg b "$branch" --arg h "$head" \
+			'[.[] | select(.head==$b)][0] // empty |
+			"#\(.number)/\(.state)" + (if .state != "merged" then ""
+				elif .oid == null then ":head-unknown"
+				elif .oid == $h then "" else ":head-moved" end)' "$prs" 2>/dev/null)
 		[ -z "$pr" ] && pr="-"
+		case "$pr" in */merged) pr_merged=yes ;; esac
 	else pr="?"; fi
 
 	# Most recent chat whose transcript operated in this worktree. Match path
@@ -175,7 +190,9 @@ git worktree list --porcelain | sed -n 's/^worktree //p' | while IFS= read -r wt
 	fi
 	oc_ts=$(jq -r --arg wt "$wt" '[.[] | select(.directory == $wt or (.directory | startswith($wt + "/"))) | .updated / 1000 | floor] | max // 0' "$sessions" 2>/dev/null)
 	[ "${oc_ts:-0}" -gt "$last_ts" ] 2>/dev/null && last_ts=$oc_ts
-	[ "$last_ts" -gt 0 ] && last=$(fmt_day "$last_ts" 2>/dev/null)
+	if [ "$last_ts" -gt 0 ]; then
+		last=$(fmt_day "$last_ts" 2>/dev/null)
+	elif [ "$sessions_known" = no ]; then last="?"; fi
 	recent=no
 	for ts in "$last_ts" "${git_ts:-0}"; do
 		[ "$ts" -gt 0 ] 2>/dev/null && [ $(((now - ts) / 86400)) -le 4 ] && recent=yes
@@ -185,7 +202,7 @@ git worktree list --porcelain | sed -n 's/^worktree //p' | while IFS= read -r wt
 		case "$pr" in */open | */draft) bucket=hold-open-pr ;; *)
 			if [ "$recent" = yes ]; then
 				bucket=verify-recent-chat
-			elif [ "$pr_known" = yes ] && { [ "$merged" = YES ] || [ "$pr" != "-" ]; }; then
+			elif [ "$pr_known" = yes ] && [ "$sessions_known" = yes ] && { [ "$head_in_base" = YES ] || [ "$pr_merged" = yes ]; }; then
 				bucket=safe
 			else bucket=review; fi
 			;;
@@ -194,7 +211,7 @@ git worktree list --porcelain | sed -n 's/^worktree //p' | while IFS= read -r wt
 	esac
 
 	printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
-		"$size" "$age" "$merged" "$dirty" "$remote" "$pr" "$last" "$bucket" "$wt"
+		"$size" "$age" "$head_in_base" "$dirty" "$remote" "$pr" "$last" "$bucket" "$wt"
 done | sort -t$'\t' -k1,1 -rh
 
 rm -f "$prs" "$sessions"
