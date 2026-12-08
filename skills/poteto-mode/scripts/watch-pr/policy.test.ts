@@ -507,10 +507,33 @@ describe("a repository without CI", () => {
       });
       expect(result.kind).toBe("READY");
       expect(emitted.some((event) => event.kind === "WAITING")).toBe(true);
-      expect(clock.now).toBeGreaterThan(0);
-      expect(clock.now).toBeLessThanOrEqual(600);
+      expect(clock.now).toBe(120);
     });
   }
+
+  it("restarts the wait when checks seen on a head read as empty again", async () => {
+    const clock = advancingClock();
+    let reads = 0;
+    const base = fakeReader({ fastPath: noChecks });
+    const result = await runSimple({
+      dependencies: {
+        reader: {
+          ...base,
+          async checksFastPath() {
+            reads += 1;
+            return reads === 2 ? { kind: "checks", checks: [pendingCheck("flaky")] } : noChecks;
+          },
+        },
+        clock: clock.deps,
+        emit() {},
+      },
+      contexts: [context(1)], mode: "single", statusOnly: false,
+      options: { ...options, interval: 200 },
+    });
+    expect(result.kind).toBe("READY");
+    expect(reads).toBe(4);
+    expect(clock.now).toBe(440);
+  });
 
   it("waits for checks that register after an empty first read", async () => {
     const clock = advancingClock();
