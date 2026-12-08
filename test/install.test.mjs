@@ -782,6 +782,38 @@ test("the installed worktree audit holds a freshly used worktree and does not di
   assert.equal(table["old work"][7], "safe", "git ancestry alone is merge evidence");
 });
 
+test("the installed worktree audit never offers the trunk checkout of a bare repository", async () => {
+  const dir = path.join(root, "bare worktree audit");
+  const home = path.join(dir, "home");
+  await mkdir(home, { recursive: true });
+  const git = (...args) => run("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", ...args]);
+  const seed = path.join(dir, "seed");
+  await git("init", "-q", "-b", "main", seed);
+  await git("-C", seed, "commit", "-q", "--allow-empty", "-m", "init");
+  const bare = path.join(dir, "project.git");
+  await git("clone", "-q", "--bare", seed, bare);
+  await git("-C", bare, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*");
+  await git("-C", bare, "fetch", "-q", "origin");
+  await git("-C", bare, "worktree", "add", "-q", path.join(dir, "trunk"), "main");
+  await git("-C", bare, "worktree", "add", "-q", "-b", "done", path.join(dir, "done"), "main");
+  const stale = new Date("2020-01-01");
+  for (const name of ["trunk", "done"]) {
+    const { stdout: gitDir } = await git("-C", path.join(dir, name), "rev-parse", "--absolute-git-dir");
+    await utimes(gitDir.trim(), stale, stale);
+  }
+  const stubs = path.join(dir, "bin");
+  await mkdir(stubs);
+  await writeFile(path.join(stubs, "gh"), "#!/bin/sh\necho '[]'\n", { mode: 0o755 });
+  await writeFile(path.join(stubs, "opencode"), "#!/bin/sh\necho '{\"data\":[],\"cursor\":{}}'\n", { mode: 0o755 });
+  const { stdout: tools } = await run("sh", ["-c", "command -v git; command -v jq || true"]);
+  const PATH = [stubs, ...new Set(tools.trim().split("\n").map((tool) => path.dirname(tool))), "/usr/bin", "/bin"].join(":");
+  const audit = path.join(pkgDir, "skills/poteto-mode/scripts/worktree-audit.sh");
+  const { stdout } = await run(audit, ["-b", "origin/main", bare], { env: { PATH, HOME: home } });
+  const listed = Object.fromEntries(stdout.trim().split("\n").slice(2)
+    .map((row) => row.split("\t")).map((cells) => [path.basename(cells[8]), cells[7]]));
+  assert.deepEqual(listed, { done: "safe" });
+});
+
 test("concurrent statechart runs succeed from a read-only install and write no cache", async () => {
   const scripts = path.join(pkgDir, "skills/statechart/scripts");
   const replay = path.join(scripts, "test/lean-corpus/Clean");
