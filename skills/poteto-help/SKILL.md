@@ -116,7 +116,7 @@ Close calls:
 Not in pstack:
 
 - `deslop`, `control-cli`, and `control-ui` come from Cursor's `cursor-team-kit` plugin. The OpenCode package bundles them as `@deslop`, `@control-cli`, and `@control-ui`.
-- `/loop` and `/create-skill` are Cursor built-ins. In OpenCode, `/goal <finish condition>` keeps the session working until a reviewer judges the condition met or the agent reports a blocker. A goal can also pause on its own, such as after 50 rounds, and `/goal resume` restarts it. `/create-skill` has no OpenCode equivalent.
+- `/loop` and `/create-skill` are Cursor built-ins. In OpenCode, `/goal <finish condition>` keeps the session working until a reviewer judges the condition met or the agent reports a blocker. A goal can also pause on its own, such as after 50 rounds, and `/goal resume` restarts it. `/create-skill` has no OpenCode command. Write the skill under `.opencode/skills/<name>/SKILL.md` instead, as the adapter describes.
 - pstack has no `orchestrate` skill. If a menu shows `/orchestrate`, another plugin provides it.
 
 ## Playbooks and principles
