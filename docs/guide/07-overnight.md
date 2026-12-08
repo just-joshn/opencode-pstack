@@ -104,7 +104,7 @@ OpenCode has no Cursor Projects. Give one session the coordinator's job instead.
 A few habits help:
 
 - Give each body of work its own coordinator session, such as a feature, a migration, a perf push, or a tech-debt cleanup. Several can run side by side, each in its own worktree.
-- Point the coordinator at related past sessions. `@recall` finds them through `opencode session list`.
+- Point the coordinator at related past sessions. `@recall` finds them with `opencode session list --max-count 10000`.
 - Give each PR a verification swarm before it merges, and let Autopilot-stack or Autopilot-full carry the queue.
 - Ask the coordinator for a plan backed by data, and have it answer open questions with prototypes before it asks you.
 

@@ -40,7 +40,6 @@ git rev-parse --git-dir >/dev/null 2>&1 || {
 	echo "error: not a git repo: $repo" >&2; exit 1
 }
 
-# Main worktree is the first entry; everything else but the trunk checkout is a candidate.
 main_wt=$(git worktree list --porcelain | sed -n '/^worktree /{s/^worktree //p;q;}')
 
 if [ -z "$base" ]; then
