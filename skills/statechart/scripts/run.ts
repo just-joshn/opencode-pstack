@@ -311,6 +311,10 @@ export async function check(specFile: string, configFile: string): Promise<Check
       ["-o", "-I", folder, path.resolve(specFile)],
       ["-XX:TieredStopAtLevel=1"],
     );
+    if (xml.status !== 0 && /Could not find or load main class tla2sany\./.test(tail(xml)))
+      throw new Error(
+        `Java could not load TLC from ${tlc.jar}. Set TLA2TOOLS to the path of tla2tools.jar.`,
+      );
     if (xml.status !== 0) {
       const errors = xml.error
         ? undefined
