@@ -446,6 +446,25 @@ esac
     }
   });
 
+  it("reports a branch without a PR as not found instead of retrying", () => {
+    const directory = mkdtempSync(join(tmpdir(), "watch-pr-no-pr-"));
+    try {
+      writeFileSync(join(directory, "gh"), `#!/bin/sh
+echo 'no pull requests found for branch "feature"' >&2
+exit 1
+`, { mode: 0o755 });
+      const program = `import { GhGitHubReader } from ${JSON.stringify(import.meta.dir + "/github.ts")};
+        try { await new GhGitHubReader().currentPr(null); } catch (error) { console.log(JSON.stringify(error.failure)); }`;
+      const child = spawnSync(process.execPath, ["-e", program], {
+        cwd: directory, encoding: "utf8", timeout: 5000,
+        env: { ...process.env, PATH: directory + ":" + process.env.PATH },
+      });
+      expect(JSON.parse(child.stdout)).toMatchObject({ kind: "not-found", retryable: false });
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("orders the connected stack bottom-to-top", () => {
     const ordered = orderStack(context, [
       {
