@@ -76,8 +76,18 @@ for (const file of docs) {
   for (const match of text.matchAll(/(?<![A-Za-z0-9./~:%-])\/([a-z][a-z0-9-]*)(?![A-Za-z0-9/-])/g)) {
     if (skills.has(match[1])) fail(match.index, `use @${match[1]} to attach the skill`);
   }
-  for (const match of text.matchAll(/`opencode session list\b[^`]*`/g)) {
-    if (!match[0].includes("--max-count")) fail(match.index, "add --max-count; opencode session list returns only the newest 100 sessions");
+  const sessionLists = [...text.matchAll(/`opencode session list\b[^`]*`/g)].map((match) => [match.index, match[0]]);
+  let fence;
+  let offset = 0;
+  for (const line of text.split("\n")) {
+    const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if (marker && !fence) fence = marker[1];
+    else if (marker && marker[1].startsWith(fence) && !marker[2].trim()) fence = undefined;
+    else if (fence && /\bopencode session list\b/.test(line)) sessionLists.push([offset, line]);
+    offset += line.length + 1;
+  }
+  for (const [index, command] of sessionLists) {
+    if (!command.includes("--max-count")) fail(index, "add --max-count; opencode session list returns only the newest 100 sessions");
   }
   if (file === adapter || !named.includes(file)) continue;
   for (const match of text.matchAll(/(?<=^|[\s`(|"'>])([@/])([a-z][a-z0-9-]*)(?![\w/<-])/gm)) {
