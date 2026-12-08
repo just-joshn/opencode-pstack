@@ -847,6 +847,21 @@ test("a missing view file is reported without loader details", () => {
   assert.equal(fs.existsSync(r.out), false);
 });
 
+test("a TLA2TOOLS that Java cannot load is named instead of the spec", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-jar-"));
+  const java = path.join(tmp, "java");
+  fs.writeFileSync(
+    java,
+    "#!/bin/sh\necho 'Error: Could not find or load main class tla2sany.xml.XMLExporter' >&2\nexit 1\n",
+    { mode: 0o755 },
+  );
+  const jar = path.join(tmp, "not-tla2tools.jar");
+  const r = run(path.join(corpus, "Login"), { java, env: { TLA2TOOLS: jar } });
+  assert.equal(r.status, 2);
+  assert.equal(r.stderr, `Java could not load TLC from ${jar}. Set TLA2TOOLS to the path of tla2tools.jar.\n`);
+  assert.deepEqual(r.files, []);
+});
+
 test("a view module that throws null stops the command with exit 2 and no stack trace", () => {
   const r = run(path.join(corpus, "Login"), { view: writeView("throw null;\n") });
   assert.equal(r.status, 2);
