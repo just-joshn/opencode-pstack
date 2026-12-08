@@ -814,6 +814,15 @@ test("the installed worktree audit never offers the trunk checkout of a bare rep
   assert.deepEqual(listed, { done: "safe" });
 });
 
+test("the installed decision log quotes every cell a spreadsheet could read as a formula", async () => {
+  const log = path.join(root, "decision log", "d.tsv");
+  await run(path.join(pkgDir, "skills/show-me-your-work/scripts/log.sh"),
+    [log, "plain text", "\t=HYPERLINK(\"x\")", " +1", "\n-2", "@x"]);
+  const [header, row] = (await readFile(log, "utf8")).trimEnd().split("\n");
+  assert.equal(header, "ts\tphase\tdecision\twhy\tevidence\tresult");
+  assert.deepEqual(row.split("\t").slice(1), ["plain text", "' =HYPERLINK(\"x\")", "' +1", "' -2", "'@x"]);
+});
+
 test("concurrent statechart runs succeed from a read-only install and write no cache", async () => {
   const scripts = path.join(pkgDir, "skills/statechart/scripts");
   const replay = path.join(scripts, "test/lean-corpus/Clean");
