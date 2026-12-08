@@ -981,13 +981,13 @@ test("a leading mention attaches a project skill such as a generated verificatio
   assert.deepEqual(await storedSkills({ text: "@verify.demo." }), ["verify.demo"], "a sentence-ending period");
 });
 
-async function serveOn(pluginPath) {
+async function serveOn(pluginPath, overrides = {}) {
   const dir = await mkdtemp(path.join(root, "alt-"));
   const home = path.join(dir, "home");
   const altProject = path.join(dir, "project");
   await Promise.all([mkdir(home, { recursive: true }), mkdir(altProject)]);
   const config = JSON.parse(await readFile(path.join(project, "opencode.json"), "utf8"));
-  await writeFile(path.join(altProject, "opencode.json"), JSON.stringify({ ...config, plugins: [pluginPath] }));
+  await writeFile(path.join(altProject, "opencode.json"), JSON.stringify({ ...config, ...overrides, plugins: [pluginPath] }));
   const password = crypto.randomUUID();
   const child = spawn("opencode", ["serve", "--hostname", "127.0.0.1", "--port", "0"], {
     cwd: altProject,
@@ -1026,6 +1026,7 @@ async function serveOn(pluginPath) {
   }
   return {
     api: call,
+    project: altProject,
     log: () => log,
     close: async () => { child.kill(); await exited; },
   };
@@ -1096,7 +1097,7 @@ test("a malformed skill or agent file is skipped with a warning and everything e
   }
 });
 
-async function toolOutcome(agent, name, input) {
+async function toolOutcome(agent, name, input, call = api) {
   const before = model.requests.length;
   let called = false;
   model.script = (request) => {
@@ -1106,10 +1107,10 @@ async function toolOutcome(agent, name, input) {
     called = true;
     return { call: { name, input } };
   };
-  const session = await api("/api/session", { model: { providerID: "scripted", id: "test" }, agent });
-  await api(`/api/session/${session.id}/prompt`, { text: "TOOL_OUTCOME" });
+  const session = await call("/api/session", { model: { providerID: "scripted", id: "test" }, agent });
+  await call(`/api/session/${session.id}/prompt`, { text: "TOOL_OUTCOME" });
   return until(async () => {
-    const pending = await api(`/api/session/${session.id}/permission`);
+    const pending = await call(`/api/session/${session.id}/permission`);
     if (pending.length) return { pending };
     const request = model.requests.slice(before).find((candidate) =>
       candidate.messages.some((message) => message.role === "tool"));
@@ -1223,6 +1224,42 @@ test("the worker agent cannot ask a question that would block a background run",
   const tools = request.tools.map(({ function: tool }) => tool.name);
   assert.ok(!tools.includes("question"), tools.join());
   for (const name of ["read", "edit", "write", "shell", "subagent"]) assert.ok(tools.includes(name), name);
+});
+
+test("a user rule that allows everything does not lift the bundled agents' denies", async () => {
+  const alt = await serveOn(pkgDir, { permissions: [{ action: "*", resource: "*", effect: "allow" }] });
+  try {
+    const file = (name) => path.join(alt.project, name);
+    await writeFile(file(".env"), "USER_ALLOW_ENV_SECRET\n");
+    await writeFile(file(".env.example"), "USER_ALLOW_EXAMPLE_PUBLIC\n");
+    await writeFile(file("notes.txt"), "USER_ALLOW_NOTES_PUBLIC\n");
+    const reviewer = "pstack/comment-sicko";
+    const outcome = (agent, name, input) => toolOutcome(agent, name, input, alt.api);
+    const assertDenied = (result, label) =>
+      assert.match(result.result ?? "", /Permission denied|"permission\.rejected"/, `${label}: ${JSON.stringify(result)}`);
+
+    for (const agent of [reviewer, AGENT]) {
+      const secret = await outcome(agent, "read", { path: file(".env") });
+      assertDenied(secret, `${agent} read .env`);
+      assert.ok(!secret.result.includes("USER_ALLOW_ENV_SECRET"), secret.result);
+      for (const [name, marker] of [[".env.example", "USER_ALLOW_EXAMPLE_PUBLIC"], ["notes.txt", "USER_ALLOW_NOTES_PUBLIC"]]) {
+        const read = await outcome(agent, "read", { path: file(name) });
+        assert.ok(read.result?.includes(marker), `${agent} read ${name}: ${JSON.stringify(read)}`);
+      }
+    }
+
+    assertDenied(await outcome(reviewer, "write", { path: file("written.txt"), content: "WRITTEN" }), "reviewer write");
+    assertDenied(await outcome(reviewer, "edit", { path: file("notes.txt"), oldString: "NOTES", newString: "EDITED" }), "reviewer edit");
+    assertDenied(await outcome(reviewer, "shell", { command: "touch shell-ran.txt" }), "reviewer shell");
+    await assert.rejects(access(file("written.txt")));
+    await assert.rejects(access(file("shell-ran.txt")));
+    assert.equal(await readFile(file("notes.txt"), "utf8"), "USER_ALLOW_NOTES_PUBLIC\n");
+
+    const question = { questions: [{ question: "Continue?", header: "Continue", options: [{ label: "Yes", description: "Go on" }] }] };
+    assertDenied(await outcome(AGENT, "question", question), "worker question");
+  } finally {
+    await alt.close();
+  }
 });
 
 test("a registered rule selects a model default and explicit export selects the older session", async () => {
