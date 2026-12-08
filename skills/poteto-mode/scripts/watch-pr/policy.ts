@@ -469,8 +469,12 @@ export async function runSimple(args: {
     let unconfirmed: { frontier: T.PrContext; graceSeconds: number } | null =
       null;
     for (const row of complete) {
-      if (row.kind !== "open" || row.ci.all.length !== 0) continue;
+      if (row.kind !== "open") continue;
       const key = `${row.context.number}@${row.facts.headRefOid}`;
+      if (row.ci.all.length !== 0) {
+        noChecksSince.delete(key);
+        continue;
+      }
       const since = noChecksSince.get(key) ?? now;
       noChecksSince.set(key, since);
       const graceSeconds = Math.ceil(since + NO_CHECKS_GRACE_SECONDS - now);
