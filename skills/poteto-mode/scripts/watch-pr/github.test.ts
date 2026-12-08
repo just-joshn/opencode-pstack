@@ -407,10 +407,8 @@ describe("context and stack discovery", () => {
       [null, "fork", { owner: "owner", repo: "fork" }],
     ] as const) {
       const reader = fakeReader();
-      expect(await resolveContext({ reader, owner, repo, pr: parsePrNumber(7) })).toEqual({
-        ...expected,
-        number: 7,
-      });
+      const pr = parsePrNumber(7);
+      expect(await resolveContext({ reader, owner, repo, pr })).toEqual({ ...expected, number: pr });
       expect(reader.calls).toEqual(["defaultRepository"]);
     }
   });

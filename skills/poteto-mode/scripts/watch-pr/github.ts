@@ -493,6 +493,16 @@ export class GhGitHubReader implements T.GitHubReader {
       number: pr ?? parsePrNumber(object.number, "current PR.number"),
     };
   }
+  async defaultRepository(): Promise<T.Repository> {
+    const object = record(
+      await this.json(["gh", "repo", "view", "--json", "owner,name"], "the default repository"),
+      "default repository"
+    );
+    return {
+      owner: string(record(object.owner, "default repository.owner").login, "default repository.owner.login"),
+      repo: string(object.name, "default repository.name"),
+    };
+  }
   async pullRequest(context: T.PrContext): Promise<T.PullRequestFacts> {
     return parsePullRequest(
       await this.json([
@@ -672,6 +682,14 @@ export async function resolveContext(args: {
 }): Promise<T.PrContext> {
   if (args.pr !== null && args.owner !== null && args.repo !== null)
     return { owner: args.owner, repo: args.repo, number: args.pr };
+  if (args.pr !== null && (args.owner !== null || args.repo !== null)) {
+    const fallback = await args.reader.defaultRepository();
+    return {
+      owner: args.owner ?? fallback.owner,
+      repo: args.repo ?? fallback.repo,
+      number: args.pr,
+    };
+  }
   const inferred = await args.reader.currentPr(args.pr);
   return {
     owner: args.owner ?? inferred.owner,

@@ -394,6 +394,7 @@ export interface ReviewThreadPage {
 }
 export interface GitHubReader {
   currentPr(pr: PrNumber | null): Promise<PrContext>;
+  defaultRepository(): Promise<Repository>;
   pullRequest(context: PrContext): Promise<PullRequestFacts>;
   openPullRequests(repository: Repository): Promise<readonly OpenPullRequest[]>;
   checksFastPath(context: PrContext): Promise<ChecksFastPath>;
