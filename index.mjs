@@ -28,6 +28,21 @@ function validateAgent({ description, mode, permissions }) {
   if (!valid) throw new Error("permissions must be a list of {action, resource, effect} rules");
 }
 
+const wildcard = (pattern) => new RegExp(
+  `^${pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*").replaceAll("?", ".")}$`,
+  process.platform === "win32" ? "si" : "s",
+);
+
+const compileRule = ({ action, resource, effect }) => ({
+  action: wildcard(action),
+  resource: wildcard(resource),
+  bareCommand: resource.endsWith(" *") ? wildcard(resource.slice(0, -2)) : undefined,
+  effect,
+});
+
+const matches = (rule, action, resource) => rule.action.test(action) &&
+  (rule.resource.test(resource) || (action === "shell" && rule.bareCommand?.test(resource) === true));
+
 async function loadEach(entries, load) {
   const loaded = await Promise.all(entries.map(async (entry) => {
     try {
@@ -76,9 +91,12 @@ export default {
         if (!editor.get(skill.id)) editor.add(skill);
       }
     });
+    const enforced = new Map();
     await ctx.agent.transform((editor) => {
+      enforced.clear();
       for (const { fields, body } of agentProfiles) {
         if (editor.get(fields.name)) continue;
+        enforced.set(fields.name, (fields.permissions ?? []).map(compileRule));
         editor.update(fields.name, (agent) => {
           agent.description = fields.description;
           agent.mode = fields.mode;
@@ -86,6 +104,16 @@ export default {
           agent.permissions.push(...(fields.permissions ?? []));
         });
       }
+    });
+
+    await ctx.permission.hook("evaluate", (event) => {
+      const rules = enforced.get(event.agent);
+      if (!rules) return;
+      const denied = event.resources.find((resource) =>
+        rules.findLast((rule) => matches(rule, event.action, resource))?.effect === "deny");
+      if (denied === undefined) return;
+      event.effect = "deny";
+      event.message = `${event.agent} denies ${event.action} on ${denied}`;
     });
 
     await ctx.session.hook("prompt", async ({ prompt }) => {
