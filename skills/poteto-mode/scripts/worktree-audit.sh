@@ -40,7 +40,7 @@ git rev-parse --git-dir >/dev/null 2>&1 || {
 	echo "error: not a git repo: $repo" >&2; exit 1
 }
 
-# Main worktree is the first entry; everything else is a candidate.
+# Main worktree is the first entry; everything else but the trunk checkout is a candidate.
 main_wt=$(git worktree list --porcelain | sed -n '/^worktree /{s/^worktree //p;q;}')
 
 if [ -z "$base" ]; then
@@ -65,6 +65,11 @@ esac
 git rev-parse --verify --quiet "$base^{commit}" >/dev/null 2>&1 || {
 	echo "error: base ref not found: $base" >&2; exit 1
 }
+
+# A bare repository lists itself first, so its trunk is the worktree on the base branch.
+trunk_wt=$(git worktree list --porcelain | awk -v branch="branch refs/heads/${base#*/}" '
+	/^worktree / { wt = substr($0, 10) }
+	$0 == branch { print wt; exit }')
 
 # GNU coreutils (Linux, Homebrew gnubin) reads `stat -f` as file system status
 # and `date -r` as a file, so pick the stat and date flags once.
@@ -139,7 +144,7 @@ echo "# base: $base"
 printf "SIZE\tAGE\tMERGED\tDIRTY\tREMOTE\tPR\tLAST_CHAT\tBUCKET\tWORKTREE\n"
 
 git worktree list --porcelain | sed -n 's/^worktree //p' | while IFS= read -r wt; do
-	[ "$wt" = "$main_wt" ] && continue
+	[ "$wt" = "$main_wt" ] || [ "$wt" = "$trunk_wt" ] && continue
 
 	# Git activity: the admin dir's mtime moves on commit, checkout and index refresh.
 	git_ts=$(stat "${stat_fmt[@]}" "$(git -C "$wt" rev-parse --absolute-git-dir 2>/dev/null)" 2>/dev/null | awk '{print $1}')
