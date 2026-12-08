@@ -401,6 +401,20 @@ describe("context and stack discovery", () => {
     expect(reader.calls).toEqual([]);
   });
 
+  it("fills one missing half of an explicit context from gh's repository without looking up the PR there", async () => {
+    for (const [owner, repo, expected] of [
+      ["other", null, { owner: "other", repo: "repo" }],
+      [null, "fork", { owner: "owner", repo: "fork" }],
+    ] as const) {
+      const reader = fakeReader();
+      expect(await resolveContext({ reader, owner, repo, pr: parsePrNumber(7) })).toEqual({
+        ...expected,
+        number: 7,
+      });
+      expect(reader.calls).toEqual(["defaultRepository"]);
+    }
+  });
+
   it("resolves an explicit number in the repository gh resolves, not the fork origin", () => {
     const directory = mkdtempSync(join(tmpdir(), "watch-pr-fork-clone-"));
     try {

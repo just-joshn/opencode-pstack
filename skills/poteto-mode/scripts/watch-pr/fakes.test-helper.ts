@@ -90,6 +90,10 @@ export function fakeReader(
       calls.push("currentPr");
       return { ...context, number: pr ?? context.number };
     },
+    async defaultRepository() {
+      calls.push("defaultRepository");
+      return { owner: context.owner, repo: context.repo };
+    },
     async pullRequest(requested) {
       calls.push("pullRequest");
       return { ...defaults, ...options.facts, context: requested };
