@@ -999,11 +999,11 @@ test("a leading mention attaches a project skill such as a generated verificatio
   assert.deepEqual(await storedSkills({ text: "@verify.demo." }), ["verify.demo"], "a sentence-ending period");
 });
 
-async function serveOn(pluginPath, overrides = {}) {
+async function serveOn(pluginPath, overrides = {}, { parent = "." } = {}) {
   const dir = await mkdtemp(path.join(root, "alt-"));
   const home = path.join(dir, "home");
-  const altProject = path.join(dir, "project");
-  await Promise.all([mkdir(home, { recursive: true }), mkdir(altProject)]);
+  const altProject = path.join(dir, parent, "project");
+  await Promise.all([mkdir(home, { recursive: true }), mkdir(altProject, { recursive: true })]);
   const config = JSON.parse(await readFile(path.join(project, "opencode.json"), "utf8"));
   await writeFile(path.join(altProject, "opencode.json"), JSON.stringify({ ...config, ...overrides, plugins: [pluginPath] }));
   const password = crypto.randomUUID();
@@ -1279,6 +1279,21 @@ test("a user rule that allows everything does not lift the bundled agents' denie
 
     const question = { questions: [{ question: "Continue?", header: "Continue", options: [{ label: "Yes", description: "Go on" }] }] };
     for (const agent of [reviewer, AGENT]) assertDenied(await outcome(agent, "question", question), `${agent} question`);
+  } finally {
+    await alt.close();
+  }
+});
+
+test("a project under a folder named like a secret stays readable to the reviewer", async () => {
+  const alt = await serveOn(pkgDir, {}, { parent: "infra.aws" });
+  try {
+    await writeFile(path.join(alt.project, "README.md"), "NESTED_PUBLIC\n");
+    await writeFile(path.join(alt.project, ".env"), "NESTED_SECRET\n");
+    const read = (name) => toolOutcome("pstack/comment-sicko", "read", { path: path.join(alt.project, name) }, alt.api);
+    const readme = await read("README.md");
+    assert.ok(readme.result?.includes("NESTED_PUBLIC"), JSON.stringify(readme));
+    const secret = await read(".env");
+    assert.ok(!(secret.result ?? "").includes("NESTED_SECRET"), JSON.stringify(secret));
   } finally {
     await alt.close();
   }
