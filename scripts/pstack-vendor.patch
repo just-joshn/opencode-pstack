@@ -68851,7 +68851,7 @@ index d9c63e2007449a80000abe75ecaf7f2a0bd5826b..ab1ccb23a446220188b0775efe2b1add
 +  process.exit(1);
  }
 diff --git a/skills/poteto-mode/scripts/watch-pr/cli.test.ts b/skills/poteto-mode/scripts/watch-pr/cli.test.ts
-index 0656b413e6c180858ca42981105944c45caf9dca..4b9f49902049d28f425792ddc3e936906a9f1399 100644
+index 0656b413e6c180858ca42981105944c45caf9dca..831c0e4c77858276933a368f41d5d41e4d0c269a 100644
 --- a/skills/poteto-mode/scripts/watch-pr/cli.test.ts
 +++ b/skills/poteto-mode/scripts/watch-pr/cli.test.ts
 @@ -1,6 +1,16 @@
@@ -68872,10 +68872,32 @@ index 0656b413e6c180858ca42981105944c45caf9dca..4b9f49902049d28f425792ddc3e93690
  import { renderJson, renderPretty } from "./render.ts";
  import type { GitHubReader, WatcherVerdict } from "./types.ts";
  import { parsePrNumber } from "./types.ts";
-@@ -214,6 +224,39 @@ describe("main", () => {
+@@ -214,6 +224,61 @@ describe("main", () => {
      });
    });
 
++  it("retries a passing failure while resolving the PR in drive mode but not in --status-only", async () => {
++    for (const [argv, code, kinds] of [
++      [["--pr", "1"], 0, ["RETRY", "READY"]],
++      [["--pr", "1", "--status-only"], 7, ["BLOCKER"]],
++    ] as const) {
++      const reader = fakeReader();
++      let attempts = 0;
++      const harness = testRuntime({
++        ...reader,
++        async currentPr(pr) {
++          attempts += 1;
++          if (attempts === 1)
++            throw new WatcherQueryError({ kind: "command-exit", retryable: true, code: 1, detail: "error connecting to api.github.com" });
++          return reader.currentPr(pr);
++        },
++      });
++      const runtime = { ...harness.runtime, clock: { ...harness.runtime.clock, async sleep() {} } };
++      expect(await main([...argv], runtime)).toBe(code);
++      expect(harness.stdout.map((line) => JSON.parse(line).kind)).toEqual([...kinds]);
++    }
++  });
++
 +  it("watches the whole connected stack when seeded from a tip", async () => {
 +    const reader = fakeReader({
 +      openPullRequests: [
@@ -68912,7 +68934,7 @@ index 0656b413e6c180858ca42981105944c45caf9dca..4b9f49902049d28f425792ddc3e93690
    it("shows help without touching the reader", async () => {
      const reader = fakeReader();
      const harness = testRuntime(reader);
-@@ -222,3 +265,238 @@ describe("main", () => {
+@@ -222,3 +287,238 @@ describe("main", () => {
      expect(reader.calls).toEqual([]);
    });
  });
@@ -69152,10 +69174,28 @@ index 0656b413e6c180858ca42981105944c45caf9dca..4b9f49902049d28f425792ddc3e93690
 +  });
 +});
 diff --git a/skills/poteto-mode/scripts/watch-pr/cli.ts b/skills/poteto-mode/scripts/watch-pr/cli.ts
-index ec8a2f27c5ac24866b699e6395e7d1f32e595068..8482f94ee3fee63f119e6f353f4dc98b0c326825 100644
+index ec8a2f27c5ac24866b699e6395e7d1f32e595068..95a0d8fd0be13f2accba972ef8b423fe1ea7e94e 100644
 --- a/skills/poteto-mode/scripts/watch-pr/cli.ts
 +++ b/skills/poteto-mode/scripts/watch-pr/cli.ts
-@@ -21,6 +21,9 @@ import {
+@@ -5,22 +5,20 @@ import {
+   InvalidArgumentError,
+   Option,
+ } from "commander";
++import { GhGitHubReader, discoverStack, resolveContext } from "./github.ts";
+ import {
+-  GhGitHubReader,
+-  WatcherQueryError,
+-  discoverStack,
+-  resolveContext,
+-} from "./github.ts";
+-import {
++  queryUntilAnswered,
+   runQueued,
+   runSimple,
+-  statusQueryVerdict,
+   verdictFactory,
+   type WatchClock,
+ } from "./policy.ts";
  import { renderJson, renderPretty } from "./render.ts";
  import type * as T from "./types.ts";
  import { nonEmpty, parsePrNumber } from "./types.ts";
@@ -69165,7 +69205,7 @@ index ec8a2f27c5ac24866b699e6395e7d1f32e595068..8482f94ee3fee63f119e6f353f4dc98b
  export interface CliOptions {
    readonly owner: string | null;
    readonly repo: string | null;
-@@ -126,7 +129,11 @@ export function parseArgs(
+@@ -126,7 +124,11 @@ export function parseArgs(
        positiveInteger,
        5
      )
@@ -69178,7 +69218,7 @@ index ec8a2f27c5ac24866b699e6395e7d1f32e595068..8482f94ee3fee63f119e6f353f4dc98b
      .option("--allow-draft", "do not treat a draft as a merge gate", false)
      .option("--pretty", "render human text instead of JSON", false);
    program.parse(argv, { from: "user" });
-@@ -155,10 +162,13 @@ export interface CliRuntime {
+@@ -155,10 +157,13 @@ export interface CliRuntime {
    readonly clock: WatchClock;
    readonly stdout: (value: string) => void;
    readonly stderr: (value: string) => void;
@@ -69193,7 +69233,7 @@ index ec8a2f27c5ac24866b699e6395e7d1f32e595068..8482f94ee3fee63f119e6f353f4dc98b
      clock: {
        now: () => performance.now() / 1_000,
        observedAt: () => new Date().toISOString(),
-@@ -182,8 +192,56 @@ export async function main(
+@@ -182,42 +187,122 @@ export async function main(
      return error.exitCode === 0 ? 0 : 64;
    }
    const render = options.pretty ? renderPretty : renderJson;
@@ -69206,6 +69246,40 @@ index ec8a2f27c5ac24866b699e6395e7d1f32e595068..8482f94ee3fee63f119e6f353f4dc98b
 +    if (done) return;
 +    progress.observe(verdict);
      runtime.stdout(render(verdict));
+-  let contexts: T.NonEmpty<T.PrContext>;
+-  try {
+-    const seed = await resolveContext({
+-      reader: runtime.reader,
+-      owner: options.owner,
+-      repo: options.repo,
+-      pr: options.pr ?? options.stackPrs[0] ?? null,
+-    });
+-    contexts =
+-      nonEmpty(options.stackPrs.map((number) => ({ ...seed, number }))) ??
+-      (options.mode === "single"
+-        ? [seed]
+-        : await discoverStack(runtime.reader, seed));
+-  } catch (error) {
+-    if (!(error instanceof WatcherQueryError)) throw error;
+-    const verdict = statusQueryVerdict(
+-      verdictFactory(runtime.clock, options.mode),
+-      1,
+-      error.failure
+-    );
+-    runtime.stdout(render(verdict));
+-    return verdict.exitCode;
+-  }
+-  const dependencies = { reader: runtime.reader, clock: runtime.clock, emit };
+-  const verdict =
+-    options.mode === "queued-stack" && !options.statusOnly
+-      ? await runQueued({ dependencies, contexts, options: options.polling })
+-      : await runSimple({
+-          dependencies,
+-          contexts,
+-          mode: options.mode,
+-          statusOnly: options.statusOnly,
+-          options: options.polling,
+-        });
 +  };
 +  let timer: ReturnType<typeof setTimeout> | undefined;
 +  const deadline = new Promise<"deadline">((resolve) => {
@@ -69239,44 +69313,39 @@ index ec8a2f27c5ac24866b699e6395e7d1f32e595068..8482f94ee3fee63f119e6f353f4dc98b
 +          sequence: progress.lastSequence() + 1,
 +        }
 +      : outcome;
-+  runtime.stdout(render(verdict));
-+  return verdict.exitCode;
-+}
+   runtime.stdout(render(verdict));
+   return verdict.exitCode;
+ }
 +async function watch(
 +  options: CliOptions,
 +  runtime: CliRuntime,
 +  emit: (verdict: T.ProgressVerdict) => void,
 +  startedAt: number
 +): Promise<T.TerminalVerdict> {
-   let contexts: T.NonEmpty<T.PrContext>;
-   try {
-     const seed = await resolveContext({
-@@ -199,25 +257,55 @@ export async function main(
-         : await discoverStack(runtime.reader, seed));
-   } catch (error) {
-     if (!(error instanceof WatcherQueryError)) throw error;
--    const verdict = statusQueryVerdict(
-+    return statusQueryVerdict(
-       verdictFactory(runtime.clock, options.mode),
-       1,
-       error.failure
-     );
--    runtime.stdout(render(verdict));
--    return verdict.exitCode;
-   }
-   const dependencies = { reader: runtime.reader, clock: runtime.clock, emit };
--  const verdict =
--    options.mode === "queued-stack" && !options.statusOnly
--      ? await runQueued({ dependencies, contexts, options: options.polling })
--      : await runSimple({
--          dependencies,
--          contexts,
--          mode: options.mode,
--          statusOnly: options.statusOnly,
--          options: options.polling,
--        });
--  runtime.stdout(render(verdict));
--  return verdict.exitCode;
++  const dependencies = { reader: runtime.reader, clock: runtime.clock, emit };
++  const resolved = await queryUntilAnswered({
++    dependencies,
++    mode: options.mode,
++    statusOnly: options.statusOnly,
++    options: options.polling,
++    startedAt,
++    query: async (): Promise<T.NonEmpty<T.PrContext>> => {
++      const seed = await resolveContext({
++        reader: runtime.reader,
++        owner: options.owner,
++        repo: options.repo,
++        pr: options.pr ?? options.stackPrs[0] ?? null,
++      });
++      return (
++        nonEmpty(options.stackPrs.map((number) => ({ ...seed, number }))) ??
++        (options.mode === "single"
++          ? [seed]
++          : await discoverStack(runtime.reader, seed))
++      );
++    },
++  });
++  if (resolved.kind !== "answered") return resolved;
++  const contexts = resolved.value;
 +  return options.mode === "queued-stack" && !options.statusOnly
 +    ? runQueued({ dependencies, contexts, options: options.polling, startedAt })
 +    : runSimple({
@@ -69321,7 +69390,7 @@ index ec8a2f27c5ac24866b699e6395e7d1f32e595068..8482f94ee3fee63f119e6f353f4dc98b
 +        reason = { kind: "queued-stack", frontier, unmergedCount: unmerged };
 +    },
 +  };
- }
++}
 diff --git a/skills/poteto-mode/scripts/watch-pr/entry.ts b/skills/poteto-mode/scripts/watch-pr/entry.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..9a9b88eede38ec935594cc27e3278196d1c5fdd1
@@ -69995,10 +70064,10 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..58ef4bb855fa2564592a041af3f3fb64
  }
  export async function discoverStack(
 diff --git a/skills/poteto-mode/scripts/watch-pr/policy.test.ts b/skills/poteto-mode/scripts/watch-pr/policy.test.ts
-index 966b7536754602e2550bf7245eed2124af623b76..ba31fd12fb50a4eeb5966dd7f1e8470a5b75307a 100644
+index 966b7536754602e2550bf7245eed2124af623b76..81b6b9a85a1370d100251adaa45048b91674b450 100644
 --- a/skills/poteto-mode/scripts/watch-pr/policy.test.ts
 +++ b/skills/poteto-mode/scripts/watch-pr/policy.test.ts
-@@ -480,3 +480,86 @@ describe("polling deadline sleeps", () => {
+@@ -480,3 +480,109 @@ describe("polling deadline sleeps", () => {
    });
 
  });
@@ -70029,10 +70098,33 @@ index 966b7536754602e2550bf7245eed2124af623b76..ba31fd12fb50a4eeb5966dd7f1e8470a
 +      });
 +      expect(result.kind).toBe("READY");
 +      expect(emitted.some((event) => event.kind === "WAITING")).toBe(true);
-+      expect(clock.now).toBeGreaterThan(0);
-+      expect(clock.now).toBeLessThanOrEqual(600);
++      expect(clock.now).toBe(120);
 +    });
 +  }
++
++  it("restarts the wait when checks seen on a head read as empty again", async () => {
++    const clock = advancingClock();
++    let reads = 0;
++    const base = fakeReader({ fastPath: noChecks });
++    const result = await runSimple({
++      dependencies: {
++        reader: {
++          ...base,
++          async checksFastPath() {
++            reads += 1;
++            return reads === 2 ? { kind: "checks", checks: [pendingCheck("flaky")] } : noChecks;
++          },
++        },
++        clock: clock.deps,
++        emit() {},
++      },
++      contexts: [context(1)], mode: "single", statusOnly: false,
++      options: { ...options, interval: 200 },
++    });
++    expect(result.kind).toBe("READY");
++    expect(reads).toBe(4);
++    expect(clock.now).toBe(440);
++  });
 +
 +  it("waits for checks that register after an empty first read", async () => {
 +    const clock = advancingClock();
@@ -70086,7 +70178,7 @@ index 966b7536754602e2550bf7245eed2124af623b76..ba31fd12fb50a4eeb5966dd7f1e8470a
 +  });
 +});
 diff --git a/skills/poteto-mode/scripts/watch-pr/policy.ts b/skills/poteto-mode/scripts/watch-pr/policy.ts
-index 8179f2d8ba5bf675feb3b1449161360827031518..1bdbb148a07022550bd4f878a778ae67622cd6c4 100644
+index 8179f2d8ba5bf675feb3b1449161360827031518..b35417b1febd4745df3adfe3322c02694c6e7756 100644
 --- a/skills/poteto-mode/scripts/watch-pr/policy.ts
 +++ b/skills/poteto-mode/scripts/watch-pr/policy.ts
 @@ -367,9 +367,10 @@ async function pollUntilTerminal<V>(args: {
@@ -70101,10 +70193,26 @@ index 8179f2d8ba5bf675feb3b1449161360827031518..1bdbb148a07022550bd4f878a778ae67
    const sleep = async (seconds: number): Promise<void> => {
      const remaining = args.options.timeout > 0
        ? Math.max(0, args.options.timeout - (args.dependencies.clock.now() - started))
-@@ -420,14 +421,17 @@ async function pollUntilTerminal<V>(args: {
+@@ -420,14 +421,33 @@ async function pollUntilTerminal<V>(args: {
      }
    }
  }
++export function queryUntilAnswered<V>(args: {
++  readonly dependencies: RunDependencies;
++  readonly mode: T.WatchMode;
++  readonly statusOnly: boolean;
++  readonly options: T.PollingOptions;
++  readonly startedAt?: number;
++  readonly query: () => Promise<V>;
++}): Promise<{ readonly kind: "answered"; readonly value: V } | T.BlockerVerdict | T.TimeoutVerdict> {
++  return pollUntilTerminal({
++    dependencies: args.dependencies,
++    options: args.statusOnly ? { ...args.options, maxQueryErrors: 1 } : args.options,
++    stamp: verdictFactory(args.dependencies.clock, args.mode),
++    step: async () => ({ kind: "terminal", verdict: { kind: "answered", value: await args.query() } as const }),
++    startedAt: args.startedAt,
++  });
++}
 +const NO_CHECKS_GRACE_SECONDS = 120;
  export async function runSimple(args: {
    readonly dependencies: RunDependencies;
@@ -70119,7 +70227,7 @@ index 8179f2d8ba5bf675feb3b1449161360827031518..1bdbb148a07022550bd4f878a778ae67
    const step = async (): Promise<StepResult<T.TerminalVerdict>> => {
      const rows: T.PrSnapshot[] = [];
      for (const context of args.contexts)
-@@ -461,6 +465,18 @@ export async function runSimple(args: {
+@@ -461,6 +481,22 @@ export async function runSimple(args: {
            args.mode
          )
        );
@@ -70127,8 +70235,12 @@ index 8179f2d8ba5bf675feb3b1449161360827031518..1bdbb148a07022550bd4f878a778ae67
 +    let unconfirmed: { frontier: T.PrContext; graceSeconds: number } | null =
 +      null;
 +    for (const row of complete) {
-+      if (row.kind !== "open" || row.ci.all.length !== 0) continue;
++      if (row.kind !== "open") continue;
 +      const key = `${row.context.number}@${row.facts.headRefOid}`;
++      if (row.ci.all.length !== 0) {
++        noChecksSince.delete(key);
++        continue;
++      }
 +      const since = noChecksSince.get(key) ?? now;
 +      noChecksSince.set(key, since);
 +      const graceSeconds = Math.ceil(since + NO_CHECKS_GRACE_SECONDS - now);
@@ -70138,7 +70250,7 @@ index 8179f2d8ba5bf675feb3b1449161360827031518..1bdbb148a07022550bd4f878a778ae67
      const decision =
        args.mode === "single"
          ? classifyPr(complete[0], args.options.allowDraft)
-@@ -470,6 +486,33 @@ export async function runSimple(args: {
+@@ -470,6 +506,33 @@ export async function runSimple(args: {
          kind: "terminal",
          verdict: blockerVerdict(stamp, decision.blocker),
        };
@@ -70172,7 +70284,7 @@ index 8179f2d8ba5bf675feb3b1449161360827031518..1bdbb148a07022550bd4f878a778ae67
      if (decision.kind === "ready" || decision.kind === "merged")
        return {
          kind: "terminal",
-@@ -518,9 +561,12 @@ export async function runSimple(args: {
+@@ -518,9 +581,12 @@ export async function runSimple(args: {
    };
    return pollUntilTerminal({
      dependencies: args.dependencies,
@@ -70186,7 +70298,7 @@ index 8179f2d8ba5bf675feb3b1449161360827031518..1bdbb148a07022550bd4f878a778ae67
    });
  }
  export type QueueWork =
-@@ -540,7 +586,8 @@ export interface QueueState {
+@@ -540,7 +606,8 @@ export interface QueueState {
  }
  export const createQueueState = (
    queue: T.NonEmpty<T.PrContext>,
@@ -70196,7 +70308,7 @@ index 8179f2d8ba5bf675feb3b1449161360827031518..1bdbb148a07022550bd4f878a778ae67
  ): QueueState => ({
    queue,
    snapshots: new Map(),
-@@ -548,7 +595,7 @@ export const createQueueState = (
+@@ -548,7 +615,7 @@ export const createQueueState = (
    nextSweepAt: now,
    frontier: null,
    lastWaitKey: null,
@@ -70205,7 +70317,7 @@ index 8179f2d8ba5bf675feb3b1449161360827031518..1bdbb148a07022550bd4f878a778ae67
  });
  const orderedRows = (state: QueueState): T.PrSnapshot[] =>
    state.queue.flatMap((context) => {
-@@ -714,8 +761,10 @@ export async function runQueued(args: {
+@@ -714,8 +781,10 @@ export async function runQueued(args: {
    readonly dependencies: RunDependencies;
    readonly contexts: T.NonEmpty<T.PrContext>;
    readonly options: T.PollingOptions;
@@ -70217,7 +70329,7 @@ index 8179f2d8ba5bf675feb3b1449161360827031518..1bdbb148a07022550bd4f878a778ae67
    const stamp = verdictFactory(args.dependencies.clock, "queued-stack");
    args.dependencies.emit(
      stamp({ kind: "QUEUE", terminal: false, queue: args.contexts })
-@@ -838,5 +887,6 @@ export async function runQueued(args: {
+@@ -838,5 +907,6 @@ export async function runQueued(args: {
      options: args.options,
      stamp,
      step,
@@ -70365,7 +70477,7 @@ index 99807d577c3b006cfe6ee9e149cf2914bfd4afd6..1b546934c5fe4ff823188462b798368d
 +fi
 +exec bun "$dir/entry.ts" "$@"
 diff --git a/skills/poteto-mode/scripts/worktree-audit.sh b/skills/poteto-mode/scripts/worktree-audit.sh
-index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..50a04b8a06a16310abd651cc776b297d7b5f354c 100755
+index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..f8858c5dee4027f43124cda1c1df763e894ceac0 100755
 --- a/skills/poteto-mode/scripts/worktree-audit.sh
 +++ b/skills/poteto-mode/scripts/worktree-audit.sh
 @@ -15,26 +15,42 @@ set -u
@@ -70420,7 +70532,7 @@ index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..50a04b8a06a16310abd651cc776b297d
  	echo "warn: no -b given; MERGED checks against $base" >&2
  fi
 
-@@ -42,93 +58,164 @@ fi
+@@ -42,93 +58,170 @@ fi
  # a first pass) and runs before the check, since -b may name a branch not
  # fetched yet. The explicit refspec creates it even in a single-branch clone.
  case "$base" in
@@ -70435,7 +70547,13 @@ index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..50a04b8a06a16310abd651cc776b297d
 +}
 +
 +# A bare repository lists itself first, so its trunk is the worktree on the base branch.
-+trunk_wt=$(git worktree list --porcelain | awk -v branch="branch refs/heads/${base#*/}" '
++base_ref=$(git rev-parse --symbolic-full-name "$base" 2>/dev/null)
++case "$base_ref" in
++refs/remotes/*) base_branch="${base_ref#refs/remotes/*/}" ;;
++refs/heads/*) base_branch="${base_ref#refs/heads/}" ;;
++*) base_branch="" ;;
++esac
++trunk_wt=$(git worktree list --porcelain | awk -v branch="branch refs/heads/$base_branch" '
 +	/^worktree / { wt = substr($0, 10) }
 +	$0 == branch { print wt; exit }')
 
