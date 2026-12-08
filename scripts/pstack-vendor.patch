@@ -890,7 +890,7 @@ index 13d05372c84ca815eaedb213527cbeb3fb79342b..8ab0d8121f82268e1fb5180c26719c98
 
  The [Shipping playbook](../../skills/poteto-mode/playbooks/shipping.md) verifies each PR independently before it arms anything. One fresh agent per PR proves the behavior live, and the agent that judges a change is never the one that wrote it. Then Shipping lands only the contiguous verified run from the bottom, one PR at a time through GitHub by default or Origin when its CLI is available, and reports the first PR that breaks the chain. A verified PR sitting above an unverified one waits, because merging it would pull the gap in underneath.
 diff --git a/docs/guide/07-overnight.md b/docs/guide/07-overnight.md
-index 3f9ee8bdde67b1baa302f85e2ff0b395c05de7cc..c7f184a346fcefef0be1658cbb0a6915b2b8737b 100644
+index 3f9ee8bdde67b1baa302f85e2ff0b395c05de7cc..ceab1c227df16cb65f1cee6df7ff66235fef869f 100644
 --- a/docs/guide/07-overnight.md
 +++ b/docs/guide/07-overnight.md
 @@ -1,6 +1,6 @@
@@ -990,7 +990,7 @@ index 3f9ee8bdde67b1baa302f85e2ff0b395c05de7cc..c7f184a346fcefef0be1658cbb0a6915
 -- Give each body of work its own Project, such as a feature, a migration, a perf push, or a tech-debt cleanup. Several can run side by side.
 -- Drag related chats into the Project, finished ones included. They become context for every agent in it.
 +- Give each body of work its own coordinator session, such as a feature, a migration, a perf push, or a tech-debt cleanup. Several can run side by side, each in its own worktree.
-+- Point the coordinator at related past sessions. `@recall` finds them through `opencode session list`.
++- Point the coordinator at related past sessions. `@recall` finds them with `opencode session list --max-count 10000`.
  - Give each PR a verification swarm before it merges, and let Autopilot-stack or Autopilot-full carry the queue.
  - Ask the coordinator for a plan backed by data, and have it answer open questions with prototypes before it asks you.
 
@@ -67756,7 +67756,7 @@ aqpoS0Q^4;~?c2sW)QR$BW13BckN?>?Wq7p!
 
 diff --git a/docs/harness/opencode.md b/docs/harness/opencode.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..3fabff1379f00180cf1e9ed95dec4f1f8764c665
+index 0000000000000000000000000000000000000000..33899f5ba564e4ae1d30cedd319d377c0f0a5bd0
 --- /dev/null
 +++ b/docs/harness/opencode.md
 @@ -0,0 +1,93 @@
@@ -67771,7 +67771,7 @@ index 0000000000000000000000000000000000000000..3fabff1379f00180cf1e9ed95dec4f1f
 +| `Task` | `subagent`. Supply `agent`, `description`, and `prompt`. Record the returned `sessionID`. |
 +| `AskQuestion` | `question` when the client supports its interactive form. Map `allow_multiple` to `multiple` if the live schema offers it. Otherwise ask in plain text. |
 +| Open a todolist, or copy steps into the todolist tool | Use `todowrite` if the session offers it. It is enabled by `experimental.todo`, which defaults to `false`. Otherwise keep the list in your reply and update it at each phase. |
-+| Run another pstack skill (`/name` or "the **name** skill") | Use `skill` with the exact `id` when it resolves to this installation and access is permitted. `disable-model-invocation: true` hides a skill from the advertised list but still allows explicit loading by ID. If the correct local copy is not registered, use `read` on `<pstack>/skills/<name>/SKILL.md` if permitted. Tell the user to type `@<name>`. The bundle installs no slash commands. |
++| Run another pstack skill (`/name` or "the **name** skill") | Use `skill` with the exact `id` when it resolves to this installation and access is permitted. `disable-model-invocation: true` hides a skill from the advertised list but still allows explicit loading by ID. If the correct local copy is not registered, use `read` on `<pstack>/skills/<name>/SKILL.md` if permitted. Tell the user to type `@<name>`. The bundle installs no slash commands. A principle cited as "the **x** principle skill" has the ID `principle-x`. |
 +| `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash` | Use the available `read`, `write`, `edit` or `patch`, `grep`, `glob`, and `shell` tools and their live schemas. Code Mode tools use their advertised paths through `execute`. A denied tool is not a reason to use a different tool for the same operation. |
 +| Parallel Task calls | Start independent `subagent` calls without waiting for each result. Use the exposed tool catalog; `execute` combines tools available in Code Mode. Do not sleep, poll, or duplicate child work. |
 +
@@ -67804,7 +67804,7 @@ index 0000000000000000000000000000000000000000..3fabff1379f00180cf1e9ed95dec4f1f
 +| The `pstack-models.mdc` rule, `~/.cursor/rules/pstack-models.mdc` | `<config>/rules/pstack-models.md`, where `<config>` is the output of `opencode debug paths config`, normally `~/.config/opencode`. Include its absolute path in the global `instructions` array. If the role lines are not in context, read the file. If a role has no confirmed choice, use the configured agent model or inherit the parent model and report the fallback. |
 +| A role value `<model> <effort>` or Cursor slug | Store `providerID/modelID#variant` for a named variant or `providerID/modelID` for an explicitly accepted model default. `inherit-parent` and `auto` remain valid. A selector confirmed for a role is an explicit choice for that role. Revalidate it for the current project before use. |
 +
-+The `models` tool is not in the top-level tool list. It lives inside `execute`; find it with `search`. It hides older versions of each model family unless you pass `all: true`. `opencode models` prints only `provider/model` with no variants, so use `opencode api get /api/model` for `providerID`, `modelID`, and `variants`. Filter to the current provider first. Use exact provider, model, and variant IDs from the live catalog. Match a requested budget to a variant with verified effort at or below it. If the user accepts a model default whose effort cannot be verified, pass `providerID/modelID` and report the effort as unspecified. Do not equate `fast` or an unnamed default with a known reasoning level. If the calling skill asks to change effort, use the approved variant or ask for an explicit choice. Preserve panel order and report inherited or dropped seats. Determine the vendor from the underlying model, not a gateway provider ID. If no different vendor is verified and approved for the cross-judge, skip it and say why.
++The `models` tool is not in the top-level tool list. It lives inside `execute`; find it with `search`. It hides older versions of each model family unless you pass `all: true`. `opencode models` prints only `provider/model` with no variants, so use `opencode api get /api/model` for `providerID`, `modelID`, and `variants`. Filter to the current provider first. Use exact provider, model, and variant IDs from the live catalog. Match a requested budget to a variant with verified effort at or below it. If the user accepts a model default whose effort cannot be verified, pass `providerID/modelID` and report the effort as unspecified. Do not equate `fast` or an unnamed default with a known reasoning level. If the calling skill asks to change effort, use the approved variant or ask for an explicit choice. Preserve panel order and report inherited or dropped seats. Determine the vendor from the underlying model, not a gateway provider ID. Apply a skill's model-family rule to the `modelID` alone, without `providerID/` or `#variant`. So `claude-agent/fable#medium` is in the `fable` family, `claude-agent/opus#medium` in `opus`, and `anthropic/claude-fable-5-2#high` in `claude-fable-*`. If no different vendor is verified and approved for the cross-judge, skip it and say why.
 +
 +## setup-pstack
 +
@@ -67826,7 +67826,7 @@ index 0000000000000000000000000000000000000000..3fabff1379f00180cf1e9ed95dec4f1f
 +| `~/.cursor/plugins/`, `.cursor-plugin/plugin.json` | OpenCode loads this package through `plugins`. Locate `<pstack>` through the registered skill path. |
 +| `.cursor/rules/*.mdc`, always-applied rules | `AGENTS.md` or additional files named in `instructions`. Do not assume `.mdc` discovery. The model rule uses its own instruction file. See Models. |
 +| `https://github.com/cursor/plugins/blob/main/pstack/<path>` | `<pstack>/<path>` when that file exists. The bundle ships the skills, `docs/guide/`, and `README.md`. Read the local copy and never fetch it. Give the user `https://github.com/just-joshn/opencode-pstack/blob/main/<path>` when they need a link. |
-+| Transcripts in `~/.cursor/projects/<slug>/agent-transcripts/` | `opencode session list --format json` finds candidate sessions. Use a returned child ID or `GET /api/session?parentID=<sessionID>` for children. Confirm each ID and its project/location before running `opencode session export <sessionID>`. Never substitute the newest session for the current one. Exports are JSON. Inspect their shape before processing and use `--sanitize` for shared exports. Skip transcript-dependent work when the session or workspace cannot be verified. |
++| Transcripts in `~/.cursor/projects/<slug>/agent-transcripts/` | `opencode session list --format json --max-count 10000` finds candidate top-level sessions of the current project. Without `--max-count` it returns only the newest 100. Use a returned child ID or `GET /api/session?parentID=<sessionID>` for children. Confirm each ID and its project/location before running `opencode session export <sessionID>`. Never substitute the newest session for the current one. Exports are JSON. Inspect their shape before processing and use `--sanitize` for shared exports. Skip transcript-dependent work when the session or workspace cannot be verified. |
 +
 +## Cursor-only features
 +
@@ -67910,7 +67910,7 @@ index e908a7c6221cdb06d381b4621e265745955d4b2d..550b0df7f1184c771655dcb035115983
  ## Phase D: Pick a base
 
 diff --git a/skills/automate-me/SKILL.md b/skills/automate-me/SKILL.md
-index d22dd320f0638ea7adc90cee58a3a0fa6e07201f..710f7b12d944b177639f955ecd7ea27ebd07460b 100644
+index d22dd320f0638ea7adc90cee58a3a0fa6e07201f..c0a1d84f03e3bdf1e0db83f547a91a59ab4ac751 100644
 --- a/skills/automate-me/SKILL.md
 +++ b/skills/automate-me/SKILL.md
 @@ -6,6 +6,8 @@ disable-model-invocation: true
@@ -67936,7 +67936,7 @@ index d22dd320f0638ea7adc90cee58a3a0fa6e07201f..710f7b12d944b177639f955ecd7ea27e
  ### 1. Mine their history
 
 -Locate the active workspace's transcripts before fanning out. The system prompt names the workspace's `agent-transcripts/` directory. Use only that path. Don't glob across `~/.cursor/projects/*/`. That crosses workspace boundaries and reads private chats from unrelated projects.
-+Locate the active workspace's transcripts before fanning out. List sessions with `opencode session list --format json` and keep only those whose directory is the active workspace. Export each with `opencode session export <sessionID>`. Don't export sessions from other projects. That reads private chats from unrelated projects.
++Locate the active workspace's transcripts before fanning out. List sessions with `opencode session list --format json --max-count 10000` and keep only those whose directory is the active workspace. Export each with `opencode session export <sessionID>`. Don't export sessions from other projects. That reads private chats from unrelated projects.
 
  Survey recent agent conversations within that scope for recurring patterns. Run multiple parallel subagents across slices of history (e.g. last 2-4 weeks, split into 3 slices so each has enough material). Pick each subagent's reasoning level for the job, per the Subagents section of the **poteto-mode** skill. Each slice mining subagent reads transcripts from the workspace-scoped path the parent provides, looks for the signals below, and returns a short structured list of patterns it saw with evidence pointers. Default signals worth hunting:
 
@@ -68751,7 +68751,7 @@ index e7367ed4cc37c48caafcc1b20d1a66146e22976c..7126dea0e1d8a78dfbedc25bf360e579
  Title: `type(scope): subject`, naming a real symbol when one carries the change. Body: a one-minute briefing under 40 lines with these `##` headings in order, dropping empty ones: `## Why`, `## What changed`, `## Scope`, `## Tradeoffs` (only rejected alternatives a reviewer would otherwise ask about), `## Blast Radius`, `## Verification`.
 
 diff --git a/skills/poteto-mode/playbooks/session-pickup.md b/skills/poteto-mode/playbooks/session-pickup.md
-index fcde2b226265e3597b9ca8681864aa7e0868e464..031e7c94e930885344c0a038ff499907841e8382 100644
+index fcde2b226265e3597b9ca8681864aa7e0868e464..e957ac1fe21c1ef964202528810211df50b8038d 100644
 --- a/skills/poteto-mode/playbooks/session-pickup.md
 +++ b/skills/poteto-mode/playbooks/session-pickup.md
 @@ -2,7 +2,7 @@
@@ -68759,7 +68759,7 @@ index fcde2b226265e3597b9ca8681864aa7e0868e464..031e7c94e930885344c0a038ff499907
  **You own the resume point. Read the prior trail, don't redo it.**
 
 -1. Locate the prior trail. A local transcript under the active workspace's `agent-transcripts/` directory (the system prompt names the path. Do not glob across `~/.cursor/projects/*/`, that crosses workspace boundaries and reads private chats from unrelated projects), a cloud-agent URL, or a pushed branch. Read the metadata overview and last messages first, then scan back for the decision points. Parse a long transcript in a subagent and keep the reduced timeline in the main thread (the **principle-guard-the-context-window** skill). Pick each subagent's reasoning level for the job, per the Subagents section.
-+1. Locate the prior trail. A local session from `opencode session list --format json` whose directory is the active workspace, exported with `opencode session export <sessionID>` (do not export sessions from other projects, that reads private chats from unrelated projects), a cloud-agent URL, or a pushed branch. Read the metadata overview and last messages first, then scan back for the decision points. Parse a long transcript in a subagent and keep the reduced timeline in the main thread (the **principle-guard-the-context-window** skill). Pick each subagent's reasoning level for the job, per the Subagents section.
++1. Locate the prior trail. A local session from `opencode session list --format json --max-count 10000` whose directory is the active workspace, exported with `opencode session export <sessionID>` (do not export sessions from other projects, that reads private chats from unrelated projects), a cloud-agent URL, or a pushed branch. Read the metadata overview and last messages first, then scan back for the decision points. Parse a long transcript in a subagent and keep the reduced timeline in the main thread (the **principle-guard-the-context-window** skill). Pick each subagent's reasoning level for the job, per the Subagents section.
  2. Reconstruct operational state. The branch and worktree, what already landed (`git log`, `git diff` against the base), the open todos, the decisions made. The prior trail is authoritative input. Resist the bias to re-derive it.
  3. Diff done vs pending. Compare what shipped against what was planned, name the resume point, do not re-run the prior repro or redo completed work. A "let me verify from scratch" pass means you're treating the trail as untrustworthy when it's authoritative.
  4. Route the remaining work to the matching playbook and pick the verdict: continue the execution, ship a finished recommendation, ratify or override a prior conclusion, or postmortem a failed run. The pickup playbook ends here. The routed playbook owns the rest.
@@ -68851,7 +68851,7 @@ index d9c63e2007449a80000abe75ecaf7f2a0bd5826b..ab1ccb23a446220188b0775efe2b1add
 +  process.exit(1);
  }
 diff --git a/skills/poteto-mode/scripts/watch-pr/cli.test.ts b/skills/poteto-mode/scripts/watch-pr/cli.test.ts
-index 0656b413e6c180858ca42981105944c45caf9dca..7f33843d104256f6ba4cdf6775c45b1ae91840fe 100644
+index 0656b413e6c180858ca42981105944c45caf9dca..4b9f49902049d28f425792ddc3e936906a9f1399 100644
 --- a/skills/poteto-mode/scripts/watch-pr/cli.test.ts
 +++ b/skills/poteto-mode/scripts/watch-pr/cli.test.ts
 @@ -1,6 +1,16 @@
@@ -68912,7 +68912,7 @@ index 0656b413e6c180858ca42981105944c45caf9dca..7f33843d104256f6ba4cdf6775c45b1a
    it("shows help without touching the reader", async () => {
      const reader = fakeReader();
      const harness = testRuntime(reader);
-@@ -222,3 +265,198 @@ describe("main", () => {
+@@ -222,3 +265,238 @@ describe("main", () => {
      expect(reader.calls).toEqual([]);
    });
  });
@@ -69111,8 +69111,48 @@ index 0656b413e6c180858ca42981105944c45caf9dca..7f33843d104256f6ba4cdf6775c45b1a
 +    }
 +  }, 15_000);
 +});
++
++describe("--status-only is one pass", () => {
++  it("prints a table with no checks for a repository without CI", async () => {
++    const reader = fakeReader({
++      fastPath: { kind: "unusable", exitCode: 1, stderr: "no checks reported on the 'feature' branch" },
++    });
++    const harness = testRuntime(reader);
++    const code = await main(["--owner", "o", "--repo", "r", "--pr", "1", "--status-only"], harness.runtime);
++    expect(code).toBe(0);
++    expect(harness.stdout).toHaveLength(1);
++    const verdict = JSON.parse(harness.stdout[0]);
++    expect(verdict).toMatchObject({ kind: "STATUS", exitCode: 0 });
++    expect(verdict.rows[0].ci.all).toEqual([]);
++    const pretty = testRuntime(reader);
++    expect(await main(["--owner", "o", "--repo", "r", "--pr", "1", "--status-only", "--pretty"], pretty.runtime)).toBe(0);
++    expect(pretty.stdout.join("")).toContain("| [#1](https://github.com/o/r/pull/1) | no checks |");
++  });
++
++  it("ends at the first query failure instead of backing off", async () => {
++    const harness = testRuntime({
++      ...fakeReader(),
++      async pullRequest() {
++        throw new WatcherQueryError({
++          kind: "command-exit",
++          retryable: true,
++          code: 1,
++          detail: "error connecting to api.github.com",
++        });
++      },
++    });
++    const code = await main(["--owner", "o", "--repo", "r", "--pr", "1", "--status-only"], harness.runtime);
++    expect(code).toBe(7);
++    expect(harness.stdout.map((line) => JSON.parse(line))).toEqual([
++      expect.objectContaining({
++        kind: "BLOCKER",
++        blocker: expect.objectContaining({ kind: "status-query", failures: 1 }),
++      }),
++    ]);
++  });
++});
 diff --git a/skills/poteto-mode/scripts/watch-pr/cli.ts b/skills/poteto-mode/scripts/watch-pr/cli.ts
-index ec8a2f27c5ac24866b699e6395e7d1f32e595068..db1be99d7e6a487eb481ea559516b16cbf7b4fbe 100644
+index ec8a2f27c5ac24866b699e6395e7d1f32e595068..8482f94ee3fee63f119e6f353f4dc98b0c326825 100644
 --- a/skills/poteto-mode/scripts/watch-pr/cli.ts
 +++ b/skills/poteto-mode/scripts/watch-pr/cli.ts
 @@ -21,6 +21,9 @@ import {
@@ -69125,7 +69165,20 @@ index ec8a2f27c5ac24866b699e6395e7d1f32e595068..db1be99d7e6a487eb481ea559516b16c
  export interface CliOptions {
    readonly owner: string | null;
    readonly repo: string | null;
-@@ -155,10 +158,13 @@ export interface CliRuntime {
+@@ -126,7 +129,11 @@ export function parseArgs(
+       positiveInteger,
+       5
+     )
+-    .option("--status-only", "print one status table and exit 0", false)
++    .option(
++      "--status-only",
++      "print one status table and exit 0; exit 7 at the first failed query",
++      false
++    )
+     .option("--allow-draft", "do not treat a draft as a merge gate", false)
+     .option("--pretty", "render human text instead of JSON", false);
+   program.parse(argv, { from: "user" });
+@@ -155,10 +162,13 @@ export interface CliRuntime {
    readonly clock: WatchClock;
    readonly stdout: (value: string) => void;
    readonly stderr: (value: string) => void;
@@ -69140,7 +69193,7 @@ index ec8a2f27c5ac24866b699e6395e7d1f32e595068..db1be99d7e6a487eb481ea559516b16c
      clock: {
        now: () => performance.now() / 1_000,
        observedAt: () => new Date().toISOString(),
-@@ -182,8 +188,56 @@ export async function main(
+@@ -182,8 +192,56 @@ export async function main(
      return error.exitCode === 0 ? 0 : 64;
    }
    const render = options.pretty ? renderPretty : renderJson;
@@ -69198,7 +69251,7 @@ index ec8a2f27c5ac24866b699e6395e7d1f32e595068..db1be99d7e6a487eb481ea559516b16c
    let contexts: T.NonEmpty<T.PrContext>;
    try {
      const seed = await resolveContext({
-@@ -199,25 +253,53 @@ export async function main(
+@@ -199,25 +257,55 @@ export async function main(
          : await discoverStack(runtime.reader, seed));
    } catch (error) {
      if (!(error instanceof WatcherQueryError)) throw error;
@@ -69259,6 +69312,8 @@ index ec8a2f27c5ac24866b699e6395e7d1f32e595068..db1be99d7e6a487eb481ea559516b16c
 +        frontier = verdict.frontier;
 +        if (verdict.reason.kind === "merge-queue")
 +          unmerged = verdict.reason.unmergedCount;
++        else if (verdict.reason.kind === "no-checks-yet")
++          reason = { kind: "no-checks-yet" };
 +        else if (mode !== "queued-stack")
 +          reason = { kind: "pending-checks", pending: verdict.reason.pending };
 +      }
@@ -69278,11 +69333,123 @@ index 0000000000000000000000000000000000000000..9a9b88eede38ec935594cc27e3278196
 +requireCommander();
 +const { main } = await import("./cli.ts");
 +process.exitCode = await main(process.argv.slice(2));
+diff --git a/skills/poteto-mode/scripts/watch-pr/fakes.test-helper.ts b/skills/poteto-mode/scripts/watch-pr/fakes.test-helper.ts
+index 84ccf596b01e03e7fb77e73ea82ec3b1738026ad..e738ac22865885cc9f74ca506cc1f695b786555a 100644
+--- a/skills/poteto-mode/scripts/watch-pr/fakes.test-helper.ts
++++ b/skills/poteto-mode/scripts/watch-pr/fakes.test-helper.ts
+@@ -6,7 +6,6 @@ import type {
+   OpenPullRequest,
+   PrContext,
+   PullRequestFacts,
+-  Repository,
+   RawReviewThread,
+   ReviewThread,
+   ReviewThreadPage,
+@@ -22,7 +21,6 @@ export interface FakeReaderOptions {
+   readonly threadPages?: readonly ReviewThreadPage[];
+   readonly commitRollups?: readonly CommitRollup[];
+   readonly openPullRequests?: readonly OpenPullRequest[];
+-  readonly origin?: Repository | null;
+   readonly current?: PrContext;
+ }
+
+@@ -88,12 +86,6 @@ export function fakeReader(
+   let threadPage = 0;
+   return {
+     calls,
+-    async originRepo() {
+-      calls.push("originRepo");
+-      return options.origin === undefined
+-        ? { owner: "owner", repo: "repo" }
+-        : options.origin;
+-    },
+     async currentPr(pr) {
+       calls.push("currentPr");
+       return { ...context, number: pr ?? context.number };
 diff --git a/skills/poteto-mode/scripts/watch-pr/github.test.ts b/skills/poteto-mode/scripts/watch-pr/github.test.ts
-index 4e58938389bb8ac6f3728aea65c56e30ed047a5e..a98a6d40c105c220fffcf0a6f7ad6a38e09e5b42 100644
+index 4e58938389bb8ac6f3728aea65c56e30ed047a5e..be0bd6229d704605fd81c83e68294b03fcf78d3d 100644
 --- a/skills/poteto-mode/scripts/watch-pr/github.test.ts
 +++ b/skills/poteto-mode/scripts/watch-pr/github.test.ts
-@@ -440,6 +440,48 @@ describe("context and stack discovery", () => {
+@@ -4,7 +4,6 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import {
+-  ChecksUnavailable,
+   WatcherQueryError,
+   buildReviewThreads,
+   mapRollupNode,
+@@ -70,17 +69,15 @@ describe("checks fallback chain", () => {
+     expect(reader.calls).toEqual(["checksFastPath", "checkRollupPage:null"]);
+   });
+
+-  it("fails closed when both paths are empty", async () => {
++  it("reports zero checks when both paths are empty", async () => {
+     const reader = fakeReader({
+       fastPath: {
+         kind: "unusable",
+-        exitCode: 8,
+-        stderr: "credential cannot read checks",
++        exitCode: 1,
++        stderr: "no checks reported on the 'feature' branch",
+       },
+     });
+-    await expect(resolveChecks(reader, context)).rejects.toBeInstanceOf(
+-      ChecksUnavailable
+-    );
++    expect((await resolveChecks(reader, context)).checks).toEqual([]);
+     expect(reader.calls).toEqual(["checksFastPath", "checkRollupPage:null"]);
+   });
+ });
+@@ -404,17 +401,37 @@ describe("context and stack discovery", () => {
+     expect(reader.calls).toEqual([]);
+   });
+
+-  it("uses the local origin before currentPr for an explicit number", async () => {
+-    const reader = fakeReader({ origin: { owner: "local", repo: "checkout" } });
+-    expect(
+-      await resolveContext({
+-        reader,
+-        owner: null,
+-        repo: null,
+-        pr: context.number,
+-      })
+-    ).toEqual({ owner: "local", repo: "checkout", number: context.number });
+-    expect(reader.calls).toEqual(["originRepo"]);
++  it("resolves an explicit number in the repository gh resolves, not the fork origin", () => {
++    const directory = mkdtempSync(join(tmpdir(), "watch-pr-fork-clone-"));
++    try {
++      const bin = join(directory, "bin");
++      const clone = join(directory, "clone");
++      spawnSync("mkdir", ["-p", bin, clone]);
++      for (const args of [
++        ["init", "-q"],
++        ["remote", "add", "origin", "https://github.com/me/r.git"],
++        ["remote", "add", "upstream", "https://github.com/up/r.git"],
++        ["config", "remote.upstream.gh-resolved", "base"],
++      ])
++        spawnSync("git", args, { cwd: clone });
++      writeFileSync(join(bin, "gh"), `#!/bin/sh
++case "$*" in
++  "repo view"*) echo '{"name":"r","owner":{"login":"up"}}' ;;
++  "pr view 5 --json number,url") echo '{"number":5,"url":"https://github.com/up/r/pull/5"}' ;;
++  *) echo "unexpected gh $*" >&2; exit 2 ;;
++esac
++`, { mode: 0o755 });
++      const program = `import { GhGitHubReader, resolveContext } from ${JSON.stringify(import.meta.dir + "/github.ts")};
++        console.log(JSON.stringify(await resolveContext({ reader: new GhGitHubReader(), owner: null, repo: null, pr: 5 })));`;
++      const child = spawnSync(process.execPath, ["-e", program], {
++        cwd: clone, encoding: "utf8", timeout: 5000,
++        env: { ...process.env, PATH: bin + ":" + process.env.PATH },
++      });
++      expect(child.error).toBeUndefined();
++      expect(JSON.parse(child.stdout)).toEqual({ owner: "up", repo: "r", number: 5 });
++    } finally {
++      rmSync(directory, { recursive: true, force: true });
++    }
+   });
+
+   it("orders the connected stack bottom-to-top", () => {
+@@ -440,6 +457,48 @@ describe("context and stack discovery", () => {
      ]);
      expect(ordered.map((item) => Number(item.number))).toEqual([41, 42, 43]);
    });
@@ -69331,7 +69498,7 @@ index 4e58938389bb8ac6f3728aea65c56e30ed047a5e..a98a6d40c105c220fffcf0a6f7ad6a38
    it("does not use a fork's same-named head as a stack parent", () => {
      const ordered = orderStack(context, [
        { number: parsePrNumber(41), headRefName: "base-feature", baseRefName: "main", isCrossRepository: true },
-@@ -496,3 +538,56 @@ printf '%s\\n' '[{"number":42,"headRefName":"feature","baseRefName":"main","isCr
+@@ -496,3 +555,92 @@ printf '%s\\n' '[{"number":42,"headRefName":"feature","baseRefName":"main","isCr
    });
 
  });
@@ -69387,13 +69554,57 @@ index 4e58938389bb8ac6f3728aea65c56e30ed047a5e..a98a6d40c105c220fffcf0a6f7ad6a38
 +      rmSync(directory, { recursive: true, force: true });
 +    }
 +  });
++
++  const failureFrom = (stderr: string, call: string) => {
++    const directory = mkdtempSync(join(tmpdir(), "watch-pr-missing-"));
++    try {
++      writeFileSync(join(directory, "gh"), `#!/bin/sh\necho ${JSON.stringify(stderr)} >&2\nexit 1\n`, { mode: 0o755 });
++      const program = `import { GhGitHubReader } from ${JSON.stringify(import.meta.dir + "/github.ts")};
++        try { await new GhGitHubReader().${call}; }
++        catch (e) { console.log(JSON.stringify(e.failure)); }`;
++      const child = spawnSync(process.execPath, ["-e", program], {
++        encoding: "utf8", timeout: 5000,
++        env: { ...process.env, PATH: directory + ":" + process.env.PATH },
++      });
++      expect(child.error).toBeUndefined();
++      return JSON.parse(child.stdout);
++    } finally {
++      rmSync(directory, { recursive: true, force: true });
++    }
++  };
++
++  it("treats a pull request GitHub cannot resolve as final and names it", () => {
++    const failure = failureFrom(
++      "GraphQL: Could not resolve to a PullRequest with the number of 99999. (repository.pullRequest)",
++      `pullRequest({ owner: "o", repo: "r", number: 99999 })`
++    );
++    expect(failure.retryable).toBe(false);
++    expect(failure.detail).toContain("o/r#99999");
++  });
++
++  it("treats a repository GitHub cannot resolve as final and names it", () => {
++    const failure = failureFrom(
++      "GraphQL: Could not resolve to a Repository with the name 'o/r'. (repository)",
++      `openPullRequests({ owner: "o", repo: "r" })`
++    );
++    expect(failure.retryable).toBe(false);
++    expect(failure.detail).toContain("o/r");
++  });
 +});
 diff --git a/skills/poteto-mode/scripts/watch-pr/github.ts b/skills/poteto-mode/scripts/watch-pr/github.ts
-index 123a33b19f807cff4c641fff3d44f9a02ba449e0..433cdbf8d18b5945cc7eefc537a35bc23be4f313 100644
+index 123a33b19f807cff4c641fff3d44f9a02ba449e0..da1ddd783f0fe85e12def9f681ceee6bce7bcffd 100644
 --- a/skills/poteto-mode/scripts/watch-pr/github.ts
 +++ b/skills/poteto-mode/scripts/watch-pr/github.ts
-@@ -29,11 +29,24 @@ export class ChecksUnavailable extends WatcherQueryError {
+@@ -21,19 +21,26 @@ export class WatcherQueryError extends Error {
+     this.failure = failure;
+   }
  }
+-export class ChecksUnavailable extends WatcherQueryError {
+-  constructor(detail: string) {
+-    super({ kind: "checks-unavailable", retryable: true, detail });
+-    this.name = "ChecksUnavailable";
+-  }
+-}
  const firstLine = (value: string): string =>
    value.trim().split(/\r?\n/, 1)[0]?.slice(0, 240) ?? "";
 -function run(argv: readonly [string, ...string[]]): Promise<CommandResult> {
@@ -69418,7 +69629,7 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..433cdbf8d18b5945cc7eefc537a35bc2
      let stdout = "";
      let stderr = "";
      child.stdout.setEncoding("utf8");
-@@ -44,7 +57,20 @@ function run(argv: readonly [string, ...string[]]): Promise<CommandResult> {
+@@ -44,7 +51,20 @@ function run(argv: readonly [string, ...string[]]): Promise<CommandResult> {
      child.stderr.on("data", (chunk: string) => {
        stderr += chunk;
      });
@@ -69440,7 +69651,7 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..433cdbf8d18b5945cc7eefc537a35bc2
      child.on("close", (code) => resolve({ code: code ?? -1, stdout, stderr }));
    });
  }
-@@ -59,16 +85,25 @@ function parseJson(text: string, label: string): unknown {
+@@ -59,16 +79,34 @@ function parseJson(text: string, label: string): unknown {
      });
    }
  }
@@ -69450,12 +69661,21 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..433cdbf8d18b5945cc7eefc537a35bc2
 +const isAuthFailure = (result: CommandResult): boolean =>
 +  result.code === 4 ||
 +  /gh auth login|not logged in|bad credentials|HTTP 401/i.test(result.stderr);
++const prLabel = (context: T.PrContext): string =>
++  `${context.owner}/${context.repo}#${context.number}`;
 +async function runJson(
 +  argv: readonly [string, ...string[]],
++  subject: string,
 +  signal?: AbortSignal
 +): Promise<unknown> {
 +  const result = await run(argv, signal);
 +  if (result.code !== 0) {
++    if (/Could not resolve to a (PullRequest|Repository)\b/.test(result.stderr))
++      throw new WatcherQueryError({
++        kind: "not-found",
++        retryable: false,
++        detail: `${subject} does not exist or this gh account cannot see it: ${firstLine(result.stderr)}`,
++      });
 +    const authFailure = isAuthFailure(result);
      throw new WatcherQueryError({
        kind: "command-exit",
@@ -69472,10 +69692,48 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..433cdbf8d18b5945cc7eefc537a35bc2
    return parseJson(result.stdout, argv.join(" "));
  }
  function raw(value: unknown): string {
-@@ -456,15 +491,25 @@ function graphqlArgs(
+@@ -161,34 +199,6 @@ const reviewDecision = (value: unknown): T.ReviewDecision =>
+     REVIEW_DECISIONS,
+     "pull request.reviewDecision"
+   );
+-function parseRemote(value: string): T.Repository | null {
+-  let normalized = value.trim();
+-  if (normalized.startsWith("git@github.com:"))
+-    normalized = `https://github.com/${normalized.slice(15)}`;
+-  if (normalized.startsWith("ssh://git@github.com/"))
+-    normalized = `https://github.com/${normalized.slice(21)}`;
+-  try {
+-    const url = new URL(normalized);
+-    const parts = url.pathname
+-      .replace(/\.git$/, "")
+-      .split("/")
+-      .filter(Boolean);
+-    if (
+-      url.protocol !== "https:" ||
+-      url.hostname !== "github.com" ||
+-      url.port ||
+-      url.username ||
+-      url.password ||
+-      url.search ||
+-      url.hash ||
+-      parts.length !== 2
+-    )
+-      return null;
+-    return { owner: parts[0], repo: parts[1] };
+-  } catch {
+-    return null;
+-  }
+-}
+ function parsePrUrl(value: string): T.PrContext {
+   try {
+     const url = new URL(value);
+@@ -456,15 +466,27 @@ function graphqlArgs(
  }
 
  export class GhGitHubReader implements T.GitHubReader {
+-  async originRepo(): Promise<T.Repository | null> {
+-    const result = await run(["git", "remote", "get-url", "origin"]);
+-    return result.code === 0 ? parseRemote(result.stdout) : null;
 +  readonly #signal: AbortSignal | undefined;
 +  constructor(signal?: AbortSignal) {
 +    this.#signal = signal;
@@ -69483,24 +69741,25 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..433cdbf8d18b5945cc7eefc537a35bc2
 +  private run(argv: readonly [string, ...string[]]): Promise<CommandResult> {
 +    return run(argv, this.#signal);
 +  }
-+  private json(argv: readonly [string, ...string[]]): Promise<unknown> {
-+    return runJson(argv, this.#signal);
-+  }
-   async originRepo(): Promise<T.Repository | null> {
--    const result = await run(["git", "remote", "get-url", "origin"]);
-+    const result = await this.run(["git", "remote", "get-url", "origin"]);
-     return result.code === 0 ? parseRemote(result.stdout) : null;
++  private json(
++    argv: readonly [string, ...string[]],
++    subject: string
++  ): Promise<unknown> {
++    return runJson(argv, subject, this.#signal);
    }
    async currentPr(pr: T.PrNumber | null): Promise<T.PrContext> {
      const argv: [string, ...string[]] = ["gh", "pr", "view"];
      if (pr !== null) argv.push(String(pr));
      argv.push("--json", "number,url");
 -    const object = record(await runJson(argv), "current PR");
-+    const object = record(await this.json(argv), "current PR");
++    const object = record(
++      await this.json(argv, pr === null ? "the current branch's PR" : `PR #${pr}`),
++      "current PR"
++    );
      const parsed = parsePrUrl(string(object.url, "current PR.url"));
      return {
        ...parsed,
-@@ -473,7 +518,7 @@ export class GhGitHubReader implements T.GitHubReader {
+@@ -473,7 +495,7 @@ export class GhGitHubReader implements T.GitHubReader {
    }
    async pullRequest(context: T.PrContext): Promise<T.PullRequestFacts> {
      return parsePullRequest(
@@ -69509,7 +69768,15 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..433cdbf8d18b5945cc7eefc537a35bc2
          "gh",
          "pr",
          "view",
-@@ -489,7 +534,7 @@ export class GhGitHubReader implements T.GitHubReader {
+@@ -482,14 +504,14 @@ export class GhGitHubReader implements T.GitHubReader {
+         `${context.owner}/${context.repo}`,
+         "--json",
+         "mergeable,mergeStateStatus,reviewDecision,headRefOid,headRefName,baseRefName,state,mergedAt,isDraft",
+-      ]),
++      ], prLabel(context)),
+       context
+     );
+   }
    async openPullRequests(
      repository: T.Repository
    ): Promise<readonly T.OpenPullRequest[]> {
@@ -69518,7 +69785,16 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..433cdbf8d18b5945cc7eefc537a35bc2
        "gh",
        "pr",
        "list",
-@@ -521,7 +566,7 @@ export class GhGitHubReader implements T.GitHubReader {
+@@ -501,7 +523,7 @@ export class GhGitHubReader implements T.GitHubReader {
+       "300",
+       "--json",
+       "number,headRefName,baseRefName,isCrossRepository",
+-    ]);
++    ], `${repository.owner}/${repository.repo}`);
+     return list(value, "open PRs").map((item, index) => {
+       const object = record(item, `open PRs[${index}]`);
+       if (typeof object.isCrossRepository !== "boolean")
+@@ -521,7 +543,7 @@ export class GhGitHubReader implements T.GitHubReader {
      });
    }
    async checksFastPath(context: T.PrContext): Promise<T.ChecksFastPath> {
@@ -69527,31 +69803,76 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..433cdbf8d18b5945cc7eefc537a35bc2
        "gh",
        "pr",
        "checks",
-@@ -548,7 +593,7 @@ export class GhGitHubReader implements T.GitHubReader {
+@@ -548,7 +570,7 @@ export class GhGitHubReader implements T.GitHubReader {
    ): Promise<T.RollupPage> {
      const argv = graphqlArgs(PR_CHECK_ROLLUP_QUERY, context);
      if (after !== null) argv.push("-f", `after=${after}`);
 -    const value = await runJson(argv);
-+    const value = await this.json(argv);
++    const value = await this.json(argv, prLabel(context));
      const commits = list(
        at(value, ["data", "repository", "pullRequest", "commits", "nodes"]),
        "commits.nodes"
-@@ -582,12 +627,12 @@ export class GhGitHubReader implements T.GitHubReader {
+@@ -582,12 +604,15 @@ export class GhGitHubReader implements T.GitHubReader {
    ): Promise<T.ReviewThreadPage> {
      const argv = graphqlArgs(REVIEW_THREADS_QUERY, context);
      if (after !== null) argv.push("-f", `after=${after}`);
 -    return parseReviewThreadPage(await runJson(argv));
-+    return parseReviewThreadPage(await this.json(argv));
++    return parseReviewThreadPage(await this.json(argv, prLabel(context)));
    }
    async commitRollups(
      context: T.PrContext
    ): Promise<readonly T.CommitRollup[]> {
 -    const value = await runJson(graphqlArgs(PR_COMMIT_STATUS_QUERY, context));
-+    const value = await this.json(graphqlArgs(PR_COMMIT_STATUS_QUERY, context));
++    const value = await this.json(
++      graphqlArgs(PR_COMMIT_STATUS_QUERY, context),
++      prLabel(context)
++    );
      const commits = list(
        at(value, ["data", "repository", "pullRequest", "commits", "nodes"]),
        "commits.nodes"
-@@ -673,49 +718,45 @@ export function orderStack(
+@@ -615,8 +640,8 @@ export async function resolveChecks(
+   context: T.PrContext
+ ): Promise<T.CheckRead> {
+   const fast = await reader.checksFastPath(context);
+-  const direct = fast.kind === "checks" ? nonEmpty(fast.checks) : null;
+-  if (direct !== null) return { source: "gh-pr-checks", checks: direct };
++  if (fast.kind === "checks" && fast.checks.length > 0)
++    return { source: "gh-pr-checks", checks: fast.checks };
+   const checks: T.Check[] = [];
+   let after: string | null = null;
+   do {
+@@ -624,13 +649,7 @@ export async function resolveChecks(
+     checks.push(...page.checks);
+     after = page.endCursor;
+   } while (after !== null);
+-  const fallback = nonEmpty(checks);
+-  if (fallback !== null) return { source: "graphql-rollup", checks: fallback };
+-  const suffix =
+-    fast.kind === "unusable"
+-      ? `fast path exit=${fast.exitCode}; GraphQL rollup was empty${firstLine(fast.stderr) ? `; ${firstLine(fast.stderr)}` : ""}`
+-      : "fast path and GraphQL rollup were empty";
+-  throw new ChecksUnavailable(`could not read PR checks: ${suffix}`);
++  return { source: "graphql-rollup", checks };
+ }
+ export async function resolveReviewThreads(
+   reader: T.GitHubReader,
+@@ -653,15 +672,6 @@ export async function resolveContext(args: {
+ }): Promise<T.PrContext> {
+   if (args.pr !== null && args.owner !== null && args.repo !== null)
+     return { owner: args.owner, repo: args.repo, number: args.pr };
+-  if (args.pr !== null) {
+-    const origin = await args.reader.originRepo();
+-    if (origin !== null)
+-      return {
+-        owner: args.owner ?? origin.owner,
+-        repo: args.repo ?? origin.repo,
+-        number: args.pr,
+-      };
+-  }
+   const inferred = await args.reader.currentPr(args.pr);
+   return {
+     owner: args.owner ?? inferred.owner,
+@@ -673,49 +683,45 @@ export function orderStack(
    context: T.PrContext,
    open: readonly T.OpenPullRequest[]
  ): T.NonEmpty<T.PrContext> {
@@ -69636,8 +69957,99 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..433cdbf8d18b5945cc7eefc537a35bc2
    );
  }
  export async function discoverStack(
+diff --git a/skills/poteto-mode/scripts/watch-pr/policy.test.ts b/skills/poteto-mode/scripts/watch-pr/policy.test.ts
+index 966b7536754602e2550bf7245eed2124af623b76..ba31fd12fb50a4eeb5966dd7f1e8470a5b75307a 100644
+--- a/skills/poteto-mode/scripts/watch-pr/policy.test.ts
++++ b/skills/poteto-mode/scripts/watch-pr/policy.test.ts
+@@ -480,3 +480,86 @@ describe("polling deadline sleeps", () => {
+   });
+
+ });
++
++describe("a repository without CI", () => {
++  const noChecks = { kind: "unusable", exitCode: 1, stderr: "no checks reported" } as const;
++  const advancingClock = () => {
++    const clock = {
++      now: 0,
++      deps: {
++        now: () => clock.now,
++        observedAt: () => "2026-07-26T00:00:00.000Z",
++        async sleep(seconds: number) { clock.now += seconds; },
++      },
++    };
++    return clock;
++  };
++
++  for (const mode of ["single", "stack"] as const) {
++    it(`${mode} mode waits past the first empty read, then reaches READY in bounded time`, async () => {
++      const clock = advancingClock();
++      const emitted: ProgressVerdict[] = [];
++      const result = await runSimple({
++        dependencies: { reader: fakeReader({ fastPath: noChecks }), clock: clock.deps, emit: (v) => emitted.push(v) },
++        contexts: mode === "single" ? [context(1)] : [context(1), context(2)],
++        mode, statusOnly: false,
++        options: { ...options, interval: 60 },
++      });
++      expect(result.kind).toBe("READY");
++      expect(emitted.some((event) => event.kind === "WAITING")).toBe(true);
++      expect(clock.now).toBeGreaterThan(0);
++      expect(clock.now).toBeLessThanOrEqual(600);
++    });
++  }
++
++  it("waits for checks that register after an empty first read", async () => {
++    const clock = advancingClock();
++    const emitted: ProgressVerdict[] = [];
++    let reads = 0;
++    const base = fakeReader({ fastPath: noChecks });
++    const result = await runSimple({
++      dependencies: {
++        reader: {
++          ...base,
++          async checksFastPath() {
++            reads += 1;
++            if (reads === 1) return noChecks;
++            return { kind: "checks", checks: [reads === 2 ? pendingCheck("late") : passingCheck("late")] };
++          },
++        },
++        clock: clock.deps,
++        emit: (v) => emitted.push(v),
++      },
++      contexts: [context(1)], mode: "single", statusOnly: false,
++      options: { ...options, interval: 1 },
++    });
++    expect(result.kind).toBe("READY");
++    expect(reads).toBe(3);
++    expect(emitted.map((event) => event.kind)).toEqual(["WAITING", "WAITING"]);
++  });
++
++  it("queued-stack waits on the merge queue, not on checks, then completes", async () => {
++    const clock = advancingClock();
++    const emitted: ProgressVerdict[] = [];
++    let reads = 0;
++    const base = fakeReader({ fastPath: noChecks });
++    const result = await runQueued({
++      dependencies: {
++        reader: {
++          ...base,
++          async pullRequest(pr) {
++            reads += 1;
++            const facts = await base.pullRequest(pr);
++            return reads === 1 ? facts : { ...facts, state: "MERGED", mergedAt: "2026-07-26T00:00:00Z" };
++          },
++        },
++        clock: clock.deps,
++        emit: (v) => emitted.push(v),
++      },
++      contexts: [context(1)],
++      options: { ...options, interval: 60 },
++    });
++    expect(result.kind).toBe("COMPLETE");
++    expect(emitted.map((event) => event.kind)).toEqual(["QUEUE", "STATUS", "WAITING"]);
++  });
++});
 diff --git a/skills/poteto-mode/scripts/watch-pr/policy.ts b/skills/poteto-mode/scripts/watch-pr/policy.ts
-index 8179f2d8ba5bf675feb3b1449161360827031518..f1da2853eda502884d77b0fc75903b257a7452ec 100644
+index 8179f2d8ba5bf675feb3b1449161360827031518..1bdbb148a07022550bd4f878a778ae67622cd6c4 100644
 --- a/skills/poteto-mode/scripts/watch-pr/policy.ts
 +++ b/skills/poteto-mode/scripts/watch-pr/policy.ts
 @@ -367,9 +367,10 @@ async function pollUntilTerminal<V>(args: {
@@ -69652,23 +70064,92 @@ index 8179f2d8ba5bf675feb3b1449161360827031518..f1da2853eda502884d77b0fc75903b25
    const sleep = async (seconds: number): Promise<void> => {
      const remaining = args.options.timeout > 0
        ? Math.max(0, args.options.timeout - (args.dependencies.clock.now() - started))
-@@ -426,6 +427,7 @@ export async function runSimple(args: {
+@@ -420,14 +421,17 @@ async function pollUntilTerminal<V>(args: {
+     }
+   }
+ }
++const NO_CHECKS_GRACE_SECONDS = 120;
+ export async function runSimple(args: {
+   readonly dependencies: RunDependencies;
+   readonly contexts: T.NonEmpty<T.PrContext>;
    readonly mode: T.WatchMode;
    readonly statusOnly: boolean;
    readonly options: T.PollingOptions;
 +  readonly startedAt?: number;
  }): Promise<T.TerminalVerdict> {
    const stamp = verdictFactory(args.dependencies.clock, args.mode);
++  const noChecksSince = new Map<string, number>();
    const step = async (): Promise<StepResult<T.TerminalVerdict>> => {
-@@ -521,6 +523,7 @@ export async function runSimple(args: {
-     options: args.options,
+     const rows: T.PrSnapshot[] = [];
+     for (const context of args.contexts)
+@@ -461,6 +465,18 @@ export async function runSimple(args: {
+           args.mode
+         )
+       );
++    const now = args.dependencies.clock.now();
++    let unconfirmed: { frontier: T.PrContext; graceSeconds: number } | null =
++      null;
++    for (const row of complete) {
++      if (row.kind !== "open" || row.ci.all.length !== 0) continue;
++      const key = `${row.context.number}@${row.facts.headRefOid}`;
++      const since = noChecksSince.get(key) ?? now;
++      noChecksSince.set(key, since);
++      const graceSeconds = Math.ceil(since + NO_CHECKS_GRACE_SECONDS - now);
++      if (unconfirmed === null && graceSeconds > 0)
++        unconfirmed = { frontier: row.context, graceSeconds };
++    }
+     const decision =
+       args.mode === "single"
+         ? classifyPr(complete[0], args.options.allowDraft)
+@@ -470,6 +486,33 @@ export async function runSimple(args: {
+         kind: "terminal",
+         verdict: blockerVerdict(stamp, decision.blocker),
+       };
++    if (
++      unconfirmed !== null &&
++      (decision.kind === "ready" || decision.kind === "clear")
++    ) {
++      args.dependencies.emit(
++        stamp({
++          kind: "WAITING",
++          terminal: false,
++          frontier: unconfirmed.frontier,
++          reason: {
++            kind: "no-checks-yet",
++            graceSeconds: unconfirmed.graceSeconds,
++          },
++        })
++      );
++      return {
++        kind: "sleep",
++        seconds: Math.min(args.options.interval, unconfirmed.graceSeconds),
++        onDeadline: () =>
++          stamp({
++            kind: "TIMEOUT",
++            terminal: true,
++            exitCode: 5,
++            reason: { kind: "no-checks-yet" },
++          }),
++      };
++    }
+     if (decision.kind === "ready" || decision.kind === "merged")
+       return {
+         kind: "terminal",
+@@ -518,9 +561,12 @@ export async function runSimple(args: {
+   };
+   return pollUntilTerminal({
+     dependencies: args.dependencies,
+-    options: args.options,
++    options: args.statusOnly
++      ? { ...args.options, maxQueryErrors: 1 }
++      : args.options,
      stamp,
      step,
 +    startedAt: args.startedAt,
    });
  }
  export type QueueWork =
-@@ -540,7 +543,8 @@ export interface QueueState {
+@@ -540,7 +586,8 @@ export interface QueueState {
  }
  export const createQueueState = (
    queue: T.NonEmpty<T.PrContext>,
@@ -69678,7 +70159,7 @@ index 8179f2d8ba5bf675feb3b1449161360827031518..f1da2853eda502884d77b0fc75903b25
  ): QueueState => ({
    queue,
    snapshots: new Map(),
-@@ -548,7 +552,7 @@ export const createQueueState = (
+@@ -548,7 +595,7 @@ export const createQueueState = (
    nextSweepAt: now,
    frontier: null,
    lastWaitKey: null,
@@ -69687,7 +70168,7 @@ index 8179f2d8ba5bf675feb3b1449161360827031518..f1da2853eda502884d77b0fc75903b25
  });
  const orderedRows = (state: QueueState): T.PrSnapshot[] =>
    state.queue.flatMap((context) => {
-@@ -714,8 +718,10 @@ export async function runQueued(args: {
+@@ -714,8 +761,10 @@ export async function runQueued(args: {
    readonly dependencies: RunDependencies;
    readonly contexts: T.NonEmpty<T.PrContext>;
    readonly options: T.PollingOptions;
@@ -69699,7 +70180,7 @@ index 8179f2d8ba5bf675feb3b1449161360827031518..f1da2853eda502884d77b0fc75903b25
    const stamp = verdictFactory(args.dependencies.clock, "queued-stack");
    args.dependencies.emit(
      stamp({ kind: "QUEUE", terminal: false, queue: args.contexts })
-@@ -838,5 +844,6 @@ export async function runQueued(args: {
+@@ -838,5 +887,6 @@ export async function runQueued(args: {
      options: args.options,
      stamp,
      step,
@@ -69707,23 +70188,74 @@ index 8179f2d8ba5bf675feb3b1449161360827031518..f1da2853eda502884d77b0fc75903b25
    });
  }
 diff --git a/skills/poteto-mode/scripts/watch-pr/render.ts b/skills/poteto-mode/scripts/watch-pr/render.ts
-index 0e935839357335f24ab1bbc193d761495646ea99..853b442cfbc79ce83045802e7dff3e1ed1f3a18a 100644
+index 0e935839357335f24ab1bbc193d761495646ea99..31baceb41807faf614f477a033aa5ee409c5beb2 100644
 --- a/skills/poteto-mode/scripts/watch-pr/render.ts
 +++ b/skills/poteto-mode/scripts/watch-pr/render.ts
-@@ -160,6 +160,8 @@ export function renderPretty(verdict: T.WatcherVerdict): string {
+@@ -6,7 +6,7 @@ function ciCell(row: T.PrSnapshot): string {
+   const was = row.ci.hadPreviousPassingCi ? ", was ✅" : "";
+   switch (row.ci.kind) {
+     case "ci-clean":
+-      return "✅";
++      return row.ci.all.length === 0 ? "no checks" : "✅";
+     case "ci-pending":
+       return `⏳ ${row.ci.pending.length} pending${was}`;
+     case "ci-failing":
+@@ -137,9 +137,18 @@ export function renderPretty(verdict: T.WatcherVerdict): string {
+     case "STATUS":
+       return renderStatusTable(verdict.rows);
+     case "WAITING":
+-      return verdict.reason.kind === "pending-checks"
+-        ? `WAITING: frontier=#${verdict.frontier.number}; ${verdict.reason.pending.length} check${verdict.reason.pending.length === 1 ? "" : "s"} pending\n`
+-        : `WAITING: frontier=#${verdict.frontier.number} is blocker-free; waiting for merge queue (${verdict.reason.unmergedCount} PR${verdict.reason.unmergedCount === 1 ? "" : "s"} unmerged)\n`;
++      switch (verdict.reason.kind) {
++        case "pending-checks":
++          return `WAITING: frontier=#${verdict.frontier.number}; ${verdict.reason.pending.length} check${verdict.reason.pending.length === 1 ? "" : "s"} pending\n`;
++        case "merge-queue":
++          return `WAITING: frontier=#${verdict.frontier.number} is blocker-free; waiting for merge queue (${verdict.reason.unmergedCount} PR${verdict.reason.unmergedCount === 1 ? "" : "s"} unmerged)\n`;
++        case "no-checks-yet":
++          return `WAITING: frontier=#${verdict.frontier.number} has no checks; treating it as checkless in ${verdict.reason.graceSeconds}s unless checks register\n`;
++        default: {
++          const exhaustive: never = verdict.reason;
++          return exhaustive;
++        }
++      }
+     case "ADVANCE":
+       return `ADVANCE: merged #${verdict.merged.number}; next=#${verdict.frontier.number}; remaining=${verdict.remaining}\n`;
+     case "RETRY":
+@@ -160,6 +169,10 @@ export function renderPretty(verdict: T.WatcherVerdict): string {
          return "TIMEOUT: checks still pending\n";
        if (verdict.reason.kind === "status-unavailable")
          return "TIMEOUT: GitHub status remained unavailable\n";
 +      if (verdict.reason.kind === "no-status")
 +        return "TIMEOUT: deadline passed before the watch finished\n";
++      if (verdict.reason.kind === "no-checks-yet")
++        return "TIMEOUT: deadline passed while waiting for checks to register\n";
        return `TIMEOUT: queued stack still has ${verdict.reason.unmergedCount} PR${verdict.reason.unmergedCount === 1 ? "" : "s"} unmerged; frontier=#${verdict.reason.frontier.number}\n`;
      default: {
        const exhaustive: never = verdict;
 diff --git a/skills/poteto-mode/scripts/watch-pr/types.ts b/skills/poteto-mode/scripts/watch-pr/types.ts
-index 60b9abcac983fc0a4319428c1be145dc110a8cc5..cf4aeffeb4f29ea954962ef4698c888b911e4340 100644
+index 60b9abcac983fc0a4319428c1be145dc110a8cc5..4a949e4444b12a301b33e040f66e504fb32511ae 100644
 --- a/skills/poteto-mode/scripts/watch-pr/types.ts
 +++ b/skills/poteto-mode/scripts/watch-pr/types.ts
-@@ -215,7 +215,7 @@ export type QueryFailure =
+@@ -89,7 +89,7 @@ export type FailedCheck = Extract<Check, { readonly kind: "failed" }>;
+ export type PendingCheck = Extract<Check, { readonly kind: "pending" }>;
+ export interface CheckRead {
+   readonly source: "gh-pr-checks" | "graphql-rollup";
+-  readonly checks: NonEmpty<Check>;
++  readonly checks: readonly Check[];
+ }
+ export interface CommitRollup {
+   readonly oid: string;
+@@ -116,7 +116,7 @@ export type GitHubMergeAllowed =
+ export type GitHubMergeAssessment = GitHubMergeAllowed | GitHubMergeRefusal;
+ interface CiBase {
+   readonly source: CheckRead["source"];
+-  readonly all: NonEmpty<Check>;
++  readonly all: readonly Check[];
+   readonly hadPreviousPassingCi: boolean;
+ }
+ export type CiFailing = CiBase & {
+@@ -215,13 +215,13 @@ export type QueryFailure =
      }
    | {
        readonly kind: "command-exit";
@@ -69732,14 +70264,41 @@ index 60b9abcac983fc0a4319428c1be145dc110a8cc5..cf4aeffeb4f29ea954962ef4698c888b
        readonly detail: string;
        readonly code: number;
      }
-@@ -338,6 +338,7 @@ export type TimeoutVerdict = Terminal<"TIMEOUT", 5> & {
+   | {
+-      readonly kind: "checks-unavailable";
+-      readonly retryable: true;
++      readonly kind: "not-found";
++      readonly retryable: false;
+       readonly detail: string;
+     }
+   | {
+@@ -290,7 +290,8 @@ export type ProgressVerdict =
+             readonly kind: "pending-checks";
+             readonly pending: NonEmpty<PendingCheck>;
+           }
+-        | { readonly kind: "merge-queue"; readonly unmergedCount: number };
++        | { readonly kind: "merge-queue"; readonly unmergedCount: number }
++        | { readonly kind: "no-checks-yet"; readonly graceSeconds: number };
+     })
+   | (Progress<"ADVANCE", "queued-stack"> & {
+       readonly merged: PrContext;
+@@ -338,6 +339,8 @@ export type TimeoutVerdict = Terminal<"TIMEOUT", 5> & {
          readonly pending: NonEmpty<PendingCheck>;
        }
      | { readonly kind: "status-unavailable"; readonly failure: QueryFailure }
 +    | { readonly kind: "no-status" }
++    | { readonly kind: "no-checks-yet" }
      | {
          readonly kind: "queued-stack";
          readonly frontier: PrContext;
+@@ -390,7 +393,6 @@ export interface ReviewThreadPage {
+   readonly endCursor: string | null;
+ }
+ export interface GitHubReader {
+-  originRepo(): Promise<Repository | null>;
+   currentPr(pr: PrNumber | null): Promise<PrContext>;
+   pullRequest(context: PrContext): Promise<PullRequestFacts>;
+   openPullRequests(repository: Repository): Promise<readonly OpenPullRequest[]>;
 diff --git a/skills/poteto-mode/scripts/watch-pr/watch-pr b/skills/poteto-mode/scripts/watch-pr/watch-pr
 index 99807d577c3b006cfe6ee9e149cf2914bfd4afd6..1b546934c5fe4ff823188462b798368d765f066f 100755
 --- a/skills/poteto-mode/scripts/watch-pr/watch-pr
@@ -69767,10 +70326,10 @@ index 99807d577c3b006cfe6ee9e149cf2914bfd4afd6..1b546934c5fe4ff823188462b798368d
 +fi
 +exec bun "$dir/entry.ts" "$@"
 diff --git a/skills/poteto-mode/scripts/worktree-audit.sh b/skills/poteto-mode/scripts/worktree-audit.sh
-index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..198fb8bbf071b410d6e4bad074d94ee9e53caf19 100755
+index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..50a04b8a06a16310abd651cc776b297d7b5f354c 100755
 --- a/skills/poteto-mode/scripts/worktree-audit.sh
 +++ b/skills/poteto-mode/scripts/worktree-audit.sh
-@@ -15,26 +15,43 @@ set -u
+@@ -15,26 +15,42 @@ set -u
  base=""
  while [ $# -gt 0 ]; do
  	case "$1" in
@@ -69804,7 +70363,7 @@ index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..198fb8bbf071b410d6e4bad074d94ee9
 +	echo "error: not a git repo: $repo" >&2; exit 1
 +}
 
- # Main worktree is the first entry; everything else is a candidate.
+-# Main worktree is the first entry; everything else is a candidate.
 -main_wt=$(git worktree list --porcelain | awk '/^worktree /{print $2; exit}')
 +main_wt=$(git worktree list --porcelain | sed -n '/^worktree /{s/^worktree //p;q;}')
 
@@ -69822,7 +70381,7 @@ index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..198fb8bbf071b410d6e4bad074d94ee9
  	echo "warn: no -b given; MERGED checks against $base" >&2
  fi
 
-@@ -42,93 +59,159 @@ fi
+@@ -42,93 +58,164 @@ fi
  # a first pass) and runs before the check, since -b may name a branch not
  # fetched yet. The explicit refspec creates it even in a single-branch clone.
  case "$base" in
@@ -69835,6 +70394,11 @@ index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..198fb8bbf071b410d6e4bad074d94ee9
 +git rev-parse --verify --quiet "$base^{commit}" >/dev/null 2>&1 || {
 +	echo "error: base ref not found: $base" >&2; exit 1
 +}
++
++# A bare repository lists itself first, so its trunk is the worktree on the base branch.
++trunk_wt=$(git worktree list --porcelain | awk -v branch="branch refs/heads/${base#*/}" '
++	/^worktree / { wt = substr($0, 10) }
++	$0 == branch { print wt; exit }')
 
  # GNU coreutils (Linux, Homebrew gnubin) reads `stat -f` as file system status
  # and `date -r` as a file, so pick the stat and date flags once.
@@ -69921,12 +70485,13 @@ index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..198fb8bbf071b410d6e4bad074d94ee9
  printf "SIZE\tAGE\tMERGED\tDIRTY\tREMOTE\tPR\tLAST_CHAT\tBUCKET\tWORKTREE\n"
 
 -git worktree list --porcelain | awk '/^worktree /{print $2}' | while read -r wt; do
+-	[ "$wt" = "$main_wt" ] && continue
 +git worktree list --porcelain | sed -n 's/^worktree //p' | while IFS= read -r wt; do
- 	[ "$wt" = "$main_wt" ] && continue
-
++	[ "$wt" = "$main_wt" ] || [ "$wt" = "$trunk_wt" ] && continue
++
 +	# Git activity: the admin dir's mtime moves on commit, checkout and index refresh.
 +	git_ts=$(stat "${stat_fmt[@]}" "$(git -C "$wt" rev-parse --absolute-git-dir 2>/dev/null)" 2>/dev/null | awk '{print $1}')
-+
+
  	size=$(du -sh "$wt" 2>/dev/null | awk '{print $1}')
  	head=$(git -C "$wt" rev-parse HEAD 2>/dev/null)
  	head_ts=$(git -C "$wt" log -1 --format='%ct' HEAD 2>/dev/null || echo 0)
@@ -70038,7 +70603,7 @@ index 852aab0340246c0d0dfd59ea6be962ce40a31272..e1ece8c9421b8776b290f23881e6b2b8
 
  - **Brand semantic primitives.** If two arguments share a primitive type but mean different things, give each its own type. Validate once at creation.
 diff --git a/skills/recall/SKILL.md b/skills/recall/SKILL.md
-index a4ce69d2516715d7205867072d3e00d399fb3419..be78860446a5aad9d280bb6761129a0cd7f6ade6 100644
+index a4ce69d2516715d7205867072d3e00d399fb3419..77095a28b32f0118cdfc76b196ba8f128238a3fd 100644
 --- a/skills/recall/SKILL.md
 +++ b/skills/recall/SKILL.md
 @@ -6,13 +6,15 @@ disable-model-invocation: true
@@ -70054,7 +70619,7 @@ index a4ce69d2516715d7205867072d3e00d399fb3419..be78860446a5aad9d280bb6761129a0c
  Your context lives in two records. Your own chat history holds what you did and decided. The shared record holds everything that happened around the same code under other names: the symptoms users keep reporting, the fixes that shipped and got reverted, the errors still firing in prod. That second record lives in source control, the issue tracker, chat and issue channels, long-form docs, and error tracking. A feature with a long bug tail keeps most of its story there, so don't reconstruct it from your transcripts alone.
 
 -Transcripts live at `~/.cursor/projects/<slug>/agent-transcripts/<uuid>/<uuid>.jsonl`, where `<slug>` is the workspace path with the leading slash dropped and each "/" turned into "-" (so `/Users/you/proj` becomes `Users-you-proj`). Every line is one chat message.
-+In OpenCode, find chats with `opencode session list --format json` and read one with `opencode session export <sessionID>`, as the adapter's Paths table describes. An export is JSON with `info` and `messages`. Each message is one chat message.
++In OpenCode, find chats with `opencode session list --format json --max-count 10000` and read one with `opencode session export <sessionID>`, as the adapter's Paths table describes. An export is JSON with `info` and `messages`. Each message is one chat message.
 
  1. Classify, then route. One specific prior chat to resume is the `session-pickup` playbook, not this. Turning habits into a durable skill is `automate-me`. A human-readable summary of your work is a different task. Recall loads working context across recent chats before you act. If the user already gave you a full state capsule (paths, branch, the change), use it and skip the mining.
  2. Lock the scope before searching. Pin the window ("recent" is a real range, default the last 7 days), the topic if named, and the workspace (default the active one. Never read another project's transcripts without being asked). State the scope back. Never quietly turn "all" into "recent N".

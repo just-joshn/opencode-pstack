@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.8.3 - 2026-12-08
+
+### Fixed
+
+- The bundled agents' denies now hold when your `opencode.json` allows the action. Before, a top-level `read * allow` or `* allow` rule let both agents read `.env` files and let `pstack/comment-sicko` edit, write, and run shell commands. Both agents could also call `question` again. A permission hook now applies each agent's own rules last. OpenCode still lists the denied tools, and each call returns a permission error.
+- `watch-pr` treats a PR with no checks as clean. `--status-only` shows `no checks` and exits 0. The other modes wait 120 seconds after first seeing a head commit with no checks, emitting `WAITING` with reason `no-checks-yet`, then report `READY`. Before, every mode gave up with a `status-query` blocker and an authentication hint, after about 12 minutes in `--status-only`. If your CI can take longer than 120 seconds to register its checks on a new push, use `--status-only` until the checks appear.
+- `watch-pr --pr N` and `--stack-prs` resolve the PR through `gh`, the same way `watch-pr` with no PR number does. In a fork clone they used to query your fork through `origin`. When the fork had its own PR with that number, they could report `READY` for the wrong PR. If you pass only one of `--owner` and `--repo`, the other now comes from the repository `gh` resolves.
+- `watch-pr --status-only` makes one pass and exits 7 at the first failed query. A PR or repository that does not exist stops every mode at once, with a message naming it. Before, both cases retried for about 12 minutes.
+- `worktree-audit.sh` skips the worktree checked out on the base branch. In a bare repository, the audit took the bare directory for the main worktree, so it listed the trunk checkout and bucketed it `safe` once it had been idle for 4 days.
+- `@recall`, `@automate-me`, session pickup, guide page 7, and the adapter list sessions with `--max-count 10000`. `opencode session list` returns only the newest 100 top-level sessions of a project by default, so older chats were missed.
+- The adapter resolves "the **x** principle skill" to the skill ID `principle-x`. It applies a skill's model-family rule to the `modelID` alone, so `claude-agent/fable#medium` and `claude-agent/opus#medium` are no longer the same family.
+
+### Changed
+
+- `npm test` fails when a shipped `opencode session list` command has no `--max-count`.
+
+### Upgrade notes
+
+- Update the pinned version to `@justjoshn/opencode-pstack@0.8.3`.
+
 ## 0.8.2 - 2026-12-07
 
 ### Fixed
