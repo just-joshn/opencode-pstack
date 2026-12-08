@@ -421,6 +421,7 @@ async function pollUntilTerminal<V>(args: {
     }
   }
 }
+const NO_CHECKS_GRACE_SECONDS = 120;
 export async function runSimple(args: {
   readonly dependencies: RunDependencies;
   readonly contexts: T.NonEmpty<T.PrContext>;
@@ -430,6 +431,7 @@ export async function runSimple(args: {
   readonly startedAt?: number;
 }): Promise<T.TerminalVerdict> {
   const stamp = verdictFactory(args.dependencies.clock, args.mode);
+  const noChecksSince = new Map<string, number>();
   const step = async (): Promise<StepResult<T.TerminalVerdict>> => {
     const rows: T.PrSnapshot[] = [];
     for (const context of args.contexts)
@@ -463,6 +465,18 @@ export async function runSimple(args: {
           args.mode
         )
       );
+    const now = args.dependencies.clock.now();
+    let unconfirmed: { frontier: T.PrContext; graceSeconds: number } | null =
+      null;
+    for (const row of complete) {
+      if (row.kind !== "open" || row.ci.all.length !== 0) continue;
+      const key = `${row.context.number}@${row.facts.headRefOid}`;
+      const since = noChecksSince.get(key) ?? now;
+      noChecksSince.set(key, since);
+      const graceSeconds = Math.ceil(since + NO_CHECKS_GRACE_SECONDS - now);
+      if (unconfirmed === null && graceSeconds > 0)
+        unconfirmed = { frontier: row.context, graceSeconds };
+    }
     const decision =
       args.mode === "single"
         ? classifyPr(complete[0], args.options.allowDraft)
@@ -472,6 +486,33 @@ export async function runSimple(args: {
         kind: "terminal",
         verdict: blockerVerdict(stamp, decision.blocker),
       };
+    if (
+      unconfirmed !== null &&
+      (decision.kind === "ready" || decision.kind === "clear")
+    ) {
+      args.dependencies.emit(
+        stamp({
+          kind: "WAITING",
+          terminal: false,
+          frontier: unconfirmed.frontier,
+          reason: {
+            kind: "no-checks-yet",
+            graceSeconds: unconfirmed.graceSeconds,
+          },
+        })
+      );
+      return {
+        kind: "sleep",
+        seconds: Math.min(args.options.interval, unconfirmed.graceSeconds),
+        onDeadline: () =>
+          stamp({
+            kind: "TIMEOUT",
+            terminal: true,
+            exitCode: 5,
+            reason: { kind: "no-checks-yet" },
+          }),
+      };
+    }
     if (decision.kind === "ready" || decision.kind === "merged")
       return {
         kind: "terminal",
@@ -520,7 +561,9 @@ export async function runSimple(args: {
   };
   return pollUntilTerminal({
     dependencies: args.dependencies,
-    options: args.options,
+    options: args.statusOnly
+      ? { ...args.options, maxQueryErrors: 1 }
+      : args.options,
     stamp,
     step,
     startedAt: args.startedAt,

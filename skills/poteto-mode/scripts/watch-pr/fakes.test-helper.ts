@@ -6,7 +6,6 @@ import type {
   OpenPullRequest,
   PrContext,
   PullRequestFacts,
-  Repository,
   RawReviewThread,
   ReviewThread,
   ReviewThreadPage,
@@ -22,7 +21,6 @@ export interface FakeReaderOptions {
   readonly threadPages?: readonly ReviewThreadPage[];
   readonly commitRollups?: readonly CommitRollup[];
   readonly openPullRequests?: readonly OpenPullRequest[];
-  readonly origin?: Repository | null;
   readonly current?: PrContext;
 }
 
@@ -88,12 +86,6 @@ export function fakeReader(
   let threadPage = 0;
   return {
     calls,
-    async originRepo() {
-      calls.push("originRepo");
-      return options.origin === undefined
-        ? { owner: "owner", repo: "repo" }
-        : options.origin;
-    },
     async currentPr(pr) {
       calls.push("currentPr");
       return { ...context, number: pr ?? context.number };

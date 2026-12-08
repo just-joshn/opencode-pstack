@@ -6,7 +6,7 @@ function ciCell(row: T.PrSnapshot): string {
   const was = row.ci.hadPreviousPassingCi ? ", was ✅" : "";
   switch (row.ci.kind) {
     case "ci-clean":
-      return "✅";
+      return row.ci.all.length === 0 ? "no checks" : "✅";
     case "ci-pending":
       return `⏳ ${row.ci.pending.length} pending${was}`;
     case "ci-failing":
@@ -137,9 +137,18 @@ export function renderPretty(verdict: T.WatcherVerdict): string {
     case "STATUS":
       return renderStatusTable(verdict.rows);
     case "WAITING":
-      return verdict.reason.kind === "pending-checks"
-        ? `WAITING: frontier=#${verdict.frontier.number}; ${verdict.reason.pending.length} check${verdict.reason.pending.length === 1 ? "" : "s"} pending\n`
-        : `WAITING: frontier=#${verdict.frontier.number} is blocker-free; waiting for merge queue (${verdict.reason.unmergedCount} PR${verdict.reason.unmergedCount === 1 ? "" : "s"} unmerged)\n`;
+      switch (verdict.reason.kind) {
+        case "pending-checks":
+          return `WAITING: frontier=#${verdict.frontier.number}; ${verdict.reason.pending.length} check${verdict.reason.pending.length === 1 ? "" : "s"} pending\n`;
+        case "merge-queue":
+          return `WAITING: frontier=#${verdict.frontier.number} is blocker-free; waiting for merge queue (${verdict.reason.unmergedCount} PR${verdict.reason.unmergedCount === 1 ? "" : "s"} unmerged)\n`;
+        case "no-checks-yet":
+          return `WAITING: frontier=#${verdict.frontier.number} has no checks; treating it as checkless in ${verdict.reason.graceSeconds}s unless checks register\n`;
+        default: {
+          const exhaustive: never = verdict.reason;
+          return exhaustive;
+        }
+      }
     case "ADVANCE":
       return `ADVANCE: merged #${verdict.merged.number}; next=#${verdict.frontier.number}; remaining=${verdict.remaining}\n`;
     case "RETRY":
@@ -162,6 +171,8 @@ export function renderPretty(verdict: T.WatcherVerdict): string {
         return "TIMEOUT: GitHub status remained unavailable\n";
       if (verdict.reason.kind === "no-status")
         return "TIMEOUT: deadline passed before the watch finished\n";
+      if (verdict.reason.kind === "no-checks-yet")
+        return "TIMEOUT: deadline passed while waiting for checks to register\n";
       return `TIMEOUT: queued stack still has ${verdict.reason.unmergedCount} PR${verdict.reason.unmergedCount === 1 ? "" : "s"} unmerged; frontier=#${verdict.reason.frontier.number}\n`;
     default: {
       const exhaustive: never = verdict;

@@ -21,12 +21,6 @@ export class WatcherQueryError extends Error {
     this.failure = failure;
   }
 }
-export class ChecksUnavailable extends WatcherQueryError {
-  constructor(detail: string) {
-    super({ kind: "checks-unavailable", retryable: true, detail });
-    this.name = "ChecksUnavailable";
-  }
-}
 const firstLine = (value: string): string =>
   value.trim().split(/\r?\n/, 1)[0]?.slice(0, 240) ?? "";
 function run(
@@ -88,12 +82,21 @@ function parseJson(text: string, label: string): unknown {
 const isAuthFailure = (result: CommandResult): boolean =>
   result.code === 4 ||
   /gh auth login|not logged in|bad credentials|HTTP 401/i.test(result.stderr);
+const prLabel = (context: T.PrContext): string =>
+  `${context.owner}/${context.repo}#${context.number}`;
 async function runJson(
   argv: readonly [string, ...string[]],
+  subject: string,
   signal?: AbortSignal
 ): Promise<unknown> {
   const result = await run(argv, signal);
   if (result.code !== 0) {
+    if (/Could not resolve to a (PullRequest|Repository)\b/.test(result.stderr))
+      throw new WatcherQueryError({
+        kind: "not-found",
+        retryable: false,
+        detail: `${subject} does not exist or this gh account cannot see it: ${firstLine(result.stderr)}`,
+      });
     const authFailure = isAuthFailure(result);
     throw new WatcherQueryError({
       kind: "command-exit",
@@ -196,34 +199,6 @@ const reviewDecision = (value: unknown): T.ReviewDecision =>
     REVIEW_DECISIONS,
     "pull request.reviewDecision"
   );
-function parseRemote(value: string): T.Repository | null {
-  let normalized = value.trim();
-  if (normalized.startsWith("git@github.com:"))
-    normalized = `https://github.com/${normalized.slice(15)}`;
-  if (normalized.startsWith("ssh://git@github.com/"))
-    normalized = `https://github.com/${normalized.slice(21)}`;
-  try {
-    const url = new URL(normalized);
-    const parts = url.pathname
-      .replace(/\.git$/, "")
-      .split("/")
-      .filter(Boolean);
-    if (
-      url.protocol !== "https:" ||
-      url.hostname !== "github.com" ||
-      url.port ||
-      url.username ||
-      url.password ||
-      url.search ||
-      url.hash ||
-      parts.length !== 2
-    )
-      return null;
-    return { owner: parts[0], repo: parts[1] };
-  } catch {
-    return null;
-  }
-}
 function parsePrUrl(value: string): T.PrContext {
   try {
     const url = new URL(value);
@@ -498,18 +473,20 @@ export class GhGitHubReader implements T.GitHubReader {
   private run(argv: readonly [string, ...string[]]): Promise<CommandResult> {
     return run(argv, this.#signal);
   }
-  private json(argv: readonly [string, ...string[]]): Promise<unknown> {
-    return runJson(argv, this.#signal);
-  }
-  async originRepo(): Promise<T.Repository | null> {
-    const result = await this.run(["git", "remote", "get-url", "origin"]);
-    return result.code === 0 ? parseRemote(result.stdout) : null;
+  private json(
+    argv: readonly [string, ...string[]],
+    subject: string
+  ): Promise<unknown> {
+    return runJson(argv, subject, this.#signal);
   }
   async currentPr(pr: T.PrNumber | null): Promise<T.PrContext> {
     const argv: [string, ...string[]] = ["gh", "pr", "view"];
     if (pr !== null) argv.push(String(pr));
     argv.push("--json", "number,url");
-    const object = record(await this.json(argv), "current PR");
+    const object = record(
+      await this.json(argv, pr === null ? "the current branch's PR" : `PR #${pr}`),
+      "current PR"
+    );
     const parsed = parsePrUrl(string(object.url, "current PR.url"));
     return {
       ...parsed,
@@ -527,7 +504,7 @@ export class GhGitHubReader implements T.GitHubReader {
         `${context.owner}/${context.repo}`,
         "--json",
         "mergeable,mergeStateStatus,reviewDecision,headRefOid,headRefName,baseRefName,state,mergedAt,isDraft",
-      ]),
+      ], prLabel(context)),
       context
     );
   }
@@ -546,7 +523,7 @@ export class GhGitHubReader implements T.GitHubReader {
       "300",
       "--json",
       "number,headRefName,baseRefName,isCrossRepository",
-    ]);
+    ], `${repository.owner}/${repository.repo}`);
     return list(value, "open PRs").map((item, index) => {
       const object = record(item, `open PRs[${index}]`);
       if (typeof object.isCrossRepository !== "boolean")
@@ -593,7 +570,7 @@ export class GhGitHubReader implements T.GitHubReader {
   ): Promise<T.RollupPage> {
     const argv = graphqlArgs(PR_CHECK_ROLLUP_QUERY, context);
     if (after !== null) argv.push("-f", `after=${after}`);
-    const value = await this.json(argv);
+    const value = await this.json(argv, prLabel(context));
     const commits = list(
       at(value, ["data", "repository", "pullRequest", "commits", "nodes"]),
       "commits.nodes"
@@ -627,12 +604,15 @@ export class GhGitHubReader implements T.GitHubReader {
   ): Promise<T.ReviewThreadPage> {
     const argv = graphqlArgs(REVIEW_THREADS_QUERY, context);
     if (after !== null) argv.push("-f", `after=${after}`);
-    return parseReviewThreadPage(await this.json(argv));
+    return parseReviewThreadPage(await this.json(argv, prLabel(context)));
   }
   async commitRollups(
     context: T.PrContext
   ): Promise<readonly T.CommitRollup[]> {
-    const value = await this.json(graphqlArgs(PR_COMMIT_STATUS_QUERY, context));
+    const value = await this.json(
+      graphqlArgs(PR_COMMIT_STATUS_QUERY, context),
+      prLabel(context)
+    );
     const commits = list(
       at(value, ["data", "repository", "pullRequest", "commits", "nodes"]),
       "commits.nodes"
@@ -660,8 +640,8 @@ export async function resolveChecks(
   context: T.PrContext
 ): Promise<T.CheckRead> {
   const fast = await reader.checksFastPath(context);
-  const direct = fast.kind === "checks" ? nonEmpty(fast.checks) : null;
-  if (direct !== null) return { source: "gh-pr-checks", checks: direct };
+  if (fast.kind === "checks" && fast.checks.length > 0)
+    return { source: "gh-pr-checks", checks: fast.checks };
   const checks: T.Check[] = [];
   let after: string | null = null;
   do {
@@ -669,13 +649,7 @@ export async function resolveChecks(
     checks.push(...page.checks);
     after = page.endCursor;
   } while (after !== null);
-  const fallback = nonEmpty(checks);
-  if (fallback !== null) return { source: "graphql-rollup", checks: fallback };
-  const suffix =
-    fast.kind === "unusable"
-      ? `fast path exit=${fast.exitCode}; GraphQL rollup was empty${firstLine(fast.stderr) ? `; ${firstLine(fast.stderr)}` : ""}`
-      : "fast path and GraphQL rollup were empty";
-  throw new ChecksUnavailable(`could not read PR checks: ${suffix}`);
+  return { source: "graphql-rollup", checks };
 }
 export async function resolveReviewThreads(
   reader: T.GitHubReader,
@@ -698,15 +672,6 @@ export async function resolveContext(args: {
 }): Promise<T.PrContext> {
   if (args.pr !== null && args.owner !== null && args.repo !== null)
     return { owner: args.owner, repo: args.repo, number: args.pr };
-  if (args.pr !== null) {
-    const origin = await args.reader.originRepo();
-    if (origin !== null)
-      return {
-        owner: args.owner ?? origin.owner,
-        repo: args.repo ?? origin.repo,
-        number: args.pr,
-      };
-  }
   const inferred = await args.reader.currentPr(args.pr);
   return {
     owner: args.owner ?? inferred.owner,

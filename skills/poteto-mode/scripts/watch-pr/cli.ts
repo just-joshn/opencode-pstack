@@ -129,7 +129,11 @@ export function parseArgs(
       positiveInteger,
       5
     )
-    .option("--status-only", "print one status table and exit 0", false)
+    .option(
+      "--status-only",
+      "print one status table and exit 0; exit 7 at the first failed query",
+      false
+    )
     .option("--allow-draft", "do not treat a draft as a merge gate", false)
     .option("--pretty", "render human text instead of JSON", false);
   program.parse(argv, { from: "user" });
@@ -295,6 +299,8 @@ function progressTracker(mode: T.WatchMode) {
         frontier = verdict.frontier;
         if (verdict.reason.kind === "merge-queue")
           unmerged = verdict.reason.unmergedCount;
+        else if (verdict.reason.kind === "no-checks-yet")
+          reason = { kind: "no-checks-yet" };
         else if (mode !== "queued-stack")
           reason = { kind: "pending-checks", pending: verdict.reason.pending };
       }

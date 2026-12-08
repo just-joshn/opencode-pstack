@@ -89,7 +89,7 @@ export type FailedCheck = Extract<Check, { readonly kind: "failed" }>;
 export type PendingCheck = Extract<Check, { readonly kind: "pending" }>;
 export interface CheckRead {
   readonly source: "gh-pr-checks" | "graphql-rollup";
-  readonly checks: NonEmpty<Check>;
+  readonly checks: readonly Check[];
 }
 export interface CommitRollup {
   readonly oid: string;
@@ -116,7 +116,7 @@ export type GitHubMergeAllowed =
 export type GitHubMergeAssessment = GitHubMergeAllowed | GitHubMergeRefusal;
 interface CiBase {
   readonly source: CheckRead["source"];
-  readonly all: NonEmpty<Check>;
+  readonly all: readonly Check[];
   readonly hadPreviousPassingCi: boolean;
 }
 export type CiFailing = CiBase & {
@@ -220,8 +220,8 @@ export type QueryFailure =
       readonly code: number;
     }
   | {
-      readonly kind: "checks-unavailable";
-      readonly retryable: true;
+      readonly kind: "not-found";
+      readonly retryable: false;
       readonly detail: string;
     }
   | {
@@ -290,7 +290,8 @@ export type ProgressVerdict =
             readonly kind: "pending-checks";
             readonly pending: NonEmpty<PendingCheck>;
           }
-        | { readonly kind: "merge-queue"; readonly unmergedCount: number };
+        | { readonly kind: "merge-queue"; readonly unmergedCount: number }
+        | { readonly kind: "no-checks-yet"; readonly graceSeconds: number };
     })
   | (Progress<"ADVANCE", "queued-stack"> & {
       readonly merged: PrContext;
@@ -339,6 +340,7 @@ export type TimeoutVerdict = Terminal<"TIMEOUT", 5> & {
       }
     | { readonly kind: "status-unavailable"; readonly failure: QueryFailure }
     | { readonly kind: "no-status" }
+    | { readonly kind: "no-checks-yet" }
     | {
         readonly kind: "queued-stack";
         readonly frontier: PrContext;
@@ -391,7 +393,6 @@ export interface ReviewThreadPage {
   readonly endCursor: string | null;
 }
 export interface GitHubReader {
-  originRepo(): Promise<Repository | null>;
   currentPr(pr: PrNumber | null): Promise<PrContext>;
   pullRequest(context: PrContext): Promise<PullRequestFacts>;
   openPullRequests(repository: Repository): Promise<readonly OpenPullRequest[]>;
