@@ -120,7 +120,8 @@ export default {
           const target = await realpath(path.resolve(root, resource)).catch(() => undefined);
           if (target === undefined) continue;
           const relative = path.relative(root, target);
-          if (deniesAny([target, relative.startsWith("..") ? target : relative])) {
+          const outside = relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
+          if (deniesAny([outside ? target : relative])) {
             denied = resource;
             break;
           }
