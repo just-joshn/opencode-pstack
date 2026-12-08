@@ -68850,6 +68850,231 @@ index d9c63e2007449a80000abe75ecaf7f2a0bd5826b..ab1ccb23a446220188b0775efe2b1add
 -  process.exit(restarted.exitCode ?? 1);
 +  process.exit(1);
  }
+diff --git a/skills/poteto-mode/scripts/watch-pr/cli.test.ts b/skills/poteto-mode/scripts/watch-pr/cli.test.ts
+index 0656b413e6c180858ca42981105944c45caf9dca..ee11b3be1b925c71f23d5baa61121df75f415764 100644
+--- a/skills/poteto-mode/scripts/watch-pr/cli.test.ts
++++ b/skills/poteto-mode/scripts/watch-pr/cli.test.ts
+@@ -1,6 +1,16 @@
+ import { describe, expect, it } from "bun:test";
++import { spawnSync } from "node:child_process";
++import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
+ import { type CliRuntime, main, parseArgs } from "./cli.ts";
+-import { fakeReader, passingCheck } from "./fakes.test-helper.ts";
++import {
++  failedCheck,
++  fakeReader,
++  passingCheck,
++  pendingCheck,
++} from "./fakes.test-helper.ts";
++import { WatcherQueryError } from "./github.ts";
+ import { renderJson, renderPretty } from "./render.ts";
+ import type { GitHubReader, WatcherVerdict } from "./types.ts";
+ import { parsePrNumber } from "./types.ts";
+@@ -214,6 +224,39 @@ describe("main", () => {
+     });
+   });
+
++  it("watches the whole connected stack when seeded from a tip", async () => {
++    const reader = fakeReader({
++      openPullRequests: [
++        { number: parsePrNumber(1), headRefName: "parent", baseRefName: "main", isCrossRepository: false },
++        { number: parsePrNumber(2), headRefName: "a", baseRefName: "parent", isCrossRepository: false },
++        { number: parsePrNumber(3), headRefName: "b", baseRefName: "parent", isCrossRepository: false },
++      ],
++    });
++    const failing = fakeReader({
++      fastPath: { kind: "checks", checks: [failedCheck()] },
++    });
++    const harness = testRuntime({
++      ...reader,
++      checksFastPath: (pr) =>
++        Number(pr.number) === 3
++          ? failing.checksFastPath(pr)
++          : reader.checksFastPath(pr),
++    });
++    const code = await main(
++      ["--owner", "owner", "--repo", "repo", "--stack", "--pr", "2"],
++      harness.runtime
++    );
++    expect(code).toBe(4);
++    const verdicts = harness.stdout.map((line) => JSON.parse(line));
++    expect(
++      verdicts[0].rows.map((row: { context: { number: number } }) => row.context.number)
++    ).toEqual([1, 2, 3]);
++    expect(verdicts.at(-1)).toMatchObject({
++      kind: "BLOCKER",
++      blocker: { kind: "failing-checks", pr: { number: 3 } },
++    });
++  });
++
+   it("shows help without touching the reader", async () => {
+     const reader = fakeReader();
+     const harness = testRuntime(reader);
+@@ -222,3 +265,162 @@ describe("main", () => {
+     expect(reader.calls).toEqual([]);
+   });
+ });
++
++describe("--timeout end-to-end deadline", () => {
++  const never = <V>(): Promise<V> => new Promise<V>(() => {});
++  const lines = (stdout: readonly string[]) =>
++    stdout.map((line) => JSON.parse(line));
++
++  it("times out while stack discovery is in flight", async () => {
++    const harness = testRuntime({ ...fakeReader(), openPullRequests: never });
++    const code = await main(
++      ["--owner", "o", "--repo", "r", "--stack", "--pr", "1", "--timeout", "0.05"],
++      harness.runtime
++    );
++    expect(code).toBe(5);
++    expect(lines(harness.stdout)).toEqual([
++      expect.objectContaining({
++        kind: "TIMEOUT",
++        mode: "stack",
++        exitCode: 5,
++        reason: { kind: "no-status" },
++      }),
++    ]);
++  });
++
++  it("times out while a status read is in flight", async () => {
++    const harness = testRuntime({ ...fakeReader(), pullRequest: never });
++    const code = await main(
++      ["--owner", "o", "--repo", "r", "--pr", "1", "--status-only", "--timeout", "0.05"],
++      harness.runtime
++    );
++    expect(code).toBe(5);
++    expect(lines(harness.stdout)).toEqual([
++      expect.objectContaining({ kind: "TIMEOUT", reason: { kind: "no-status" } }),
++    ]);
++  });
++
++  it("keeps the pending reason when the deadline cuts a re-poll short", async () => {
++    const pending = fakeReader({
++      fastPath: { kind: "checks", checks: [pendingCheck()] },
++    });
++    let reads = 0;
++    const harness = testRuntime({
++      ...pending,
++      pullRequest: (pr) => (++reads === 1 ? pending.pullRequest(pr) : never()),
++    });
++    const runtime = {
++      ...harness.runtime,
++      clock: { ...harness.runtime.clock, sleep: async () => {} },
++    };
++    const code = await main(
++      ["--owner", "o", "--repo", "r", "--pr", "1", "--interval", "1", "--timeout", "0.05"],
++      runtime
++    );
++    expect(code).toBe(5);
++    const verdicts = lines(harness.stdout);
++    expect(verdicts.map((verdict) => verdict.kind)).toEqual(["WAITING", "TIMEOUT"]);
++    expect(verdicts[1].reason).toMatchObject({
++      kind: "pending-checks",
++      pending: [{ name: "ci" }],
++    });
++  });
++
++  it("reports a READY observed after the deadline as TIMEOUT", async () => {
++    let now = 0;
++    const reader = fakeReader();
++    const harness = testRuntime({
++      ...reader,
++      async pullRequest(pr) {
++        now = 10;
++        return reader.pullRequest(pr);
++      },
++    });
++    const runtime = {
++      ...harness.runtime,
++      clock: { ...harness.runtime.clock, now: () => now },
++    };
++    const code = await main(
++      ["--owner", "o", "--repo", "r", "--pr", "1", "--timeout", "5"],
++      runtime
++    );
++    expect(code).toBe(5);
++    expect(lines(harness.stdout)).toEqual([
++      expect.objectContaining({ kind: "TIMEOUT", reason: { kind: "no-status" } }),
++    ]);
++  });
++
++  it("keeps a prompt auth failure as a query blocker", async () => {
++    const harness = testRuntime({
++      ...fakeReader(),
++      async pullRequest() {
++        throw new WatcherQueryError({
++          kind: "command-exit",
++          retryable: false,
++          code: 4,
++          detail: "gh is not authenticated; run `gh auth login`",
++        });
++      },
++    });
++    const code = await main(
++      ["--owner", "o", "--repo", "r", "--pr", "1", "--timeout", "5"],
++      harness.runtime
++    );
++    expect(code).toBe(7);
++    expect(lines(harness.stdout)).toEqual([
++      expect.objectContaining({
++        kind: "BLOCKER",
++        blocker: expect.objectContaining({ kind: "status-query" }),
++      }),
++    ]);
++  });
++
++  it("does not immediately expire a timeout longer than a single timer", async () => {
++    const reader = fakeReader();
++    const harness = testRuntime({
++      ...reader,
++      async pullRequest(pr) {
++        await Bun.sleep(10);
++        return reader.pullRequest(pr);
++      },
++    });
++    const code = await main(
++      ["--owner", "o", "--repo", "r", "--pr", "1", "--timeout", "3000000"],
++      harness.runtime
++    );
++    expect(code).toBe(0);
++    expect(lines(harness.stdout)).toEqual([expect.objectContaining({ kind: "READY" })]);
++  });
++
++  it("aborts a slow gh subprocess and exits at the deadline", () => {
++    const directory = mkdtempSync(join(tmpdir(), "watch-pr-deadline-"));
++    try {
++      const calls = join(directory, "calls");
++      writeFileSync(
++        join(directory, "gh"),
++        `#!/bin/sh\ntrap '' TERM\necho "$*" >> "${calls}"\nexec sleep 30\n`,
++        { mode: 0o755 }
++      );
++      const started = performance.now();
++      const child = spawnSync(
++        join(import.meta.dir, "watch-pr"),
++        ["--owner", "o", "--repo", "r", "--pr", "2", "--timeout", "0.3"],
++        {
++          encoding: "utf8",
++          timeout: 10_000,
++          env: { ...process.env, PATH: `${directory}:${process.env.PATH}` },
++        }
++      );
++      const elapsed = (performance.now() - started) / 1_000;
++      expect(child.error).toBeUndefined();
++      expect(child.status).toBe(5);
++      expect(elapsed).toBeLessThan(3);
++      expect(readFileSync(calls, "utf8")).toContain("pr view 2");
++      expect(lines(child.stdout.trim().split("\n"))).toEqual([
++        expect.objectContaining({ kind: "TIMEOUT", reason: { kind: "no-status" } }),
++      ]);
++    } finally {
++      rmSync(directory, { recursive: true, force: true });
++    }
++  });
++});
 diff --git a/skills/poteto-mode/scripts/watch-pr/entry.ts b/skills/poteto-mode/scripts/watch-pr/entry.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..9a9b88eede38ec935594cc27e3278196d1c5fdd1
@@ -68862,10 +69087,32 @@ index 0000000000000000000000000000000000000000..9a9b88eede38ec935594cc27e3278196
 +const { main } = await import("./cli.ts");
 +process.exitCode = await main(process.argv.slice(2));
 diff --git a/skills/poteto-mode/scripts/watch-pr/github.test.ts b/skills/poteto-mode/scripts/watch-pr/github.test.ts
-index 4e58938389bb8ac6f3728aea65c56e30ed047a5e..d457070ea262649ffc7ccbb5113f899323cb301f 100644
+index 4e58938389bb8ac6f3728aea65c56e30ed047a5e..5a8d00d8e1befec93d9026a38edbb9505da0981f 100644
 --- a/skills/poteto-mode/scripts/watch-pr/github.test.ts
 +++ b/skills/poteto-mode/scripts/watch-pr/github.test.ts
-@@ -496,3 +496,56 @@ printf '%s\\n' '[{"number":42,"headRefName":"feature","baseRefName":"main","isCr
+@@ -440,6 +440,21 @@ describe("context and stack discovery", () => {
+     ]);
+     expect(ordered.map((item) => Number(item.number))).toEqual([41, 42, 43]);
+   });
++  it("returns the same connected stack from every seed", () => {
++    const open = [
++      { number: parsePrNumber(3), headRefName: "b", baseRefName: "parent", isCrossRepository: false },
++      { number: parsePrNumber(1), headRefName: "parent", baseRefName: "main", isCrossRepository: false },
++      { number: parsePrNumber(4), headRefName: "c", baseRefName: "a", isCrossRepository: false },
++      { number: parsePrNumber(2), headRefName: "a", baseRefName: "parent", isCrossRepository: false },
++      { number: parsePrNumber(9), headRefName: "other", baseRefName: "main", isCrossRepository: false },
++    ];
++    for (const seed of [1, 2, 3, 4])
++      expect(
++        orderStack({ ...context, number: parsePrNumber(seed) }, open).map(
++          (item) => Number(item.number)
++        )
++      ).toEqual([1, 2, 4, 3]);
++  });
+   it("does not use a fork's same-named head as a stack parent", () => {
+     const ordered = orderStack(context, [
+       { number: parsePrNumber(41), headRefName: "base-feature", baseRefName: "main", isCrossRepository: true },
+@@ -496,3 +511,56 @@ printf '%s\\n' '[{"number":42,"headRefName":"feature","baseRefName":"main","isCr
    });
 
  });

@@ -440,6 +440,21 @@ describe("context and stack discovery", () => {
     ]);
     expect(ordered.map((item) => Number(item.number))).toEqual([41, 42, 43]);
   });
+  it("returns the same connected stack from every seed", () => {
+    const open = [
+      { number: parsePrNumber(3), headRefName: "b", baseRefName: "parent", isCrossRepository: false },
+      { number: parsePrNumber(1), headRefName: "parent", baseRefName: "main", isCrossRepository: false },
+      { number: parsePrNumber(4), headRefName: "c", baseRefName: "a", isCrossRepository: false },
+      { number: parsePrNumber(2), headRefName: "a", baseRefName: "parent", isCrossRepository: false },
+      { number: parsePrNumber(9), headRefName: "other", baseRefName: "main", isCrossRepository: false },
+    ];
+    for (const seed of [1, 2, 3, 4])
+      expect(
+        orderStack({ ...context, number: parsePrNumber(seed) }, open).map(
+          (item) => Number(item.number)
+        )
+      ).toEqual([1, 2, 4, 3]);
+  });
   it("does not use a fork's same-named head as a stack parent", () => {
     const ordered = orderStack(context, [
       { number: parsePrNumber(41), headRefName: "base-feature", baseRefName: "main", isCrossRepository: true },
