@@ -1177,7 +1177,7 @@ test("the comment reviewer denies secret reads without prompting and keeps ordin
   ];
   for (const [name, input] of denied) {
     const outcome = await toolOutcome(reviewer, name, input);
-    assert.ok(outcome.result?.includes("Permission denied"), `${name} ${JSON.stringify(input)}: ${JSON.stringify(outcome)}`);
+    assert.match(outcome.result ?? "", /Permission denied|"permission\.rejected"/, `${name} ${JSON.stringify(input)}: ${JSON.stringify(outcome)}`);
     assert.ok(!/_SECRET/.test(outcome.result), outcome.result);
   }
   const allowed = [

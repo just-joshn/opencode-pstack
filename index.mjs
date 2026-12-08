@@ -1,4 +1,5 @@
-import { readFile, readdir } from "node:fs/promises";
+import { readFile, readdir, realpath } from "node:fs/promises";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { leadingMentions } from "./mentions.mjs";
@@ -106,11 +107,25 @@ export default {
       }
     });
 
-    await ctx.permission.hook("evaluate", (event) => {
+    await ctx.permission.hook("evaluate", async (event) => {
       const rules = enforced.get(event.agent);
       if (!rules) return;
-      const denied = event.resources.find((resource) =>
+      const deniesAny = (resources) => resources.some((resource) =>
         rules.findLast((rule) => matches(rule, event.action, resource))?.effect === "deny");
+      let denied = event.resources.find((resource) => deniesAny([resource]));
+      if (denied === undefined && event.action === "read") {
+        const session = await ctx.session.get({ sessionID: event.sessionID });
+        const root = await realpath(session.location.directory);
+        for (const resource of event.resources) {
+          const target = await realpath(path.resolve(root, resource)).catch(() => undefined);
+          if (target === undefined) continue;
+          const relative = path.relative(root, target);
+          if (deniesAny([target, relative.startsWith("..") ? target : relative])) {
+            denied = resource;
+            break;
+          }
+        }
+      }
       if (denied === undefined) return;
       event.effect = "deny";
       event.message = `${event.agent} denies ${event.action} on ${denied}`;
