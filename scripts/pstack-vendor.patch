@@ -68280,7 +68280,7 @@ index fb8360ac759260d643a7e66bfb97d9ed2b7d07b4..bbcd84aa877a7b55b2577d4b26d76115
  ## 2. Enforce first and delete dead prose
 
 diff --git a/skills/poteto-help/SKILL.md b/skills/poteto-help/SKILL.md
-index 62d7b73db5306800761025fd969cac52354ac6b6..cb753ccc37800a50b50c62aa2b343bf25299a0fe 100644
+index 62d7b73db5306800761025fd969cac52354ac6b6..f31347b0039753944aa7d870544be2593d913b2a 100644
 --- a/skills/poteto-help/SKILL.md
 +++ b/skills/poteto-help/SKILL.md
 @@ -1,127 +1,127 @@
@@ -68472,7 +68472,7 @@ index 62d7b73db5306800761025fd969cac52354ac6b6..cb753ccc37800a50b50c62aa2b343bf2
 -- `/loop` and `/create-skill` are Cursor built-ins.
 -- pstack has no `/orchestrate` skill. If the slash menu shows `/orchestrate`, another plugin provides it.
 +- `deslop`, `control-cli`, and `control-ui` come from Cursor's `cursor-team-kit` plugin. The OpenCode package bundles them as `@deslop`, `@control-cli`, and `@control-ui`.
-+- `/loop` and `/create-skill` are Cursor built-ins. In OpenCode, `/goal <finish condition>` keeps the session working until a reviewer judges the condition met or the agent reports a blocker. A goal can also pause on its own, such as after 50 rounds, and `/goal resume` restarts it. `/create-skill` has no OpenCode equivalent.
++- `/loop` and `/create-skill` are Cursor built-ins. In OpenCode, `/goal <finish condition>` keeps the session working until a reviewer judges the condition met or the agent reports a blocker. A goal can also pause on its own, such as after 50 rounds, and `/goal resume` restarts it. `/create-skill` has no OpenCode command. Write the skill under `.opencode/skills/<name>/SKILL.md` instead, as the adapter describes.
 +- pstack has no `orchestrate` skill. If a menu shows `/orchestrate`, another plugin provides it.
 
  ## Playbooks and principles
@@ -69334,7 +69334,7 @@ index 0000000000000000000000000000000000000000..9a9b88eede38ec935594cc27e3278196
 +const { main } = await import("./cli.ts");
 +process.exitCode = await main(process.argv.slice(2));
 diff --git a/skills/poteto-mode/scripts/watch-pr/fakes.test-helper.ts b/skills/poteto-mode/scripts/watch-pr/fakes.test-helper.ts
-index 84ccf596b01e03e7fb77e73ea82ec3b1738026ad..e738ac22865885cc9f74ca506cc1f695b786555a 100644
+index 84ccf596b01e03e7fb77e73ea82ec3b1738026ad..b65b6eb4a8194e3a735736dfe60226caa9a4ede0 100644
 --- a/skills/poteto-mode/scripts/watch-pr/fakes.test-helper.ts
 +++ b/skills/poteto-mode/scripts/watch-pr/fakes.test-helper.ts
 @@ -6,7 +6,6 @@ import type {
@@ -69353,7 +69353,7 @@ index 84ccf596b01e03e7fb77e73ea82ec3b1738026ad..e738ac22865885cc9f74ca506cc1f695
    readonly current?: PrContext;
  }
 
-@@ -88,12 +86,6 @@ export function fakeReader(
+@@ -88,16 +86,14 @@ export function fakeReader(
    let threadPage = 0;
    return {
      calls,
@@ -69366,8 +69366,16 @@ index 84ccf596b01e03e7fb77e73ea82ec3b1738026ad..e738ac22865885cc9f74ca506cc1f695
      async currentPr(pr) {
        calls.push("currentPr");
        return { ...context, number: pr ?? context.number };
+     },
++    async defaultRepository() {
++      calls.push("defaultRepository");
++      return { owner: context.owner, repo: context.repo };
++    },
+     async pullRequest(requested) {
+       calls.push("pullRequest");
+       return { ...defaults, ...options.facts, context: requested };
 diff --git a/skills/poteto-mode/scripts/watch-pr/github.test.ts b/skills/poteto-mode/scripts/watch-pr/github.test.ts
-index 4e58938389bb8ac6f3728aea65c56e30ed047a5e..be0bd6229d704605fd81c83e68294b03fcf78d3d 100644
+index 4e58938389bb8ac6f3728aea65c56e30ed047a5e..a95454b26adae0a8a36bf846d24e9635d1ddf1fb 100644
 --- a/skills/poteto-mode/scripts/watch-pr/github.test.ts
 +++ b/skills/poteto-mode/scripts/watch-pr/github.test.ts
 @@ -4,7 +4,6 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -69400,7 +69408,7 @@ index 4e58938389bb8ac6f3728aea65c56e30ed047a5e..be0bd6229d704605fd81c83e68294b03
      expect(reader.calls).toEqual(["checksFastPath", "checkRollupPage:null"]);
    });
  });
-@@ -404,17 +401,37 @@ describe("context and stack discovery", () => {
+@@ -404,17 +401,49 @@ describe("context and stack discovery", () => {
      expect(reader.calls).toEqual([]);
    });
 
@@ -69415,6 +69423,18 @@ index 4e58938389bb8ac6f3728aea65c56e30ed047a5e..be0bd6229d704605fd81c83e68294b03
 -      })
 -    ).toEqual({ owner: "local", repo: "checkout", number: context.number });
 -    expect(reader.calls).toEqual(["originRepo"]);
++  it("fills one missing half of an explicit context from gh's repository without looking up the PR there", async () => {
++    for (const [owner, repo, expected] of [
++      ["other", null, { owner: "other", repo: "repo" }],
++      [null, "fork", { owner: "owner", repo: "fork" }],
++    ] as const) {
++      const reader = fakeReader();
++      const pr = parsePrNumber(7);
++      expect(await resolveContext({ reader, owner, repo, pr })).toEqual({ ...expected, number: pr });
++      expect(reader.calls).toEqual(["defaultRepository"]);
++    }
++  });
++
 +  it("resolves an explicit number in the repository gh resolves, not the fork origin", () => {
 +    const directory = mkdtempSync(join(tmpdir(), "watch-pr-fork-clone-"));
 +    try {
@@ -69449,7 +69469,7 @@ index 4e58938389bb8ac6f3728aea65c56e30ed047a5e..be0bd6229d704605fd81c83e68294b03
    });
 
    it("orders the connected stack bottom-to-top", () => {
-@@ -440,6 +457,48 @@ describe("context and stack discovery", () => {
+@@ -440,6 +469,48 @@ describe("context and stack discovery", () => {
      ]);
      expect(ordered.map((item) => Number(item.number))).toEqual([41, 42, 43]);
    });
@@ -69498,7 +69518,7 @@ index 4e58938389bb8ac6f3728aea65c56e30ed047a5e..be0bd6229d704605fd81c83e68294b03
    it("does not use a fork's same-named head as a stack parent", () => {
      const ordered = orderStack(context, [
        { number: parsePrNumber(41), headRefName: "base-feature", baseRefName: "main", isCrossRepository: true },
-@@ -496,3 +555,92 @@ printf '%s\\n' '[{"number":42,"headRefName":"feature","baseRefName":"main","isCr
+@@ -496,3 +567,92 @@ printf '%s\\n' '[{"number":42,"headRefName":"feature","baseRefName":"main","isCr
    });
 
  });
@@ -69592,7 +69612,7 @@ index 4e58938389bb8ac6f3728aea65c56e30ed047a5e..be0bd6229d704605fd81c83e68294b03
 +  });
 +});
 diff --git a/skills/poteto-mode/scripts/watch-pr/github.ts b/skills/poteto-mode/scripts/watch-pr/github.ts
-index 123a33b19f807cff4c641fff3d44f9a02ba449e0..da1ddd783f0fe85e12def9f681ceee6bce7bcffd 100644
+index 123a33b19f807cff4c641fff3d44f9a02ba449e0..58ef4bb855fa2564592a041af3f3fb6423f00fce 100644
 --- a/skills/poteto-mode/scripts/watch-pr/github.ts
 +++ b/skills/poteto-mode/scripts/watch-pr/github.ts
 @@ -21,19 +21,26 @@ export class WatcherQueryError extends Error {
@@ -69727,7 +69747,7 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..da1ddd783f0fe85e12def9f681ceee6b
  function parsePrUrl(value: string): T.PrContext {
    try {
      const url = new URL(value);
-@@ -456,15 +466,27 @@ function graphqlArgs(
+@@ -456,24 +466,46 @@ function graphqlArgs(
  }
 
  export class GhGitHubReader implements T.GitHubReader {
@@ -69759,8 +69779,19 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..da1ddd783f0fe85e12def9f681ceee6b
      const parsed = parsePrUrl(string(object.url, "current PR.url"));
      return {
        ...parsed,
-@@ -473,7 +495,7 @@ export class GhGitHubReader implements T.GitHubReader {
+       number: pr ?? parsePrNumber(object.number, "current PR.number"),
+     };
    }
++  async defaultRepository(): Promise<T.Repository> {
++    const object = record(
++      await this.json(["gh", "repo", "view", "--json", "owner,name"], "the default repository"),
++      "default repository"
++    );
++    return {
++      owner: string(record(object.owner, "default repository.owner").login, "default repository.owner.login"),
++      repo: string(object.name, "default repository.name"),
++    };
++  }
    async pullRequest(context: T.PrContext): Promise<T.PullRequestFacts> {
      return parsePullRequest(
 -      await runJson([
@@ -69768,7 +69799,7 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..da1ddd783f0fe85e12def9f681ceee6b
          "gh",
          "pr",
          "view",
-@@ -482,14 +504,14 @@ export class GhGitHubReader implements T.GitHubReader {
+@@ -482,14 +514,14 @@ export class GhGitHubReader implements T.GitHubReader {
          `${context.owner}/${context.repo}`,
          "--json",
          "mergeable,mergeStateStatus,reviewDecision,headRefOid,headRefName,baseRefName,state,mergedAt,isDraft",
@@ -69785,7 +69816,7 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..da1ddd783f0fe85e12def9f681ceee6b
        "gh",
        "pr",
        "list",
-@@ -501,7 +523,7 @@ export class GhGitHubReader implements T.GitHubReader {
+@@ -501,7 +533,7 @@ export class GhGitHubReader implements T.GitHubReader {
        "300",
        "--json",
        "number,headRefName,baseRefName,isCrossRepository",
@@ -69794,7 +69825,7 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..da1ddd783f0fe85e12def9f681ceee6b
      return list(value, "open PRs").map((item, index) => {
        const object = record(item, `open PRs[${index}]`);
        if (typeof object.isCrossRepository !== "boolean")
-@@ -521,7 +543,7 @@ export class GhGitHubReader implements T.GitHubReader {
+@@ -521,7 +553,7 @@ export class GhGitHubReader implements T.GitHubReader {
      });
    }
    async checksFastPath(context: T.PrContext): Promise<T.ChecksFastPath> {
@@ -69803,7 +69834,7 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..da1ddd783f0fe85e12def9f681ceee6b
        "gh",
        "pr",
        "checks",
-@@ -548,7 +570,7 @@ export class GhGitHubReader implements T.GitHubReader {
+@@ -548,7 +580,7 @@ export class GhGitHubReader implements T.GitHubReader {
    ): Promise<T.RollupPage> {
      const argv = graphqlArgs(PR_CHECK_ROLLUP_QUERY, context);
      if (after !== null) argv.push("-f", `after=${after}`);
@@ -69812,7 +69843,7 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..da1ddd783f0fe85e12def9f681ceee6b
      const commits = list(
        at(value, ["data", "repository", "pullRequest", "commits", "nodes"]),
        "commits.nodes"
-@@ -582,12 +604,15 @@ export class GhGitHubReader implements T.GitHubReader {
+@@ -582,12 +614,15 @@ export class GhGitHubReader implements T.GitHubReader {
    ): Promise<T.ReviewThreadPage> {
      const argv = graphqlArgs(REVIEW_THREADS_QUERY, context);
      if (after !== null) argv.push("-f", `after=${after}`);
@@ -69830,7 +69861,7 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..da1ddd783f0fe85e12def9f681ceee6b
      const commits = list(
        at(value, ["data", "repository", "pullRequest", "commits", "nodes"]),
        "commits.nodes"
-@@ -615,8 +640,8 @@ export async function resolveChecks(
+@@ -615,8 +650,8 @@ export async function resolveChecks(
    context: T.PrContext
  ): Promise<T.CheckRead> {
    const fast = await reader.checksFastPath(context);
@@ -69841,7 +69872,7 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..da1ddd783f0fe85e12def9f681ceee6b
    const checks: T.Check[] = [];
    let after: string | null = null;
    do {
-@@ -624,13 +649,7 @@ export async function resolveChecks(
+@@ -624,13 +659,7 @@ export async function resolveChecks(
      checks.push(...page.checks);
      after = page.endCursor;
    } while (after !== null);
@@ -69856,7 +69887,7 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..da1ddd783f0fe85e12def9f681ceee6b
  }
  export async function resolveReviewThreads(
    reader: T.GitHubReader,
-@@ -653,15 +672,6 @@ export async function resolveContext(args: {
+@@ -653,14 +682,13 @@ export async function resolveContext(args: {
  }): Promise<T.PrContext> {
    if (args.pr !== null && args.owner !== null && args.repo !== null)
      return { owner: args.owner, repo: args.repo, number: args.pr };
@@ -69868,11 +69899,17 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..da1ddd783f0fe85e12def9f681ceee6b
 -        repo: args.repo ?? origin.repo,
 -        number: args.pr,
 -      };
--  }
++  if (args.pr !== null && (args.owner !== null || args.repo !== null)) {
++    const fallback = await args.reader.defaultRepository();
++    return {
++      owner: args.owner ?? fallback.owner,
++      repo: args.repo ?? fallback.repo,
++      number: args.pr,
++    };
+   }
    const inferred = await args.reader.currentPr(args.pr);
    return {
-     owner: args.owner ?? inferred.owner,
-@@ -673,49 +683,45 @@ export function orderStack(
+@@ -673,49 +701,45 @@ export function orderStack(
    context: T.PrContext,
    open: readonly T.OpenPullRequest[]
  ): T.NonEmpty<T.PrContext> {
@@ -70234,7 +70271,7 @@ index 0e935839357335f24ab1bbc193d761495646ea99..31baceb41807faf614f477a033aa5ee4
      default: {
        const exhaustive: never = verdict;
 diff --git a/skills/poteto-mode/scripts/watch-pr/types.ts b/skills/poteto-mode/scripts/watch-pr/types.ts
-index 60b9abcac983fc0a4319428c1be145dc110a8cc5..4a949e4444b12a301b33e040f66e504fb32511ae 100644
+index 60b9abcac983fc0a4319428c1be145dc110a8cc5..b1fdf3096395ba4431fc8ce854d2269d31d352ff 100644
 --- a/skills/poteto-mode/scripts/watch-pr/types.ts
 +++ b/skills/poteto-mode/scripts/watch-pr/types.ts
 @@ -89,7 +89,7 @@ export type FailedCheck = Extract<Check, { readonly kind: "failed" }>;
@@ -70291,14 +70328,16 @@ index 60b9abcac983fc0a4319428c1be145dc110a8cc5..4a949e4444b12a301b33e040f66e504f
      | {
          readonly kind: "queued-stack";
          readonly frontier: PrContext;
-@@ -390,7 +393,6 @@ export interface ReviewThreadPage {
+@@ -390,8 +393,8 @@ export interface ReviewThreadPage {
    readonly endCursor: string | null;
  }
  export interface GitHubReader {
 -  originRepo(): Promise<Repository | null>;
    currentPr(pr: PrNumber | null): Promise<PrContext>;
++  defaultRepository(): Promise<Repository>;
    pullRequest(context: PrContext): Promise<PullRequestFacts>;
    openPullRequests(repository: Repository): Promise<readonly OpenPullRequest[]>;
+   checksFastPath(context: PrContext): Promise<ChecksFastPath>;
 diff --git a/skills/poteto-mode/scripts/watch-pr/watch-pr b/skills/poteto-mode/scripts/watch-pr/watch-pr
 index 99807d577c3b006cfe6ee9e149cf2914bfd4afd6..1b546934c5fe4ff823188462b798368d765f066f 100755
 --- a/skills/poteto-mode/scripts/watch-pr/watch-pr
@@ -70624,7 +70663,7 @@ index a4ce69d2516715d7205867072d3e00d399fb3419..77095a28b32f0118cdfc76b196ba8f12
  1. Classify, then route. One specific prior chat to resume is the `session-pickup` playbook, not this. Turning habits into a durable skill is `automate-me`. A human-readable summary of your work is a different task. Recall loads working context across recent chats before you act. If the user already gave you a full state capsule (paths, branch, the change), use it and skip the mining.
  2. Lock the scope before searching. Pin the window ("recent" is a real range, default the last 7 days), the topic if named, and the workspace (default the active one. Never read another project's transcripts without being asked). State the scope back. Never quietly turn "all" into "recent N".
 diff --git a/skills/reflect/SKILL.md b/skills/reflect/SKILL.md
-index e7bcc3aa18174a4103fdafdf947c8098cc0d8e16..b2eb261957346a0420e356b727ef0758720b5760 100644
+index e7bcc3aa18174a4103fdafdf947c8098cc0d8e16..f046fc4b0ce2365b89a9b92d4de07bc5784b56b4 100644
 --- a/skills/reflect/SKILL.md
 +++ b/skills/reflect/SKILL.md
 @@ -6,6 +6,8 @@ disable-model-invocation: true
@@ -70641,7 +70680,7 @@ index e7bcc3aa18174a4103fdafdf947c8098cc0d8e16..b2eb261957346a0420e356b727ef0758
  Present Accepted (problem, proposal, skill), Rejected (reason) and Backlog, and wait for approval before editing any skill.
 
 -Never edit a skill under `plugins/cache/`. Before approval, show its destination, `.cursor/skills/<skill>/` or `~/.cursor/skills/<skill>/`. After approval, copy the skill folder there and edit the copy. Never open a PR or push.
-+Never edit a skill under `plugins/cache/`. Before approval, show its destination, `.opencode/skills/<skill>/` or `<config>/skills/<skill>/`. After approval, copy the skill folder there and edit the copy. Never open a PR or push.
++Never edit a skill inside OpenCode's package cache, normally `~/.cache/opencode/npm/`. Before approval, show its destination, `.opencode/skills/<skill>/` or `<config>/skills/<skill>/`. After approval, copy the skill folder there and edit the copy. Never open a PR or push.
 diff --git a/skills/reframe/SKILL.md b/skills/reframe/SKILL.md
 index 57a219851a939cfb1ee46ed74b20a5196a983539..642fa3be20afd713a66d0c23c11831e78dddccd0 100644
 --- a/skills/reframe/SKILL.md
@@ -70727,7 +70766,7 @@ index 2a03402b704012a626e9351b4db9c05cfd3afd20..bc9ab882a43ae0fd1efe238809988100
  ---
 
 diff --git a/skills/show-me-your-work/SKILL.md b/skills/show-me-your-work/SKILL.md
-index bf64d5de06efce56152c4a6030a084213c69b228..a3fc9c54b1fe69bc816e43509c0abb3973ca5f1d 100644
+index bf64d5de06efce56152c4a6030a084213c69b228..be8ffc4ab63446e7e93991e003e81936fb9781be 100644
 --- a/skills/show-me-your-work/SKILL.md
 +++ b/skills/show-me-your-work/SKILL.md
 @@ -1,11 +1,13 @@
@@ -70745,6 +70784,15 @@ index bf64d5de06efce56152c4a6030a084213c69b228..a3fc9c54b1fe69bc816e43509c0abb39
  Keep one canonical log.
 
  ## The format
+@@ -35,7 +37,7 @@ ts	phase	decision	why	evidence	result
+
+ Write each entry the way you'd tell a teammate what you did. Plain words, concrete actions, no AI speak or abstract jargon (the **unslop** skill applies to log text too).
+
+-Use the helper `scripts/log.sh <logfile> <phase> <decision> <why> <evidence> <result>`. It stamps `ts`, writes the header on first use, strips stray tabs/newlines, and prefixes any cell starting with `=`, `+`, `-`, or `@` with a single quote. A bare `printf` appending a row works too, but mind those same bytes if cells come from generated or user-supplied text.
++Use the helper `scripts/log.sh <logfile> <phase> <decision> <why> <evidence> <result>`. It stamps `ts`, writes the header on first use, replaces stray tabs/newlines with spaces, and prefixes any cell whose first non-space character is `=`, `+`, `-`, or `@` with a single quote. A bare `printf` appending a row works too, but mind those same bytes if cells come from generated or user-supplied text.
+
+ Log decision points and checkpoints, not every action: a fork chosen, a unit completed with its verification result, a pivot or revert with its trigger, a blocker surfaced, a gate fixed. For loop runs, one row per iteration. Skip the trivial and self-evident.
+
 @@ -54,7 +56,7 @@ Commit it only when the work is ambitious enough that a reviewer needs the trail
 
  ## Audit the log against the transcript
@@ -70755,7 +70803,7 @@ index bf64d5de06efce56152c4a6030a084213c69b228..a3fc9c54b1fe69bc816e43509c0abb39
  - Check that every row maps to a real decision or action.
  - Check that each row's evidence resolves and shows what the row claims.
 diff --git a/skills/show-me-your-work/scripts/log.sh b/skills/show-me-your-work/scripts/log.sh
-index 052e53b7e1090579eaec1d3d59f7a1cd2f2e452a..18a3d97594d4d437a08b7f1423ec619a9f56e9ff 100755
+index 052e53b7e1090579eaec1d3d59f7a1cd2f2e452a..7a019dbc700ef97eca32135a4eab832a99ef3d0c 100755
 --- a/skills/show-me-your-work/scripts/log.sh
 +++ b/skills/show-me-your-work/scripts/log.sh
 @@ -3,8 +3,15 @@
@@ -70775,6 +70823,42 @@ index 052e53b7e1090579eaec1d3d59f7a1cd2f2e452a..18a3d97594d4d437a08b7f1423ec619a
  	exit 1
  fi
 
+@@ -19,24 +26,24 @@ fi
+ # Use `>>` here, never `>`. A network mount can fail this test for a log
+ # that exists. Then the cost is one stray header line, not the rows.
+ if [ ! -s "$logfile" ]; then
+-	printf 'ts\tphase\tdecision\twhy\tevidence\tresult\n' >> "$logfile"
++	printf 'ts\tphase\tdecision\twhy\tevidence\tresult\n' >>"$logfile"
+ fi
+
+ ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+-# Strip tabs/newlines/CR so cells stay on one line, and prefix any cell
+-# whose first char a spreadsheet would parse as a formula (=, +, -, @)
+-# with a single quote. The skill expects this log to be read in
+-# spreadsheets, so attacker-controlled evidence (PR titles, filenames,
+-# generated text) must not become formula execution when a reviewer
+-# opens the file.
++# Replace tabs/newlines/CR with spaces so cells stay on one line, and
++# prefix any cell whose first non-space char a spreadsheet would parse as
++# a formula (=, +, -, @) with a single quote. The skill expects this log
++# to be read in spreadsheets, so attacker-controlled evidence (PR titles,
++# filenames, generated text) must not become formula execution when a
++# reviewer opens the file.
+ clean() {
+ 	local v
+ 	v=$(printf '%s' "$1" | tr '\t\n\r' '   ')
+-	case "$v" in
+-		=*|+*|-*|@*) printf "'%s" "$v" ;;
+-		*) printf '%s' "$v" ;;
++	case "${v#"${v%%[![:space:]]*}"}" in
++	=* | +* | -* | @*) printf "'%s" "$v" ;;
++	*) printf '%s' "$v" ;;
+ 	esac
+ }
+ printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
+ 	"$ts" "$(clean "$1")" "$(clean "$2")" "$(clean "$3")" "$(clean "$4")" "$(clean "$5")" \
+-	>> "$logfile"
++	>>"$logfile"
 diff --git a/skills/statechart/SKILL.md b/skills/statechart/SKILL.md
 index 700c456cc9d63e5dc29dcf25a9f1dfc4f9bccbd3..a72a3d512bbd5512597d03eb57216ef7333c6e2f 100644
 --- a/skills/statechart/SKILL.md
@@ -70802,6 +70886,21 @@ index 700c456cc9d63e5dc29dcf25a9f1dfc4f9bccbd3..a72a3d512bbd5512597d03eb57216ef7
 
  ### TLA+ models
 
+diff --git a/skills/statechart/scripts/run.ts b/skills/statechart/scripts/run.ts
+index 45e13dcb4d4ee41d4437ed64e3177fe1a412ae56..5a23d2592f3d493822d316e16686fbc7a6f72c99 100644
+--- a/skills/statechart/scripts/run.ts
++++ b/skills/statechart/scripts/run.ts
+@@ -311,6 +311,10 @@ export async function check(specFile: string, configFile: string): Promise<Check
+       ["-o", "-I", folder, path.resolve(specFile)],
+       ["-XX:TieredStopAtLevel=1"],
+     );
++    if (xml.status !== 0 && /Could not find or load main class tla2sany\./.test(tail(xml)))
++      throw new Error(
++        `Java could not load TLC from ${tlc.jar}. Set TLA2TOOLS to the path of tla2tools.jar.`,
++      );
+     if (xml.status !== 0) {
+       const errors = xml.error
+         ? undefined
 diff --git a/skills/statechart/scripts/statechart b/skills/statechart/scripts/statechart
 index 7d3aeb8c219bf20aea4cbc321892fca9cbd582f1..dedf4ada2c74edced646c4f85112735f71945849 100755
 --- a/skills/statechart/scripts/statechart
@@ -70911,10 +71010,10 @@ index 0000000000000000000000000000000000000000..e20aab46d7b4028bdf22948e01decac9
 +  },
 +});
 diff --git a/skills/statechart/scripts/test/cli.test.ts b/skills/statechart/scripts/test/cli.test.ts
-index ee80722d6fdbb1e3c091c0c9f6f981636f61a264..2a4db6162e33e66376144e229aa4031cc0841346 100644
+index ee80722d6fdbb1e3c091c0c9f6f981636f61a264..66f6e688fdb1a25d32776747e0fdff09fe3f7de0 100644
 --- a/skills/statechart/scripts/test/cli.test.ts
 +++ b/skills/statechart/scripts/test/cli.test.ts
-@@ -838,6 +838,15 @@ for (const [what, body, words] of [
+@@ -838,6 +838,30 @@ for (const [what, body, words] of [
    });
  }
 
@@ -70927,10 +71026,25 @@ index ee80722d6fdbb1e3c091c0c9f6f981636f61a264..2a4db6162e33e66376144e229aa4031c
 +  assert.equal(fs.existsSync(r.out), false);
 +});
 +
++test("a TLA2TOOLS that Java cannot load is named instead of the spec", () => {
++  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-jar-"));
++  const java = path.join(tmp, "java");
++  fs.writeFileSync(
++    java,
++    "#!/bin/sh\necho 'Error: Could not find or load main class tla2sany.xml.XMLExporter' >&2\nexit 1\n",
++    { mode: 0o755 },
++  );
++  const jar = path.join(tmp, "not-tla2tools.jar");
++  const r = run(path.join(corpus, "Login"), { java, env: { TLA2TOOLS: jar } });
++  assert.equal(r.status, 2);
++  assert.equal(r.stderr, `Java could not load TLC from ${jar}. Set TLA2TOOLS to the path of tla2tools.jar.\n`);
++  assert.deepEqual(r.files, []);
++});
++
  test("a view module that throws null stops the command with exit 2 and no stack trace", () => {
    const r = run(path.join(corpus, "Login"), { view: writeView("throw null;\n") });
    assert.equal(r.status, 2);
-@@ -1122,6 +1131,31 @@ for (const [what, args, words] of [
+@@ -1122,6 +1146,31 @@ for (const [what, args, words] of [
    });
  }
 
