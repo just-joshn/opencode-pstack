@@ -242,7 +242,9 @@ describe("main", () => {
       });
       const runtime = { ...harness.runtime, clock: { ...harness.runtime.clock, async sleep() {} } };
       expect(await main([...argv], runtime)).toBe(code);
-      expect(harness.stdout.map((line) => JSON.parse(line).kind)).toEqual([...kinds]);
+      const events = harness.stdout.map((line) => JSON.parse(line));
+      expect(events.map((event) => event.kind)).toEqual([...kinds]);
+      expect(events.map((event) => event.sequence)).toEqual(kinds.map((_, index) => index + 1));
     }
   });
 
