@@ -76,6 +76,9 @@ for (const file of docs) {
   for (const match of text.matchAll(/(?<![A-Za-z0-9./~:%-])\/([a-z][a-z0-9-]*)(?![A-Za-z0-9/-])/g)) {
     if (skills.has(match[1])) fail(match.index, `use @${match[1]} to attach the skill`);
   }
+  for (const match of text.matchAll(/`opencode session list [^`]*`/g)) {
+    if (!match[0].includes("--max-count")) fail(match.index, "add --max-count; opencode session list returns only the newest 100 sessions");
+  }
   if (file === adapter || !named.includes(file)) continue;
   for (const match of text.matchAll(/(?<=^|[\s`(|"'>])([@/])([a-z][a-z0-9-]*)(?![\w/<-])/gm)) {
     const [, sigil, name] = match;
