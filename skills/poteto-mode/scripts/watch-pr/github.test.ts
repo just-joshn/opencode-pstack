@@ -4,7 +4,6 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  ChecksUnavailable,
   WatcherQueryError,
   buildReviewThreads,
   mapRollupNode,
@@ -70,17 +69,15 @@ describe("checks fallback chain", () => {
     expect(reader.calls).toEqual(["checksFastPath", "checkRollupPage:null"]);
   });
 
-  it("fails closed when both paths are empty", async () => {
+  it("reports zero checks when both paths are empty", async () => {
     const reader = fakeReader({
       fastPath: {
         kind: "unusable",
-        exitCode: 8,
-        stderr: "credential cannot read checks",
+        exitCode: 1,
+        stderr: "no checks reported on the 'feature' branch",
       },
     });
-    await expect(resolveChecks(reader, context)).rejects.toBeInstanceOf(
-      ChecksUnavailable
-    );
+    expect((await resolveChecks(reader, context)).checks).toEqual([]);
     expect(reader.calls).toEqual(["checksFastPath", "checkRollupPage:null"]);
   });
 });
@@ -404,17 +401,37 @@ describe("context and stack discovery", () => {
     expect(reader.calls).toEqual([]);
   });
 
-  it("uses the local origin before currentPr for an explicit number", async () => {
-    const reader = fakeReader({ origin: { owner: "local", repo: "checkout" } });
-    expect(
-      await resolveContext({
-        reader,
-        owner: null,
-        repo: null,
-        pr: context.number,
-      })
-    ).toEqual({ owner: "local", repo: "checkout", number: context.number });
-    expect(reader.calls).toEqual(["originRepo"]);
+  it("resolves an explicit number in the repository gh resolves, not the fork origin", () => {
+    const directory = mkdtempSync(join(tmpdir(), "watch-pr-fork-clone-"));
+    try {
+      const bin = join(directory, "bin");
+      const clone = join(directory, "clone");
+      spawnSync("mkdir", ["-p", bin, clone]);
+      for (const args of [
+        ["init", "-q"],
+        ["remote", "add", "origin", "https://github.com/me/r.git"],
+        ["remote", "add", "upstream", "https://github.com/up/r.git"],
+        ["config", "remote.upstream.gh-resolved", "base"],
+      ])
+        spawnSync("git", args, { cwd: clone });
+      writeFileSync(join(bin, "gh"), `#!/bin/sh
+case "$*" in
+  "repo view"*) echo '{"name":"r","owner":{"login":"up"}}' ;;
+  "pr view 5 --json number,url") echo '{"number":5,"url":"https://github.com/up/r/pull/5"}' ;;
+  *) echo "unexpected gh $*" >&2; exit 2 ;;
+esac
+`, { mode: 0o755 });
+      const program = `import { GhGitHubReader, resolveContext } from ${JSON.stringify(import.meta.dir + "/github.ts")};
+        console.log(JSON.stringify(await resolveContext({ reader: new GhGitHubReader(), owner: null, repo: null, pr: 5 })));`;
+      const child = spawnSync(process.execPath, ["-e", program], {
+        cwd: clone, encoding: "utf8", timeout: 5000,
+        env: { ...process.env, PATH: bin + ":" + process.env.PATH },
+      });
+      expect(child.error).toBeUndefined();
+      expect(JSON.parse(child.stdout)).toEqual({ owner: "up", repo: "r", number: 5 });
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it("orders the connected stack bottom-to-top", () => {
@@ -589,5 +606,41 @@ exit 1
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
+  });
+
+  const failureFrom = (stderr: string, call: string) => {
+    const directory = mkdtempSync(join(tmpdir(), "watch-pr-missing-"));
+    try {
+      writeFileSync(join(directory, "gh"), `#!/bin/sh\necho ${JSON.stringify(stderr)} >&2\nexit 1\n`, { mode: 0o755 });
+      const program = `import { GhGitHubReader } from ${JSON.stringify(import.meta.dir + "/github.ts")};
+        try { await new GhGitHubReader().${call}; }
+        catch (e) { console.log(JSON.stringify(e.failure)); }`;
+      const child = spawnSync(process.execPath, ["-e", program], {
+        encoding: "utf8", timeout: 5000,
+        env: { ...process.env, PATH: directory + ":" + process.env.PATH },
+      });
+      expect(child.error).toBeUndefined();
+      return JSON.parse(child.stdout);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  };
+
+  it("treats a pull request GitHub cannot resolve as final and names it", () => {
+    const failure = failureFrom(
+      "GraphQL: Could not resolve to a PullRequest with the number of 99999. (repository.pullRequest)",
+      `pullRequest({ owner: "o", repo: "r", number: 99999 })`
+    );
+    expect(failure.retryable).toBe(false);
+    expect(failure.detail).toContain("o/r#99999");
+  });
+
+  it("treats a repository GitHub cannot resolve as final and names it", () => {
+    const failure = failureFrom(
+      "GraphQL: Could not resolve to a Repository with the name 'o/r'. (repository)",
+      `openPullRequests({ owner: "o", repo: "r" })`
+    );
+    expect(failure.retryable).toBe(false);
+    expect(failure.detail).toContain("o/r");
   });
 });

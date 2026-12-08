@@ -480,3 +480,86 @@ describe("polling deadline sleeps", () => {
   });
 
 });
+
+describe("a repository without CI", () => {
+  const noChecks = { kind: "unusable", exitCode: 1, stderr: "no checks reported" } as const;
+  const advancingClock = () => {
+    const clock = {
+      now: 0,
+      deps: {
+        now: () => clock.now,
+        observedAt: () => "2026-07-26T00:00:00.000Z",
+        async sleep(seconds: number) { clock.now += seconds; },
+      },
+    };
+    return clock;
+  };
+
+  for (const mode of ["single", "stack"] as const) {
+    it(`${mode} mode waits past the first empty read, then reaches READY in bounded time`, async () => {
+      const clock = advancingClock();
+      const emitted: ProgressVerdict[] = [];
+      const result = await runSimple({
+        dependencies: { reader: fakeReader({ fastPath: noChecks }), clock: clock.deps, emit: (v) => emitted.push(v) },
+        contexts: mode === "single" ? [context(1)] : [context(1), context(2)],
+        mode, statusOnly: false,
+        options: { ...options, interval: 60 },
+      });
+      expect(result.kind).toBe("READY");
+      expect(emitted.some((event) => event.kind === "WAITING")).toBe(true);
+      expect(clock.now).toBeGreaterThan(0);
+      expect(clock.now).toBeLessThanOrEqual(600);
+    });
+  }
+
+  it("waits for checks that register after an empty first read", async () => {
+    const clock = advancingClock();
+    const emitted: ProgressVerdict[] = [];
+    let reads = 0;
+    const base = fakeReader({ fastPath: noChecks });
+    const result = await runSimple({
+      dependencies: {
+        reader: {
+          ...base,
+          async checksFastPath() {
+            reads += 1;
+            if (reads === 1) return noChecks;
+            return { kind: "checks", checks: [reads === 2 ? pendingCheck("late") : passingCheck("late")] };
+          },
+        },
+        clock: clock.deps,
+        emit: (v) => emitted.push(v),
+      },
+      contexts: [context(1)], mode: "single", statusOnly: false,
+      options: { ...options, interval: 1 },
+    });
+    expect(result.kind).toBe("READY");
+    expect(reads).toBe(3);
+    expect(emitted.map((event) => event.kind)).toEqual(["WAITING", "WAITING"]);
+  });
+
+  it("queued-stack waits on the merge queue, not on checks, then completes", async () => {
+    const clock = advancingClock();
+    const emitted: ProgressVerdict[] = [];
+    let reads = 0;
+    const base = fakeReader({ fastPath: noChecks });
+    const result = await runQueued({
+      dependencies: {
+        reader: {
+          ...base,
+          async pullRequest(pr) {
+            reads += 1;
+            const facts = await base.pullRequest(pr);
+            return reads === 1 ? facts : { ...facts, state: "MERGED", mergedAt: "2026-07-26T00:00:00Z" };
+          },
+        },
+        clock: clock.deps,
+        emit: (v) => emitted.push(v),
+      },
+      contexts: [context(1)],
+      options: { ...options, interval: 60 },
+    });
+    expect(result.kind).toBe("COMPLETE");
+    expect(emitted.map((event) => event.kind)).toEqual(["QUEUE", "STATUS", "WAITING"]);
+  });
+});

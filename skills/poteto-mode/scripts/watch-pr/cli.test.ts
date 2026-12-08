@@ -460,3 +460,43 @@ describe("--timeout end-to-end deadline", () => {
     }
   }, 15_000);
 });
+
+describe("--status-only is one pass", () => {
+  it("prints a table with no checks for a repository without CI", async () => {
+    const reader = fakeReader({
+      fastPath: { kind: "unusable", exitCode: 1, stderr: "no checks reported on the 'feature' branch" },
+    });
+    const harness = testRuntime(reader);
+    const code = await main(["--owner", "o", "--repo", "r", "--pr", "1", "--status-only"], harness.runtime);
+    expect(code).toBe(0);
+    expect(harness.stdout).toHaveLength(1);
+    const verdict = JSON.parse(harness.stdout[0]);
+    expect(verdict).toMatchObject({ kind: "STATUS", exitCode: 0 });
+    expect(verdict.rows[0].ci.all).toEqual([]);
+    const pretty = testRuntime(reader);
+    expect(await main(["--owner", "o", "--repo", "r", "--pr", "1", "--status-only", "--pretty"], pretty.runtime)).toBe(0);
+    expect(pretty.stdout.join("")).toContain("| [#1](https://github.com/o/r/pull/1) | no checks |");
+  });
+
+  it("ends at the first query failure instead of backing off", async () => {
+    const harness = testRuntime({
+      ...fakeReader(),
+      async pullRequest() {
+        throw new WatcherQueryError({
+          kind: "command-exit",
+          retryable: true,
+          code: 1,
+          detail: "error connecting to api.github.com",
+        });
+      },
+    });
+    const code = await main(["--owner", "o", "--repo", "r", "--pr", "1", "--status-only"], harness.runtime);
+    expect(code).toBe(7);
+    expect(harness.stdout.map((line) => JSON.parse(line))).toEqual([
+      expect.objectContaining({
+        kind: "BLOCKER",
+        blocker: expect.objectContaining({ kind: "status-query", failures: 1 }),
+      }),
+    ]);
+  });
+});
