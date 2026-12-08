@@ -423,4 +423,40 @@ describe("--timeout end-to-end deadline", () => {
       rmSync(directory, { recursive: true, force: true });
     }
   });
+
+  it("exits at the deadline when a gh wrapper's helper still holds its pipes", () => {
+    const directory = mkdtempSync(join(tmpdir(), "watch-pr-deadline-"));
+    const helperPid = join(directory, "helper.pid");
+    try {
+      writeFileSync(
+        join(directory, "gh"),
+        `#!/bin/sh\nsleep 8 &\nprintf '%s\\n' "$!" > "$HELPER_PID_FILE"\nwait\n`,
+        { mode: 0o755 }
+      );
+      const started = performance.now();
+      const child = spawnSync(
+        join(import.meta.dir, "watch-pr"),
+        ["--owner", "o", "--repo", "r", "--pr", "2", "--timeout", "0.3"],
+        {
+          encoding: "utf8",
+          timeout: 10_000,
+          env: { ...process.env, PATH: `${directory}:${process.env.PATH}`, HELPER_PID_FILE: helperPid },
+        }
+      );
+      const elapsed = (performance.now() - started) / 1_000;
+      expect(child.error).toBeUndefined();
+      expect(child.status).toBe(5);
+      expect(readFileSync(helperPid, "utf8")).toMatch(/^\d+\n$/);
+      expect(elapsed).toBeLessThan(3);
+      expect(lines(child.stdout.trim().split("\n"))).toEqual([
+        expect.objectContaining({ kind: "TIMEOUT", reason: { kind: "no-status" } }),
+      ]);
+    } finally {
+      try {
+        const pid = Number(readFileSync(helperPid, "utf8"));
+        if (Number.isSafeInteger(pid) && pid > 1) process.kill(pid, "SIGKILL");
+      } catch {}
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }, 15_000);
 });

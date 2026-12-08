@@ -838,6 +838,15 @@ for (const [what, body, words] of [
   });
 }
 
+test("a missing view file is reported without loader details", () => {
+  const dir = path.join(corpus, "Login");
+  const view = path.join(dir, "missing-view.mjs");
+  const r = run(dir, { view, args: ["--view", view] });
+  assert.equal(r.status, 2);
+  assert.equal(r.stderr, `Cannot find the view file ${view}.\n`);
+  assert.equal(fs.existsSync(r.out), false);
+});
+
 test("a view module that throws null stops the command with exit 2 and no stack trace", () => {
   const r = run(path.join(corpus, "Login"), { view: writeView("throw null;\n") });
   assert.equal(r.status, 2);

@@ -40,6 +40,9 @@ function run(
     });
     const abort = (): void => {
       child.kill("SIGKILL");
+      // A wrapper's descendants can keep these pipes open after it exits.
+      child.stdout.destroy();
+      child.stderr.destroy();
       reject(signal?.reason);
     };
     signal?.addEventListener("abort", abort, { once: true });
@@ -715,41 +718,41 @@ export function orderStack(
   context: T.PrContext,
   open: readonly T.OpenPullRequest[]
 ): T.NonEmpty<T.PrContext> {
-  const byNumber = new Map(open.map((pr) => [pr.number, pr]));
+  const sorted = [...open].sort((a, b) => a.number - b.number);
+  const start = sorted.find((pr) => pr.number === context.number);
+  if (start === undefined) return [context];
   // A base ref belongs to this repository. A fork head with the same name
   // cannot be its parent, even when that name is the default branch.
-  const byHead = new Map(
-    open.filter((pr) => !pr.isCrossRepository).map((pr) => [pr.headRefName, pr])
-  );
-  const children = new Map<string, T.OpenPullRequest[]>();
-  for (const pr of open)
-    children.set(pr.baseRefName, [...(children.get(pr.baseRefName) ?? []), pr]);
-  for (const values of children.values())
-    values.sort((a, b) => a.number - b.number);
-  const start = byNumber.get(context.number);
-  if (start === undefined) return [context];
-  let root = start;
-  const below = new Set<T.PrNumber>([root.number]);
-  for (
-    let parent = byHead.get(root.baseRefName);
-    parent !== undefined && !below.has(parent.number);
-    parent = byHead.get(root.baseRefName)
-  ) {
-    below.add(parent.number);
-    root = parent;
-  }
-  const seen = new Set<T.PrNumber>([root.number]);
-  const ordered: T.OpenPullRequest[] = [root];
-  const visit = (parent: T.OpenPullRequest): void => {
-    if (parent.isCrossRepository) return;
-    for (const child of children.get(parent.headRefName) ?? []) {
-      if (seen.has(child.number)) continue;
-      seen.add(child.number);
-      ordered.push(child);
-      visit(child);
-    }
+  const parentsOf = (pr: T.OpenPullRequest) =>
+    sorted.filter(
+      (parent) =>
+        parent !== pr &&
+        !parent.isCrossRepository &&
+        parent.headRefName === pr.baseRefName
+    );
+  const childrenOf = (pr: T.OpenPullRequest) =>
+    pr.isCrossRepository
+      ? []
+      : sorted.filter(
+          (child) => child !== pr && child.baseRefName === pr.headRefName
+        );
+  const component = new Set([start]);
+  for (const pr of component)
+    for (const next of [...parentsOf(pr), ...childrenOf(pr)]) component.add(next);
+  const members = sorted.filter((pr) => component.has(pr));
+  const ordered: T.OpenPullRequest[] = [];
+  const placed = new Set<T.OpenPullRequest>();
+  const place = (pr: T.OpenPullRequest): void => {
+    placed.add(pr);
+    ordered.push(pr);
+    for (const child of childrenOf(pr))
+      if (!placed.has(child) && parentsOf(child).every((p) => placed.has(p)))
+        place(child);
   };
-  visit(root);
+  for (const pr of members)
+    if (!placed.has(pr) && parentsOf(pr).length === 0) place(pr);
+  // Cycles can leave PRs without a root.
+  for (const pr of members) if (!placed.has(pr)) place(pr);
   return (
     nonEmpty(ordered.map((pr) => ({ ...context, number: pr.number }))) ?? [
       context,

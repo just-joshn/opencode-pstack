@@ -68851,7 +68851,7 @@ index d9c63e2007449a80000abe75ecaf7f2a0bd5826b..ab1ccb23a446220188b0775efe2b1add
 +  process.exit(1);
  }
 diff --git a/skills/poteto-mode/scripts/watch-pr/cli.test.ts b/skills/poteto-mode/scripts/watch-pr/cli.test.ts
-index 0656b413e6c180858ca42981105944c45caf9dca..ee11b3be1b925c71f23d5baa61121df75f415764 100644
+index 0656b413e6c180858ca42981105944c45caf9dca..7f33843d104256f6ba4cdf6775c45b1ae91840fe 100644
 --- a/skills/poteto-mode/scripts/watch-pr/cli.test.ts
 +++ b/skills/poteto-mode/scripts/watch-pr/cli.test.ts
 @@ -1,6 +1,16 @@
@@ -68912,7 +68912,7 @@ index 0656b413e6c180858ca42981105944c45caf9dca..ee11b3be1b925c71f23d5baa61121df7
    it("shows help without touching the reader", async () => {
      const reader = fakeReader();
      const harness = testRuntime(reader);
-@@ -222,3 +265,162 @@ describe("main", () => {
+@@ -222,3 +265,198 @@ describe("main", () => {
      expect(reader.calls).toEqual([]);
    });
  });
@@ -69074,6 +69074,42 @@ index 0656b413e6c180858ca42981105944c45caf9dca..ee11b3be1b925c71f23d5baa61121df7
 +      rmSync(directory, { recursive: true, force: true });
 +    }
 +  });
++
++  it("exits at the deadline when a gh wrapper's helper still holds its pipes", () => {
++    const directory = mkdtempSync(join(tmpdir(), "watch-pr-deadline-"));
++    const helperPid = join(directory, "helper.pid");
++    try {
++      writeFileSync(
++        join(directory, "gh"),
++        `#!/bin/sh\nsleep 8 &\nprintf '%s\\n' "$!" > "$HELPER_PID_FILE"\nwait\n`,
++        { mode: 0o755 }
++      );
++      const started = performance.now();
++      const child = spawnSync(
++        join(import.meta.dir, "watch-pr"),
++        ["--owner", "o", "--repo", "r", "--pr", "2", "--timeout", "0.3"],
++        {
++          encoding: "utf8",
++          timeout: 10_000,
++          env: { ...process.env, PATH: `${directory}:${process.env.PATH}`, HELPER_PID_FILE: helperPid },
++        }
++      );
++      const elapsed = (performance.now() - started) / 1_000;
++      expect(child.error).toBeUndefined();
++      expect(child.status).toBe(5);
++      expect(readFileSync(helperPid, "utf8")).toMatch(/^\d+\n$/);
++      expect(elapsed).toBeLessThan(3);
++      expect(lines(child.stdout.trim().split("\n"))).toEqual([
++        expect.objectContaining({ kind: "TIMEOUT", reason: { kind: "no-status" } }),
++      ]);
++    } finally {
++      try {
++        const pid = Number(readFileSync(helperPid, "utf8"));
++        if (Number.isSafeInteger(pid) && pid > 1) process.kill(pid, "SIGKILL");
++      } catch {}
++      rmSync(directory, { recursive: true, force: true });
++    }
++  }, 15_000);
 +});
 diff --git a/skills/poteto-mode/scripts/watch-pr/cli.ts b/skills/poteto-mode/scripts/watch-pr/cli.ts
 index ec8a2f27c5ac24866b699e6395e7d1f32e595068..db1be99d7e6a487eb481ea559516b16cbf7b4fbe 100644
@@ -69243,10 +69279,10 @@ index 0000000000000000000000000000000000000000..9a9b88eede38ec935594cc27e3278196
 +const { main } = await import("./cli.ts");
 +process.exitCode = await main(process.argv.slice(2));
 diff --git a/skills/poteto-mode/scripts/watch-pr/github.test.ts b/skills/poteto-mode/scripts/watch-pr/github.test.ts
-index 4e58938389bb8ac6f3728aea65c56e30ed047a5e..5a8d00d8e1befec93d9026a38edbb9505da0981f 100644
+index 4e58938389bb8ac6f3728aea65c56e30ed047a5e..a98a6d40c105c220fffcf0a6f7ad6a38e09e5b42 100644
 --- a/skills/poteto-mode/scripts/watch-pr/github.test.ts
 +++ b/skills/poteto-mode/scripts/watch-pr/github.test.ts
-@@ -440,6 +440,21 @@ describe("context and stack discovery", () => {
+@@ -440,6 +440,48 @@ describe("context and stack discovery", () => {
      ]);
      expect(ordered.map((item) => Number(item.number))).toEqual([41, 42, 43]);
    });
@@ -69265,10 +69301,37 @@ index 4e58938389bb8ac6f3728aea65c56e30ed047a5e..5a8d00d8e1befec93d9026a38edbb950
 +        )
 +      ).toEqual([1, 2, 4, 3]);
 +  });
++  it("includes both shared-head parents of a dependent PR from every seed", () => {
++    const open = [
++      { number: parsePrNumber(1), headRefName: "parent", baseRefName: "main", isCrossRepository: false },
++      { number: parsePrNumber(2), headRefName: "child", baseRefName: "parent", isCrossRepository: false },
++      { number: parsePrNumber(3), headRefName: "parent", baseRefName: "release", isCrossRepository: false },
++      { number: parsePrNumber(9), headRefName: "other", baseRefName: "main", isCrossRepository: false },
++    ];
++    for (const seed of [1, 2, 3])
++      expect(
++        orderStack({ ...context, number: parsePrNumber(seed) }, open).map(
++          (item) => Number(item.number)
++        )
++      ).toEqual([1, 3, 2]);
++  });
++  it("returns the same order from every seed of a branch cycle", () => {
++    const open = [
++      { number: parsePrNumber(1), headRefName: "a", baseRefName: "b", isCrossRepository: false },
++      { number: parsePrNumber(2), headRefName: "b", baseRefName: "a", isCrossRepository: false },
++      { number: parsePrNumber(3), headRefName: "c", baseRefName: "b", isCrossRepository: false },
++    ];
++    for (const seed of [1, 2, 3])
++      expect(
++        orderStack({ ...context, number: parsePrNumber(seed) }, open).map(
++          (item) => Number(item.number)
++        )
++      ).toEqual([1, 2, 3]);
++  });
    it("does not use a fork's same-named head as a stack parent", () => {
      const ordered = orderStack(context, [
        { number: parsePrNumber(41), headRefName: "base-feature", baseRefName: "main", isCrossRepository: true },
-@@ -496,3 +511,56 @@ printf '%s\\n' '[{"number":42,"headRefName":"feature","baseRefName":"main","isCr
+@@ -496,3 +538,56 @@ printf '%s\\n' '[{"number":42,"headRefName":"feature","baseRefName":"main","isCr
    });
 
  });
@@ -69326,10 +69389,10 @@ index 4e58938389bb8ac6f3728aea65c56e30ed047a5e..5a8d00d8e1befec93d9026a38edbb950
 +  });
 +});
 diff --git a/skills/poteto-mode/scripts/watch-pr/github.ts b/skills/poteto-mode/scripts/watch-pr/github.ts
-index 123a33b19f807cff4c641fff3d44f9a02ba449e0..d8a57aff619cf4f926141469fe44f6723aed931b 100644
+index 123a33b19f807cff4c641fff3d44f9a02ba449e0..433cdbf8d18b5945cc7eefc537a35bc23be4f313 100644
 --- a/skills/poteto-mode/scripts/watch-pr/github.ts
 +++ b/skills/poteto-mode/scripts/watch-pr/github.ts
-@@ -29,11 +29,21 @@ export class ChecksUnavailable extends WatcherQueryError {
+@@ -29,11 +29,24 @@ export class ChecksUnavailable extends WatcherQueryError {
  }
  const firstLine = (value: string): string =>
    value.trim().split(/\r?\n/, 1)[0]?.slice(0, 240) ?? "";
@@ -69345,6 +69408,9 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..d8a57aff619cf4f926141469fe44f672
      });
 +    const abort = (): void => {
 +      child.kill("SIGKILL");
++      // A wrapper's descendants can keep these pipes open after it exits.
++      child.stdout.destroy();
++      child.stderr.destroy();
 +      reject(signal?.reason);
 +    };
 +    signal?.addEventListener("abort", abort, { once: true });
@@ -69352,7 +69418,7 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..d8a57aff619cf4f926141469fe44f672
      let stdout = "";
      let stderr = "";
      child.stdout.setEncoding("utf8");
-@@ -44,7 +54,20 @@ function run(argv: readonly [string, ...string[]]): Promise<CommandResult> {
+@@ -44,7 +57,20 @@ function run(argv: readonly [string, ...string[]]): Promise<CommandResult> {
      child.stderr.on("data", (chunk: string) => {
        stderr += chunk;
      });
@@ -69374,7 +69440,7 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..d8a57aff619cf4f926141469fe44f672
      child.on("close", (code) => resolve({ code: code ?? -1, stdout, stderr }));
    });
  }
-@@ -59,16 +82,25 @@ function parseJson(text: string, label: string): unknown {
+@@ -59,16 +85,25 @@ function parseJson(text: string, label: string): unknown {
      });
    }
  }
@@ -69406,7 +69472,7 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..d8a57aff619cf4f926141469fe44f672
    return parseJson(result.stdout, argv.join(" "));
  }
  function raw(value: unknown): string {
-@@ -456,15 +488,25 @@ function graphqlArgs(
+@@ -456,15 +491,25 @@ function graphqlArgs(
  }
 
  export class GhGitHubReader implements T.GitHubReader {
@@ -69434,7 +69500,7 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..d8a57aff619cf4f926141469fe44f672
      const parsed = parsePrUrl(string(object.url, "current PR.url"));
      return {
        ...parsed,
-@@ -473,7 +515,7 @@ export class GhGitHubReader implements T.GitHubReader {
+@@ -473,7 +518,7 @@ export class GhGitHubReader implements T.GitHubReader {
    }
    async pullRequest(context: T.PrContext): Promise<T.PullRequestFacts> {
      return parsePullRequest(
@@ -69443,7 +69509,7 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..d8a57aff619cf4f926141469fe44f672
          "gh",
          "pr",
          "view",
-@@ -489,7 +531,7 @@ export class GhGitHubReader implements T.GitHubReader {
+@@ -489,7 +534,7 @@ export class GhGitHubReader implements T.GitHubReader {
    async openPullRequests(
      repository: T.Repository
    ): Promise<readonly T.OpenPullRequest[]> {
@@ -69452,7 +69518,7 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..d8a57aff619cf4f926141469fe44f672
        "gh",
        "pr",
        "list",
-@@ -521,7 +563,7 @@ export class GhGitHubReader implements T.GitHubReader {
+@@ -521,7 +566,7 @@ export class GhGitHubReader implements T.GitHubReader {
      });
    }
    async checksFastPath(context: T.PrContext): Promise<T.ChecksFastPath> {
@@ -69461,7 +69527,7 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..d8a57aff619cf4f926141469fe44f672
        "gh",
        "pr",
        "checks",
-@@ -548,7 +590,7 @@ export class GhGitHubReader implements T.GitHubReader {
+@@ -548,7 +593,7 @@ export class GhGitHubReader implements T.GitHubReader {
    ): Promise<T.RollupPage> {
      const argv = graphqlArgs(PR_CHECK_ROLLUP_QUERY, context);
      if (after !== null) argv.push("-f", `after=${after}`);
@@ -69470,7 +69536,7 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..d8a57aff619cf4f926141469fe44f672
      const commits = list(
        at(value, ["data", "repository", "pullRequest", "commits", "nodes"]),
        "commits.nodes"
-@@ -582,12 +624,12 @@ export class GhGitHubReader implements T.GitHubReader {
+@@ -582,12 +627,12 @@ export class GhGitHubReader implements T.GitHubReader {
    ): Promise<T.ReviewThreadPage> {
      const argv = graphqlArgs(REVIEW_THREADS_QUERY, context);
      if (after !== null) argv.push("-f", `after=${after}`);
@@ -69485,10 +69551,26 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..d8a57aff619cf4f926141469fe44f672
      const commits = list(
        at(value, ["data", "repository", "pullRequest", "commits", "nodes"]),
        "commits.nodes"
-@@ -686,36 +728,32 @@ export function orderStack(
-     values.sort((a, b) => a.number - b.number);
-   const start = byNumber.get(context.number);
-   if (start === undefined) return [context];
+@@ -673,49 +718,45 @@ export function orderStack(
+   context: T.PrContext,
+   open: readonly T.OpenPullRequest[]
+ ): T.NonEmpty<T.PrContext> {
+-  const byNumber = new Map(open.map((pr) => [pr.number, pr]));
++  const sorted = [...open].sort((a, b) => a.number - b.number);
++  const start = sorted.find((pr) => pr.number === context.number);
++  if (start === undefined) return [context];
+   // A base ref belongs to this repository. A fork head with the same name
+   // cannot be its parent, even when that name is the default branch.
+-  const byHead = new Map(
+-    open.filter((pr) => !pr.isCrossRepository).map((pr) => [pr.headRefName, pr])
+-  );
+-  const children = new Map<string, T.OpenPullRequest[]>();
+-  for (const pr of open)
+-    children.set(pr.baseRefName, [...(children.get(pr.baseRefName) ?? []), pr]);
+-  for (const values of children.values())
+-    values.sort((a, b) => a.number - b.number);
+-  const start = byNumber.get(context.number);
+-  if (start === undefined) return [context];
 -  const down: T.OpenPullRequest[] = [];
 -  let current = start;
 -  while (byHead.has(current.baseRefName)) {
@@ -69496,35 +69578,51 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..d8a57aff619cf4f926141469fe44f672
 -    if (parent === undefined) break;
 -    down.push(parent);
 -    current = parent;
-+  let root = start;
-+  const below = new Set<T.PrNumber>([root.number]);
-+  for (
-+    let parent = byHead.get(root.baseRefName);
-+    parent !== undefined && !below.has(parent.number);
-+    parent = byHead.get(root.baseRefName)
-+  ) {
-+    below.add(parent.number);
-+    root = parent;
-   }
+-  }
 -  const seen = new Set<T.PrNumber>([
 -    ...down.map((pr) => pr.number),
 -    start.number,
 -  ]);
 -  const up: T.OpenPullRequest[] = [];
-+  const seen = new Set<T.PrNumber>([root.number]);
-+  const ordered: T.OpenPullRequest[] = [root];
-   const visit = (parent: T.OpenPullRequest): void => {
-     if (parent.isCrossRepository) return;
-     for (const child of children.get(parent.headRefName) ?? []) {
-       if (seen.has(child.number)) continue;
-       seen.add(child.number);
+-  const visit = (parent: T.OpenPullRequest): void => {
+-    if (parent.isCrossRepository) return;
+-    for (const child of children.get(parent.headRefName) ?? []) {
+-      if (seen.has(child.number)) continue;
+-      seen.add(child.number);
 -      up.push(child);
-+      ordered.push(child);
-       visit(child);
-     }
+-      visit(child);
+-    }
++  const parentsOf = (pr: T.OpenPullRequest) =>
++    sorted.filter(
++      (parent) =>
++        parent !== pr &&
++        !parent.isCrossRepository &&
++        parent.headRefName === pr.baseRefName
++    );
++  const childrenOf = (pr: T.OpenPullRequest) =>
++    pr.isCrossRepository
++      ? []
++      : sorted.filter(
++          (child) => child !== pr && child.baseRefName === pr.headRefName
++        );
++  const component = new Set([start]);
++  for (const pr of component)
++    for (const next of [...parentsOf(pr), ...childrenOf(pr)]) component.add(next);
++  const members = sorted.filter((pr) => component.has(pr));
++  const ordered: T.OpenPullRequest[] = [];
++  const placed = new Set<T.OpenPullRequest>();
++  const place = (pr: T.OpenPullRequest): void => {
++    placed.add(pr);
++    ordered.push(pr);
++    for (const child of childrenOf(pr))
++      if (!placed.has(child) && parentsOf(child).every((p) => placed.has(p)))
++        place(child);
    };
 -  visit(start);
-+  visit(root);
++  for (const pr of members)
++    if (!placed.has(pr) && parentsOf(pr).length === 0) place(pr);
++  // Cycles can leave PRs without a root.
++  for (const pr of members) if (!placed.has(pr)) place(pr);
    return (
 -    nonEmpty(
 -      [...down.reverse(), start, ...up].map((pr) => ({
@@ -70178,7 +70276,7 @@ index 7d3aeb8c219bf20aea4cbc321892fca9cbd582f1..dedf4ada2c74edced646c4f85112735f
  echo "statechart needs Node 22.18 to 22.x, Node 23.6 or later, Bun 1.1.5 or later, or Deno 2.0 or later." >&2
  exit 127
 diff --git a/skills/statechart/scripts/statechart.ts b/skills/statechart/scripts/statechart.ts
-index 7ca45e769b782fb0022feca4935d59d0a9768826..ab935c8739b67ce10c9d084ea39e94d28e503754 100644
+index 7ca45e769b782fb0022feca4935d59d0a9768826..0c91dde8cb0ec9cfa0719614a4db42796345a27d 100644
 --- a/skills/statechart/scripts/statechart.ts
 +++ b/skills/statechart/scripts/statechart.ts
 @@ -64,9 +64,14 @@ try {
@@ -70207,6 +70305,15 @@ index 7ca45e769b782fb0022feca4935d59d0a9768826..ab935c8739b67ce10c9d084ea39e94d2
    if (command.mode === "tla" && !fs.existsSync(command.configFile))
      throw new Error(`Cannot find the TLC config ${command.configFile}. Pass --config FILE.`);
    if (
+@@ -109,7 +118,7 @@ try {
+     !fs.existsSync(command.leanFile)
+   )
+     throw new Error(`Cannot find Lean file ${command.leanFile}.`);
+-  if (command.mode === "lean" && command.viewFile && !fs.existsSync(command.viewFile))
++  if (command.viewFile && !fs.existsSync(command.viewFile))
+     throw new Error(`Cannot find the view file ${command.viewFile}.`);
+
+   const { out } = command;
 @@ -154,6 +163,9 @@ try {
            "--allow-write",
            "--allow-run",
@@ -70239,10 +70346,26 @@ index 0000000000000000000000000000000000000000..e20aab46d7b4028bdf22948e01decac9
 +  },
 +});
 diff --git a/skills/statechart/scripts/test/cli.test.ts b/skills/statechart/scripts/test/cli.test.ts
-index ee80722d6fdbb1e3c091c0c9f6f981636f61a264..0ae11647f6896b6a9739296c297e109864e74e75 100644
+index ee80722d6fdbb1e3c091c0c9f6f981636f61a264..2a4db6162e33e66376144e229aa4031cc0841346 100644
 --- a/skills/statechart/scripts/test/cli.test.ts
 +++ b/skills/statechart/scripts/test/cli.test.ts
-@@ -1122,6 +1122,31 @@ for (const [what, args, words] of [
+@@ -838,6 +838,15 @@ for (const [what, body, words] of [
+   });
+ }
+
++test("a missing view file is reported without loader details", () => {
++  const dir = path.join(corpus, "Login");
++  const view = path.join(dir, "missing-view.mjs");
++  const r = run(dir, { view, args: ["--view", view] });
++  assert.equal(r.status, 2);
++  assert.equal(r.stderr, `Cannot find the view file ${view}.\n`);
++  assert.equal(fs.existsSync(r.out), false);
++});
++
+ test("a view module that throws null stops the command with exit 2 and no stack trace", () => {
+   const r = run(path.join(corpus, "Login"), { view: writeView("throw null;\n") });
+   assert.equal(r.status, 2);
+@@ -1122,6 +1131,31 @@ for (const [what, args, words] of [
    });
  }
 
