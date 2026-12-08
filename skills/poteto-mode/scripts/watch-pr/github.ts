@@ -91,7 +91,7 @@ async function runJson(
 ): Promise<unknown> {
   const result = await run(argv, signal);
   if (result.code !== 0) {
-    if (/Could not resolve to a (PullRequest|Repository)\b/.test(result.stderr))
+    if (/Could not resolve to a (PullRequest|Repository)\b|no pull requests found for branch/.test(result.stderr))
       throw new WatcherQueryError({
         kind: "not-found",
         retryable: false,
