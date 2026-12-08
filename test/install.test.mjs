@@ -1163,9 +1163,10 @@ test("the comment reviewer denies secret reads without prompting and keeps ordin
     await writeFile(file, content);
   }
   await symlink(path.join(home, ".ssh"), path.join(project, "sshlink"));
+  await symlink(path.join(project, ".env"), path.join(project, "env-link"));
   const reviewer = "pstack/comment-sicko";
   const denied = [
-    ...[".env", ".envrc.local", ".env.production", "app/.env", "app/.env.production", "app/.envrc", ".ssh/id_rsa", "sshlink/id_rsa"]
+    ...[".env", ".envrc.local", ".env.production", "app/.env", "app/.env.production", "app/.envrc", ".ssh/id_rsa", "sshlink/id_rsa", "env-link"]
       .map((file) => ["read", { path: path.join(project, file) }]),
     ...[".ssh/id_rsa", ".aws/credentials", ".config/gh/hosts.yml", ".netrc", ".data/opencode/auth.json", ".local/share/opencode/auth.json"]
       .map((file) => ["read", { path: path.join(home, file) }]),
@@ -1251,6 +1252,7 @@ test("a user rule that allows everything does not lift the bundled agents' denie
     await writeFile(file(".env"), "USER_ALLOW_ENV_SECRET\n");
     await writeFile(file(".env.example"), "USER_ALLOW_EXAMPLE_PUBLIC\n");
     await writeFile(file("notes.txt"), "USER_ALLOW_NOTES_PUBLIC\n");
+    await symlink(file(".env"), file("env-link"));
     const reviewer = "pstack/comment-sicko";
     const outcome = (agent, name, input) => toolOutcome(agent, name, input, alt.api);
     const assertDenied = (result, label) =>
@@ -1260,6 +1262,8 @@ test("a user rule that allows everything does not lift the bundled agents' denie
       const secret = await outcome(agent, "read", { path: file(".env") });
       assertDenied(secret, `${agent} read .env`);
       assert.ok(!secret.result.includes("USER_ALLOW_ENV_SECRET"), secret.result);
+      const linked = await outcome(agent, "read", { path: file("env-link") });
+      assert.ok(!(linked.result ?? "").includes("USER_ALLOW_ENV_SECRET"), `${agent} read env-link: ${JSON.stringify(linked)}`);
       for (const [name, marker] of [[".env.example", "USER_ALLOW_EXAMPLE_PUBLIC"], ["notes.txt", "USER_ALLOW_NOTES_PUBLIC"]]) {
         const read = await outcome(agent, "read", { path: file(name) });
         assert.ok(read.result?.includes(marker), `${agent} read ${name}: ${JSON.stringify(read)}`);
@@ -1274,7 +1278,7 @@ test("a user rule that allows everything does not lift the bundled agents' denie
     assert.equal(await readFile(file("notes.txt"), "utf8"), "USER_ALLOW_NOTES_PUBLIC\n");
 
     const question = { questions: [{ question: "Continue?", header: "Continue", options: [{ label: "Yes", description: "Go on" }] }] };
-    assertDenied(await outcome(AGENT, "question", question), "worker question");
+    for (const agent of [reviewer, AGENT]) assertDenied(await outcome(agent, "question", question), `${agent} question`);
   } finally {
     await alt.close();
   }
