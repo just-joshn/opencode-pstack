@@ -68764,14 +68764,14 @@ index fcde2b226265e3597b9ca8681864aa7e0868e464..031e7c94e930885344c0a038ff499907
  3. Diff done vs pending. Compare what shipped against what was planned, name the resume point, do not re-run the prior repro or redo completed work. A "let me verify from scratch" pass means you're treating the trail as untrustworthy when it's authoritative.
  4. Route the remaining work to the matching playbook and pick the verdict: continue the execution, ship a finished recommendation, ratify or override a prior conclusion, or postmortem a failed run. The pickup playbook ends here. The routed playbook owns the rest.
 diff --git a/skills/poteto-mode/playbooks/worktree-cleanup.md b/skills/poteto-mode/playbooks/worktree-cleanup.md
-index 5ea9079b61ffc258aa713eb571eda7c2932bd81c..1e3c43017ef15725a9773812184ef018e785ab30 100644
+index 5ea9079b61ffc258aa713eb571eda7c2932bd81c..01ca6784a19aadba5ba725148b82d8e184a2014d 100644
 --- a/skills/poteto-mode/playbooks/worktree-cleanup.md
 +++ b/skills/poteto-mode/playbooks/worktree-cleanup.md
 @@ -1,6 +1,6 @@
  ### Worktree and simulator cleanup
 
 -1. Snapshot and audit. Record `df -h /`, then run `scripts/worktree-audit.sh [-b <pr-base-ref>] [repo-path]` (principle-build-the-lever). Without `-b` it checks `MERGED` against `origin/HEAD`, so pass `-b origin/<branch>` when PRs target another branch. It reads paths from `git worktree list`, never hand-typed, since a hand-typed `myrepo-worktrees/x` misses one that lives at `.cursor/worktrees/myrepo/x` (principle-encode-lessons-in-structure). It classifies each worktree by size, age, merge state, uncommitted work, PR state, and the newest chat that touched it, then suggests a bucket. The transcript scan is slow, so background it.
-+1. Snapshot and audit. Record `df -h /`, then run `scripts/worktree-audit.sh [-b <pr-base-ref>] [repo-path]` (principle-build-the-lever). Without `-b` it checks `MERGED` against `origin/HEAD`, so pass `-b origin/<branch>` when PRs target another branch. It reads paths from `git worktree list`, never hand-typed, since a hand-typed `myrepo-worktrees/x` misses one that lives at `.cursor/worktrees/myrepo/x` (principle-encode-lessons-in-structure). It classifies each worktree by size, age, merge state, uncommitted work, PR state, and the newest chat that touched it, then suggests a bucket. When `gh` or `jq` is missing or `gh` is signed out, it warns on stderr, prints `?` in the PR column, and buckets nothing `safe`. The chat signal also reads OpenCode sessions, delegated child sessions included, through `opencode api get "/api/session?limit=1000"` when `opencode` is on PATH, and `verify-recent-chat` also covers a worktree whose git metadata changed in the last 4 days. The transcript scan is slow, so background it.
++1. Snapshot and audit. Record `df -h /`, then run `scripts/worktree-audit.sh [-b <pr-base-ref>] [repo-path]` (principle-build-the-lever). Without `-b` it checks `MERGED` against `origin/HEAD`, so pass `-b origin/<branch>` when PRs target another branch. It reads paths from `git worktree list`, never hand-typed, since a hand-typed `myrepo-worktrees/x` misses one that lives at `.cursor/worktrees/myrepo/x` (principle-encode-lessons-in-structure). It classifies each worktree by size, age, merge state, uncommitted work, PR state, and the newest chat that touched it, then suggests a bucket. When `gh` or `jq` is missing or `gh` is signed out, it warns on stderr, prints `?` in the PR column, and buckets nothing `safe`. `safe` needs `MERGED=YES` (HEAD is in the base) or a merged PR whose head matches the worktree's HEAD. A closed PR alone does not qualify. `#N/merged:head-moved` means the heads differ. `#N/merged:head-unknown` means the PR CLI gave no head. The chat lookup includes delegated OpenCode sessions through `opencode api get "/api/session?limit=1000"`. If `opencode` is missing or any page fails, the audit warns on stderr, uses `?` in `LAST_CHAT` where no other chat was found, and buckets nothing `safe`. `verify-recent-chat` also covers a worktree whose git metadata changed in the last 4 days. The transcript scan is slow, so background it.
  2. The bucket is advice, not permission. The pinned and active chats are the real artifact (principle-prove-it-works). Get that set from the user or sidebar and cross-check every candidate. The lever has marked `safe` a worktree the user had pinned, so the pinned set wins.
  3. Verify usage before deleting. For every `verify-recent-chat` row, or anything you doubt, fan subagents out to read the transcripts and report whether the chat is pinned or ongoing and which worktrees it touches (principle-guard-the-context-window, transcripts are bulk). A pinned chat spawns arena and repro trees into sibling worktrees via background subagents, and those are in use even when their names never hit the sidebar. Pick each subagent's reasoning level for the job, per the Subagents section.
  4. Pause on irreversible loss. `wip:N` is N tracked uncommitted edits. Show the diff and get a decision first, since removing a clean worktree is recoverable from its branch but uncommitted work is gone. `scratch:N` is untracked throwaway, safe to drop, but name the files. Per Autonomy, clean and merged and not-in-use proceeds. `wip` and in-use pause.
@@ -68850,6 +68850,423 @@ index d9c63e2007449a80000abe75ecaf7f2a0bd5826b..ab1ccb23a446220188b0775efe2b1add
 -  process.exit(restarted.exitCode ?? 1);
 +  process.exit(1);
  }
+diff --git a/skills/poteto-mode/scripts/watch-pr/cli.test.ts b/skills/poteto-mode/scripts/watch-pr/cli.test.ts
+index 0656b413e6c180858ca42981105944c45caf9dca..7f33843d104256f6ba4cdf6775c45b1ae91840fe 100644
+--- a/skills/poteto-mode/scripts/watch-pr/cli.test.ts
++++ b/skills/poteto-mode/scripts/watch-pr/cli.test.ts
+@@ -1,6 +1,16 @@
+ import { describe, expect, it } from "bun:test";
++import { spawnSync } from "node:child_process";
++import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
+ import { type CliRuntime, main, parseArgs } from "./cli.ts";
+-import { fakeReader, passingCheck } from "./fakes.test-helper.ts";
++import {
++  failedCheck,
++  fakeReader,
++  passingCheck,
++  pendingCheck,
++} from "./fakes.test-helper.ts";
++import { WatcherQueryError } from "./github.ts";
+ import { renderJson, renderPretty } from "./render.ts";
+ import type { GitHubReader, WatcherVerdict } from "./types.ts";
+ import { parsePrNumber } from "./types.ts";
+@@ -214,6 +224,39 @@ describe("main", () => {
+     });
+   });
+
++  it("watches the whole connected stack when seeded from a tip", async () => {
++    const reader = fakeReader({
++      openPullRequests: [
++        { number: parsePrNumber(1), headRefName: "parent", baseRefName: "main", isCrossRepository: false },
++        { number: parsePrNumber(2), headRefName: "a", baseRefName: "parent", isCrossRepository: false },
++        { number: parsePrNumber(3), headRefName: "b", baseRefName: "parent", isCrossRepository: false },
++      ],
++    });
++    const failing = fakeReader({
++      fastPath: { kind: "checks", checks: [failedCheck()] },
++    });
++    const harness = testRuntime({
++      ...reader,
++      checksFastPath: (pr) =>
++        Number(pr.number) === 3
++          ? failing.checksFastPath(pr)
++          : reader.checksFastPath(pr),
++    });
++    const code = await main(
++      ["--owner", "owner", "--repo", "repo", "--stack", "--pr", "2"],
++      harness.runtime
++    );
++    expect(code).toBe(4);
++    const verdicts = harness.stdout.map((line) => JSON.parse(line));
++    expect(
++      verdicts[0].rows.map((row: { context: { number: number } }) => row.context.number)
++    ).toEqual([1, 2, 3]);
++    expect(verdicts.at(-1)).toMatchObject({
++      kind: "BLOCKER",
++      blocker: { kind: "failing-checks", pr: { number: 3 } },
++    });
++  });
++
+   it("shows help without touching the reader", async () => {
+     const reader = fakeReader();
+     const harness = testRuntime(reader);
+@@ -222,3 +265,198 @@ describe("main", () => {
+     expect(reader.calls).toEqual([]);
+   });
+ });
++
++describe("--timeout end-to-end deadline", () => {
++  const never = <V>(): Promise<V> => new Promise<V>(() => {});
++  const lines = (stdout: readonly string[]) =>
++    stdout.map((line) => JSON.parse(line));
++
++  it("times out while stack discovery is in flight", async () => {
++    const harness = testRuntime({ ...fakeReader(), openPullRequests: never });
++    const code = await main(
++      ["--owner", "o", "--repo", "r", "--stack", "--pr", "1", "--timeout", "0.05"],
++      harness.runtime
++    );
++    expect(code).toBe(5);
++    expect(lines(harness.stdout)).toEqual([
++      expect.objectContaining({
++        kind: "TIMEOUT",
++        mode: "stack",
++        exitCode: 5,
++        reason: { kind: "no-status" },
++      }),
++    ]);
++  });
++
++  it("times out while a status read is in flight", async () => {
++    const harness = testRuntime({ ...fakeReader(), pullRequest: never });
++    const code = await main(
++      ["--owner", "o", "--repo", "r", "--pr", "1", "--status-only", "--timeout", "0.05"],
++      harness.runtime
++    );
++    expect(code).toBe(5);
++    expect(lines(harness.stdout)).toEqual([
++      expect.objectContaining({ kind: "TIMEOUT", reason: { kind: "no-status" } }),
++    ]);
++  });
++
++  it("keeps the pending reason when the deadline cuts a re-poll short", async () => {
++    const pending = fakeReader({
++      fastPath: { kind: "checks", checks: [pendingCheck()] },
++    });
++    let reads = 0;
++    const harness = testRuntime({
++      ...pending,
++      pullRequest: (pr) => (++reads === 1 ? pending.pullRequest(pr) : never()),
++    });
++    const runtime = {
++      ...harness.runtime,
++      clock: { ...harness.runtime.clock, sleep: async () => {} },
++    };
++    const code = await main(
++      ["--owner", "o", "--repo", "r", "--pr", "1", "--interval", "1", "--timeout", "0.05"],
++      runtime
++    );
++    expect(code).toBe(5);
++    const verdicts = lines(harness.stdout);
++    expect(verdicts.map((verdict) => verdict.kind)).toEqual(["WAITING", "TIMEOUT"]);
++    expect(verdicts[1].reason).toMatchObject({
++      kind: "pending-checks",
++      pending: [{ name: "ci" }],
++    });
++  });
++
++  it("reports a READY observed after the deadline as TIMEOUT", async () => {
++    let now = 0;
++    const reader = fakeReader();
++    const harness = testRuntime({
++      ...reader,
++      async pullRequest(pr) {
++        now = 10;
++        return reader.pullRequest(pr);
++      },
++    });
++    const runtime = {
++      ...harness.runtime,
++      clock: { ...harness.runtime.clock, now: () => now },
++    };
++    const code = await main(
++      ["--owner", "o", "--repo", "r", "--pr", "1", "--timeout", "5"],
++      runtime
++    );
++    expect(code).toBe(5);
++    expect(lines(harness.stdout)).toEqual([
++      expect.objectContaining({ kind: "TIMEOUT", reason: { kind: "no-status" } }),
++    ]);
++  });
++
++  it("keeps a prompt auth failure as a query blocker", async () => {
++    const harness = testRuntime({
++      ...fakeReader(),
++      async pullRequest() {
++        throw new WatcherQueryError({
++          kind: "command-exit",
++          retryable: false,
++          code: 4,
++          detail: "gh is not authenticated; run `gh auth login`",
++        });
++      },
++    });
++    const code = await main(
++      ["--owner", "o", "--repo", "r", "--pr", "1", "--timeout", "5"],
++      harness.runtime
++    );
++    expect(code).toBe(7);
++    expect(lines(harness.stdout)).toEqual([
++      expect.objectContaining({
++        kind: "BLOCKER",
++        blocker: expect.objectContaining({ kind: "status-query" }),
++      }),
++    ]);
++  });
++
++  it("does not immediately expire a timeout longer than a single timer", async () => {
++    const reader = fakeReader();
++    const harness = testRuntime({
++      ...reader,
++      async pullRequest(pr) {
++        await Bun.sleep(10);
++        return reader.pullRequest(pr);
++      },
++    });
++    const code = await main(
++      ["--owner", "o", "--repo", "r", "--pr", "1", "--timeout", "3000000"],
++      harness.runtime
++    );
++    expect(code).toBe(0);
++    expect(lines(harness.stdout)).toEqual([expect.objectContaining({ kind: "READY" })]);
++  });
++
++  it("aborts a slow gh subprocess and exits at the deadline", () => {
++    const directory = mkdtempSync(join(tmpdir(), "watch-pr-deadline-"));
++    try {
++      const calls = join(directory, "calls");
++      writeFileSync(
++        join(directory, "gh"),
++        `#!/bin/sh\ntrap '' TERM\necho "$*" >> "${calls}"\nexec sleep 30\n`,
++        { mode: 0o755 }
++      );
++      const started = performance.now();
++      const child = spawnSync(
++        join(import.meta.dir, "watch-pr"),
++        ["--owner", "o", "--repo", "r", "--pr", "2", "--timeout", "0.3"],
++        {
++          encoding: "utf8",
++          timeout: 10_000,
++          env: { ...process.env, PATH: `${directory}:${process.env.PATH}` },
++        }
++      );
++      const elapsed = (performance.now() - started) / 1_000;
++      expect(child.error).toBeUndefined();
++      expect(child.status).toBe(5);
++      expect(elapsed).toBeLessThan(3);
++      expect(readFileSync(calls, "utf8")).toContain("pr view 2");
++      expect(lines(child.stdout.trim().split("\n"))).toEqual([
++        expect.objectContaining({ kind: "TIMEOUT", reason: { kind: "no-status" } }),
++      ]);
++    } finally {
++      rmSync(directory, { recursive: true, force: true });
++    }
++  });
++
++  it("exits at the deadline when a gh wrapper's helper still holds its pipes", () => {
++    const directory = mkdtempSync(join(tmpdir(), "watch-pr-deadline-"));
++    const helperPid = join(directory, "helper.pid");
++    try {
++      writeFileSync(
++        join(directory, "gh"),
++        `#!/bin/sh\nsleep 8 &\nprintf '%s\\n' "$!" > "$HELPER_PID_FILE"\nwait\n`,
++        { mode: 0o755 }
++      );
++      const started = performance.now();
++      const child = spawnSync(
++        join(import.meta.dir, "watch-pr"),
++        ["--owner", "o", "--repo", "r", "--pr", "2", "--timeout", "0.3"],
++        {
++          encoding: "utf8",
++          timeout: 10_000,
++          env: { ...process.env, PATH: `${directory}:${process.env.PATH}`, HELPER_PID_FILE: helperPid },
++        }
++      );
++      const elapsed = (performance.now() - started) / 1_000;
++      expect(child.error).toBeUndefined();
++      expect(child.status).toBe(5);
++      expect(readFileSync(helperPid, "utf8")).toMatch(/^\d+\n$/);
++      expect(elapsed).toBeLessThan(3);
++      expect(lines(child.stdout.trim().split("\n"))).toEqual([
++        expect.objectContaining({ kind: "TIMEOUT", reason: { kind: "no-status" } }),
++      ]);
++    } finally {
++      try {
++        const pid = Number(readFileSync(helperPid, "utf8"));
++        if (Number.isSafeInteger(pid) && pid > 1) process.kill(pid, "SIGKILL");
++      } catch {}
++      rmSync(directory, { recursive: true, force: true });
++    }
++  }, 15_000);
++});
+diff --git a/skills/poteto-mode/scripts/watch-pr/cli.ts b/skills/poteto-mode/scripts/watch-pr/cli.ts
+index ec8a2f27c5ac24866b699e6395e7d1f32e595068..db1be99d7e6a487eb481ea559516b16cbf7b4fbe 100644
+--- a/skills/poteto-mode/scripts/watch-pr/cli.ts
++++ b/skills/poteto-mode/scripts/watch-pr/cli.ts
+@@ -21,6 +21,9 @@ import {
+ import { renderJson, renderPretty } from "./render.ts";
+ import type * as T from "./types.ts";
+ import { nonEmpty, parsePrNumber } from "./types.ts";
++
++const MAX_TIMER_DELAY_MS = 2_147_483_647;
++
+ export interface CliOptions {
+   readonly owner: string | null;
+   readonly repo: string | null;
+@@ -155,10 +158,13 @@ export interface CliRuntime {
+   readonly clock: WatchClock;
+   readonly stdout: (value: string) => void;
+   readonly stderr: (value: string) => void;
++  readonly cancel?: () => void;
+ }
+ function realRuntime(): CliRuntime {
++  const controller = new AbortController();
+   return {
+-    reader: new GhGitHubReader(),
++    reader: new GhGitHubReader(controller.signal),
++    cancel: () => controller.abort(new Error("watch-pr deadline passed")),
+     clock: {
+       now: () => performance.now() / 1_000,
+       observedAt: () => new Date().toISOString(),
+@@ -182,8 +188,56 @@ export async function main(
+     return error.exitCode === 0 ? 0 : 64;
+   }
+   const render = options.pretty ? renderPretty : renderJson;
+-  const emit = (verdict: T.ProgressVerdict): void =>
++  const timeout = options.polling.timeout;
++  const startedAt = runtime.clock.now();
++  const progress = progressTracker(options.mode);
++  let done = false;
++  const emit = (verdict: T.ProgressVerdict): void => {
++    if (done) return;
++    progress.observe(verdict);
+     runtime.stdout(render(verdict));
++  };
++  let timer: ReturnType<typeof setTimeout> | undefined;
++  const deadline = new Promise<"deadline">((resolve) => {
++    if (timeout === 0) return;
++    const expiresAt = performance.now() + timeout * 1_000;
++    const schedule = (): void => {
++      const remaining = expiresAt - performance.now();
++      if (remaining <= 0) resolve("deadline");
++      else timer = setTimeout(schedule, Math.min(Math.ceil(remaining), MAX_TIMER_DELAY_MS));
++    };
++    schedule();
++  });
++  const work = watch(options, runtime, emit, startedAt);
++  const outcome = await Promise.race([work, deadline]).finally(() => {
++    done = true;
++    clearTimeout(timer);
++  });
++  if (outcome === "deadline") runtime.cancel?.();
++  const verdict: T.TerminalVerdict =
++    outcome === "deadline" ||
++    (timeout > 0 &&
++      outcome.kind !== "TIMEOUT" &&
++      runtime.clock.now() - startedAt >= timeout)
++      ? {
++          ...verdictFactory(runtime.clock, options.mode)({
++            kind: "TIMEOUT",
++            terminal: true,
++            exitCode: 5,
++            reason: progress.timeoutReason(),
++          }),
++          sequence: progress.lastSequence() + 1,
++        }
++      : outcome;
++  runtime.stdout(render(verdict));
++  return verdict.exitCode;
++}
++async function watch(
++  options: CliOptions,
++  runtime: CliRuntime,
++  emit: (verdict: T.ProgressVerdict) => void,
++  startedAt: number
++): Promise<T.TerminalVerdict> {
+   let contexts: T.NonEmpty<T.PrContext>;
+   try {
+     const seed = await resolveContext({
+@@ -199,25 +253,53 @@ export async function main(
+         : await discoverStack(runtime.reader, seed));
+   } catch (error) {
+     if (!(error instanceof WatcherQueryError)) throw error;
+-    const verdict = statusQueryVerdict(
++    return statusQueryVerdict(
+       verdictFactory(runtime.clock, options.mode),
+       1,
+       error.failure
+     );
+-    runtime.stdout(render(verdict));
+-    return verdict.exitCode;
+   }
+   const dependencies = { reader: runtime.reader, clock: runtime.clock, emit };
+-  const verdict =
+-    options.mode === "queued-stack" && !options.statusOnly
+-      ? await runQueued({ dependencies, contexts, options: options.polling })
+-      : await runSimple({
+-          dependencies,
+-          contexts,
+-          mode: options.mode,
+-          statusOnly: options.statusOnly,
+-          options: options.polling,
+-        });
+-  runtime.stdout(render(verdict));
+-  return verdict.exitCode;
++  return options.mode === "queued-stack" && !options.statusOnly
++    ? runQueued({ dependencies, contexts, options: options.polling, startedAt })
++    : runSimple({
++        dependencies,
++        contexts,
++        mode: options.mode,
++        statusOnly: options.statusOnly,
++        options: options.polling,
++        startedAt,
++      });
++}
++function progressTracker(mode: T.WatchMode) {
++  let sequence = 0;
++  let reason: T.TimeoutVerdict["reason"] = { kind: "no-status" };
++  let frontier: T.PrContext | null = null;
++  let unmerged: number | null = null;
++  return {
++    lastSequence: () => sequence,
++    timeoutReason: () => reason,
++    observe(verdict: T.ProgressVerdict): void {
++      sequence = verdict.sequence;
++      if (verdict.kind === "RETRY") {
++        reason = { kind: "status-unavailable", failure: verdict.failure };
++        return;
++      }
++      if (verdict.kind === "STATUS" && verdict.reason === "whole-stack-sweep")
++        unmerged = verdict.rows.filter((row) => row.kind !== "merged").length;
++      if (verdict.kind === "ADVANCE") {
++        frontier = verdict.frontier;
++        unmerged = verdict.remaining;
++      }
++      if (verdict.kind === "WAITING") {
++        frontier = verdict.frontier;
++        if (verdict.reason.kind === "merge-queue")
++          unmerged = verdict.reason.unmergedCount;
++        else if (mode !== "queued-stack")
++          reason = { kind: "pending-checks", pending: verdict.reason.pending };
++      }
++      if (mode === "queued-stack" && frontier !== null && unmerged !== null)
++        reason = { kind: "queued-stack", frontier, unmergedCount: unmerged };
++    },
++  };
+ }
 diff --git a/skills/poteto-mode/scripts/watch-pr/entry.ts b/skills/poteto-mode/scripts/watch-pr/entry.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..9a9b88eede38ec935594cc27e3278196d1c5fdd1
@@ -68862,10 +69279,59 @@ index 0000000000000000000000000000000000000000..9a9b88eede38ec935594cc27e3278196
 +const { main } = await import("./cli.ts");
 +process.exitCode = await main(process.argv.slice(2));
 diff --git a/skills/poteto-mode/scripts/watch-pr/github.test.ts b/skills/poteto-mode/scripts/watch-pr/github.test.ts
-index 4e58938389bb8ac6f3728aea65c56e30ed047a5e..d457070ea262649ffc7ccbb5113f899323cb301f 100644
+index 4e58938389bb8ac6f3728aea65c56e30ed047a5e..a98a6d40c105c220fffcf0a6f7ad6a38e09e5b42 100644
 --- a/skills/poteto-mode/scripts/watch-pr/github.test.ts
 +++ b/skills/poteto-mode/scripts/watch-pr/github.test.ts
-@@ -496,3 +496,56 @@ printf '%s\\n' '[{"number":42,"headRefName":"feature","baseRefName":"main","isCr
+@@ -440,6 +440,48 @@ describe("context and stack discovery", () => {
+     ]);
+     expect(ordered.map((item) => Number(item.number))).toEqual([41, 42, 43]);
+   });
++  it("returns the same connected stack from every seed", () => {
++    const open = [
++      { number: parsePrNumber(3), headRefName: "b", baseRefName: "parent", isCrossRepository: false },
++      { number: parsePrNumber(1), headRefName: "parent", baseRefName: "main", isCrossRepository: false },
++      { number: parsePrNumber(4), headRefName: "c", baseRefName: "a", isCrossRepository: false },
++      { number: parsePrNumber(2), headRefName: "a", baseRefName: "parent", isCrossRepository: false },
++      { number: parsePrNumber(9), headRefName: "other", baseRefName: "main", isCrossRepository: false },
++    ];
++    for (const seed of [1, 2, 3, 4])
++      expect(
++        orderStack({ ...context, number: parsePrNumber(seed) }, open).map(
++          (item) => Number(item.number)
++        )
++      ).toEqual([1, 2, 4, 3]);
++  });
++  it("includes both shared-head parents of a dependent PR from every seed", () => {
++    const open = [
++      { number: parsePrNumber(1), headRefName: "parent", baseRefName: "main", isCrossRepository: false },
++      { number: parsePrNumber(2), headRefName: "child", baseRefName: "parent", isCrossRepository: false },
++      { number: parsePrNumber(3), headRefName: "parent", baseRefName: "release", isCrossRepository: false },
++      { number: parsePrNumber(9), headRefName: "other", baseRefName: "main", isCrossRepository: false },
++    ];
++    for (const seed of [1, 2, 3])
++      expect(
++        orderStack({ ...context, number: parsePrNumber(seed) }, open).map(
++          (item) => Number(item.number)
++        )
++      ).toEqual([1, 3, 2]);
++  });
++  it("returns the same order from every seed of a branch cycle", () => {
++    const open = [
++      { number: parsePrNumber(1), headRefName: "a", baseRefName: "b", isCrossRepository: false },
++      { number: parsePrNumber(2), headRefName: "b", baseRefName: "a", isCrossRepository: false },
++      { number: parsePrNumber(3), headRefName: "c", baseRefName: "b", isCrossRepository: false },
++    ];
++    for (const seed of [1, 2, 3])
++      expect(
++        orderStack({ ...context, number: parsePrNumber(seed) }, open).map(
++          (item) => Number(item.number)
++        )
++      ).toEqual([1, 2, 3]);
++  });
+   it("does not use a fork's same-named head as a stack parent", () => {
+     const ordered = orderStack(context, [
+       { number: parsePrNumber(41), headRefName: "base-feature", baseRefName: "main", isCrossRepository: true },
+@@ -496,3 +538,56 @@ printf '%s\\n' '[{"number":42,"headRefName":"feature","baseRefName":"main","isCr
    });
 
  });
@@ -68923,10 +69389,36 @@ index 4e58938389bb8ac6f3728aea65c56e30ed047a5e..d457070ea262649ffc7ccbb5113f8993
 +  });
 +});
 diff --git a/skills/poteto-mode/scripts/watch-pr/github.ts b/skills/poteto-mode/scripts/watch-pr/github.ts
-index 123a33b19f807cff4c641fff3d44f9a02ba449e0..244ebd7c5468a88f129e2e3cb948e7df917cc557 100644
+index 123a33b19f807cff4c641fff3d44f9a02ba449e0..433cdbf8d18b5945cc7eefc537a35bc23be4f313 100644
 --- a/skills/poteto-mode/scripts/watch-pr/github.ts
 +++ b/skills/poteto-mode/scripts/watch-pr/github.ts
-@@ -44,7 +44,20 @@ function run(argv: readonly [string, ...string[]]): Promise<CommandResult> {
+@@ -29,11 +29,24 @@ export class ChecksUnavailable extends WatcherQueryError {
+ }
+ const firstLine = (value: string): string =>
+   value.trim().split(/\r?\n/, 1)[0]?.slice(0, 240) ?? "";
+-function run(argv: readonly [string, ...string[]]): Promise<CommandResult> {
++function run(
++  argv: readonly [string, ...string[]],
++  signal?: AbortSignal
++): Promise<CommandResult> {
+   return new Promise((resolve, reject) => {
++    if (signal?.aborted) return reject(signal.reason);
+     const child = spawn(argv[0], argv.slice(1), {
+       stdio: ["ignore", "pipe", "pipe"],
+     });
++    const abort = (): void => {
++      child.kill("SIGKILL");
++      // A wrapper's descendants can keep these pipes open after it exits.
++      child.stdout.destroy();
++      child.stderr.destroy();
++      reject(signal?.reason);
++    };
++    signal?.addEventListener("abort", abort, { once: true });
++    child.on("close", () => signal?.removeEventListener("abort", abort));
+     let stdout = "";
+     let stderr = "";
+     child.stdout.setEncoding("utf8");
+@@ -44,7 +57,20 @@ function run(argv: readonly [string, ...string[]]): Promise<CommandResult> {
      child.stderr.on("data", (chunk: string) => {
        stderr += chunk;
      });
@@ -68948,16 +69440,21 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..244ebd7c5468a88f129e2e3cb948e7df
      child.on("close", (code) => resolve({ code: code ?? -1, stdout, stderr }));
    });
  }
-@@ -59,16 +72,22 @@ function parseJson(text: string, label: string): unknown {
+@@ -59,16 +85,25 @@ function parseJson(text: string, label: string): unknown {
      });
    }
  }
+-async function runJson(argv: readonly [string, ...string[]]): Promise<unknown> {
+-  const result = await run(argv);
+-  if (result.code !== 0)
 +const isAuthFailure = (result: CommandResult): boolean =>
 +  result.code === 4 ||
 +  /gh auth login|not logged in|bad credentials|HTTP 401/i.test(result.stderr);
- async function runJson(argv: readonly [string, ...string[]]): Promise<unknown> {
-   const result = await run(argv);
--  if (result.code !== 0)
++async function runJson(
++  argv: readonly [string, ...string[]],
++  signal?: AbortSignal
++): Promise<unknown> {
++  const result = await run(argv, signal);
 +  if (result.code !== 0) {
 +    const authFailure = isAuthFailure(result);
      throw new WatcherQueryError({
@@ -68975,8 +69472,255 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..244ebd7c5468a88f129e2e3cb948e7df
    return parseJson(result.stdout, argv.join(" "));
  }
  function raw(value: unknown): string {
+@@ -456,15 +491,25 @@ function graphqlArgs(
+ }
+
+ export class GhGitHubReader implements T.GitHubReader {
++  readonly #signal: AbortSignal | undefined;
++  constructor(signal?: AbortSignal) {
++    this.#signal = signal;
++  }
++  private run(argv: readonly [string, ...string[]]): Promise<CommandResult> {
++    return run(argv, this.#signal);
++  }
++  private json(argv: readonly [string, ...string[]]): Promise<unknown> {
++    return runJson(argv, this.#signal);
++  }
+   async originRepo(): Promise<T.Repository | null> {
+-    const result = await run(["git", "remote", "get-url", "origin"]);
++    const result = await this.run(["git", "remote", "get-url", "origin"]);
+     return result.code === 0 ? parseRemote(result.stdout) : null;
+   }
+   async currentPr(pr: T.PrNumber | null): Promise<T.PrContext> {
+     const argv: [string, ...string[]] = ["gh", "pr", "view"];
+     if (pr !== null) argv.push(String(pr));
+     argv.push("--json", "number,url");
+-    const object = record(await runJson(argv), "current PR");
++    const object = record(await this.json(argv), "current PR");
+     const parsed = parsePrUrl(string(object.url, "current PR.url"));
+     return {
+       ...parsed,
+@@ -473,7 +518,7 @@ export class GhGitHubReader implements T.GitHubReader {
+   }
+   async pullRequest(context: T.PrContext): Promise<T.PullRequestFacts> {
+     return parsePullRequest(
+-      await runJson([
++      await this.json([
+         "gh",
+         "pr",
+         "view",
+@@ -489,7 +534,7 @@ export class GhGitHubReader implements T.GitHubReader {
+   async openPullRequests(
+     repository: T.Repository
+   ): Promise<readonly T.OpenPullRequest[]> {
+-    const value = await runJson([
++    const value = await this.json([
+       "gh",
+       "pr",
+       "list",
+@@ -521,7 +566,7 @@ export class GhGitHubReader implements T.GitHubReader {
+     });
+   }
+   async checksFastPath(context: T.PrContext): Promise<T.ChecksFastPath> {
+-    const result = await run([
++    const result = await this.run([
+       "gh",
+       "pr",
+       "checks",
+@@ -548,7 +593,7 @@ export class GhGitHubReader implements T.GitHubReader {
+   ): Promise<T.RollupPage> {
+     const argv = graphqlArgs(PR_CHECK_ROLLUP_QUERY, context);
+     if (after !== null) argv.push("-f", `after=${after}`);
+-    const value = await runJson(argv);
++    const value = await this.json(argv);
+     const commits = list(
+       at(value, ["data", "repository", "pullRequest", "commits", "nodes"]),
+       "commits.nodes"
+@@ -582,12 +627,12 @@ export class GhGitHubReader implements T.GitHubReader {
+   ): Promise<T.ReviewThreadPage> {
+     const argv = graphqlArgs(REVIEW_THREADS_QUERY, context);
+     if (after !== null) argv.push("-f", `after=${after}`);
+-    return parseReviewThreadPage(await runJson(argv));
++    return parseReviewThreadPage(await this.json(argv));
+   }
+   async commitRollups(
+     context: T.PrContext
+   ): Promise<readonly T.CommitRollup[]> {
+-    const value = await runJson(graphqlArgs(PR_COMMIT_STATUS_QUERY, context));
++    const value = await this.json(graphqlArgs(PR_COMMIT_STATUS_QUERY, context));
+     const commits = list(
+       at(value, ["data", "repository", "pullRequest", "commits", "nodes"]),
+       "commits.nodes"
+@@ -673,49 +718,45 @@ export function orderStack(
+   context: T.PrContext,
+   open: readonly T.OpenPullRequest[]
+ ): T.NonEmpty<T.PrContext> {
+-  const byNumber = new Map(open.map((pr) => [pr.number, pr]));
++  const sorted = [...open].sort((a, b) => a.number - b.number);
++  const start = sorted.find((pr) => pr.number === context.number);
++  if (start === undefined) return [context];
+   // A base ref belongs to this repository. A fork head with the same name
+   // cannot be its parent, even when that name is the default branch.
+-  const byHead = new Map(
+-    open.filter((pr) => !pr.isCrossRepository).map((pr) => [pr.headRefName, pr])
+-  );
+-  const children = new Map<string, T.OpenPullRequest[]>();
+-  for (const pr of open)
+-    children.set(pr.baseRefName, [...(children.get(pr.baseRefName) ?? []), pr]);
+-  for (const values of children.values())
+-    values.sort((a, b) => a.number - b.number);
+-  const start = byNumber.get(context.number);
+-  if (start === undefined) return [context];
+-  const down: T.OpenPullRequest[] = [];
+-  let current = start;
+-  while (byHead.has(current.baseRefName)) {
+-    const parent = byHead.get(current.baseRefName);
+-    if (parent === undefined) break;
+-    down.push(parent);
+-    current = parent;
+-  }
+-  const seen = new Set<T.PrNumber>([
+-    ...down.map((pr) => pr.number),
+-    start.number,
+-  ]);
+-  const up: T.OpenPullRequest[] = [];
+-  const visit = (parent: T.OpenPullRequest): void => {
+-    if (parent.isCrossRepository) return;
+-    for (const child of children.get(parent.headRefName) ?? []) {
+-      if (seen.has(child.number)) continue;
+-      seen.add(child.number);
+-      up.push(child);
+-      visit(child);
+-    }
++  const parentsOf = (pr: T.OpenPullRequest) =>
++    sorted.filter(
++      (parent) =>
++        parent !== pr &&
++        !parent.isCrossRepository &&
++        parent.headRefName === pr.baseRefName
++    );
++  const childrenOf = (pr: T.OpenPullRequest) =>
++    pr.isCrossRepository
++      ? []
++      : sorted.filter(
++          (child) => child !== pr && child.baseRefName === pr.headRefName
++        );
++  const component = new Set([start]);
++  for (const pr of component)
++    for (const next of [...parentsOf(pr), ...childrenOf(pr)]) component.add(next);
++  const members = sorted.filter((pr) => component.has(pr));
++  const ordered: T.OpenPullRequest[] = [];
++  const placed = new Set<T.OpenPullRequest>();
++  const place = (pr: T.OpenPullRequest): void => {
++    placed.add(pr);
++    ordered.push(pr);
++    for (const child of childrenOf(pr))
++      if (!placed.has(child) && parentsOf(child).every((p) => placed.has(p)))
++        place(child);
+   };
+-  visit(start);
++  for (const pr of members)
++    if (!placed.has(pr) && parentsOf(pr).length === 0) place(pr);
++  // Cycles can leave PRs without a root.
++  for (const pr of members) if (!placed.has(pr)) place(pr);
+   return (
+-    nonEmpty(
+-      [...down.reverse(), start, ...up].map((pr) => ({
+-        ...context,
+-        number: pr.number,
+-      }))
+-    ) ?? [context]
++    nonEmpty(ordered.map((pr) => ({ ...context, number: pr.number }))) ?? [
++      context,
++    ]
+   );
+ }
+ export async function discoverStack(
+diff --git a/skills/poteto-mode/scripts/watch-pr/policy.ts b/skills/poteto-mode/scripts/watch-pr/policy.ts
+index 8179f2d8ba5bf675feb3b1449161360827031518..f1da2853eda502884d77b0fc75903b257a7452ec 100644
+--- a/skills/poteto-mode/scripts/watch-pr/policy.ts
++++ b/skills/poteto-mode/scripts/watch-pr/policy.ts
+@@ -367,9 +367,10 @@ async function pollUntilTerminal<V>(args: {
+   readonly options: T.PollingOptions;
+   readonly stamp: VerdictStamp;
+   readonly step: () => Promise<StepResult<V>>;
++  readonly startedAt?: number;
+ }): Promise<V | T.BlockerVerdict | T.TimeoutVerdict> {
+   let failures = 0;
+-  const started = args.dependencies.clock.now();
++  const started = args.startedAt ?? args.dependencies.clock.now();
+   const sleep = async (seconds: number): Promise<void> => {
+     const remaining = args.options.timeout > 0
+       ? Math.max(0, args.options.timeout - (args.dependencies.clock.now() - started))
+@@ -426,6 +427,7 @@ export async function runSimple(args: {
+   readonly mode: T.WatchMode;
+   readonly statusOnly: boolean;
+   readonly options: T.PollingOptions;
++  readonly startedAt?: number;
+ }): Promise<T.TerminalVerdict> {
+   const stamp = verdictFactory(args.dependencies.clock, args.mode);
+   const step = async (): Promise<StepResult<T.TerminalVerdict>> => {
+@@ -521,6 +523,7 @@ export async function runSimple(args: {
+     options: args.options,
+     stamp,
+     step,
++    startedAt: args.startedAt,
+   });
+ }
+ export type QueueWork =
+@@ -540,7 +543,8 @@ export interface QueueState {
+ }
+ export const createQueueState = (
+   queue: T.NonEmpty<T.PrContext>,
+-  now: number
++  now: number,
++  startedAt = now
+ ): QueueState => ({
+   queue,
+   snapshots: new Map(),
+@@ -548,7 +552,7 @@ export const createQueueState = (
+   nextSweepAt: now,
+   frontier: null,
+   lastWaitKey: null,
+-  startedAt: now,
++  startedAt,
+ });
+ const orderedRows = (state: QueueState): T.PrSnapshot[] =>
+   state.queue.flatMap((context) => {
+@@ -714,8 +718,10 @@ export async function runQueued(args: {
+   readonly dependencies: RunDependencies;
+   readonly contexts: T.NonEmpty<T.PrContext>;
+   readonly options: T.PollingOptions;
++  readonly startedAt?: number;
+ }): Promise<T.QueueTerminalVerdict> {
+-  let state = createQueueState(args.contexts, args.dependencies.clock.now());
++  const now = args.dependencies.clock.now();
++  let state = createQueueState(args.contexts, now, args.startedAt ?? now);
+   const stamp = verdictFactory(args.dependencies.clock, "queued-stack");
+   args.dependencies.emit(
+     stamp({ kind: "QUEUE", terminal: false, queue: args.contexts })
+@@ -838,5 +844,6 @@ export async function runQueued(args: {
+     options: args.options,
+     stamp,
+     step,
++    startedAt: args.startedAt,
+   });
+ }
+diff --git a/skills/poteto-mode/scripts/watch-pr/render.ts b/skills/poteto-mode/scripts/watch-pr/render.ts
+index 0e935839357335f24ab1bbc193d761495646ea99..853b442cfbc79ce83045802e7dff3e1ed1f3a18a 100644
+--- a/skills/poteto-mode/scripts/watch-pr/render.ts
++++ b/skills/poteto-mode/scripts/watch-pr/render.ts
+@@ -160,6 +160,8 @@ export function renderPretty(verdict: T.WatcherVerdict): string {
+         return "TIMEOUT: checks still pending\n";
+       if (verdict.reason.kind === "status-unavailable")
+         return "TIMEOUT: GitHub status remained unavailable\n";
++      if (verdict.reason.kind === "no-status")
++        return "TIMEOUT: deadline passed before the watch finished\n";
+       return `TIMEOUT: queued stack still has ${verdict.reason.unmergedCount} PR${verdict.reason.unmergedCount === 1 ? "" : "s"} unmerged; frontier=#${verdict.reason.frontier.number}\n`;
+     default: {
+       const exhaustive: never = verdict;
 diff --git a/skills/poteto-mode/scripts/watch-pr/types.ts b/skills/poteto-mode/scripts/watch-pr/types.ts
-index 60b9abcac983fc0a4319428c1be145dc110a8cc5..258b6d71fd1f0f32189545f51e1f71012f3963e5 100644
+index 60b9abcac983fc0a4319428c1be145dc110a8cc5..cf4aeffeb4f29ea954962ef4698c888b911e4340 100644
 --- a/skills/poteto-mode/scripts/watch-pr/types.ts
 +++ b/skills/poteto-mode/scripts/watch-pr/types.ts
 @@ -215,7 +215,7 @@ export type QueryFailure =
@@ -68988,6 +69732,14 @@ index 60b9abcac983fc0a4319428c1be145dc110a8cc5..258b6d71fd1f0f32189545f51e1f7101
        readonly detail: string;
        readonly code: number;
      }
+@@ -338,6 +338,7 @@ export type TimeoutVerdict = Terminal<"TIMEOUT", 5> & {
+         readonly pending: NonEmpty<PendingCheck>;
+       }
+     | { readonly kind: "status-unavailable"; readonly failure: QueryFailure }
++    | { readonly kind: "no-status" }
+     | {
+         readonly kind: "queued-stack";
+         readonly frontier: PrContext;
 diff --git a/skills/poteto-mode/scripts/watch-pr/watch-pr b/skills/poteto-mode/scripts/watch-pr/watch-pr
 index 99807d577c3b006cfe6ee9e149cf2914bfd4afd6..1b546934c5fe4ff823188462b798368d765f066f 100755
 --- a/skills/poteto-mode/scripts/watch-pr/watch-pr
@@ -69015,7 +69767,7 @@ index 99807d577c3b006cfe6ee9e149cf2914bfd4afd6..1b546934c5fe4ff823188462b798368d
 +fi
 +exec bun "$dir/entry.ts" "$@"
 diff --git a/skills/poteto-mode/scripts/worktree-audit.sh b/skills/poteto-mode/scripts/worktree-audit.sh
-index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..812935410c1890a5322a7b07690c0b917d46204a 100755
+index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..198fb8bbf071b410d6e4bad074d94ee9e53caf19 100755
 --- a/skills/poteto-mode/scripts/worktree-audit.sh
 +++ b/skills/poteto-mode/scripts/worktree-audit.sh
 @@ -15,26 +15,43 @@ set -u
@@ -69070,7 +69822,7 @@ index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..812935410c1890a5322a7b07690c0b91
  	echo "warn: no -b given; MERGED checks against $base" >&2
  fi
 
-@@ -42,93 +59,142 @@ fi
+@@ -42,93 +59,159 @@ fi
  # a first pass) and runs before the check, since -b may name a branch not
  # fetched yet. The explicit refspec creates it even in a single-branch clone.
  case "$base" in
@@ -69096,10 +69848,9 @@ index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..812935410c1890a5322a7b07690c0b91
 +	fmt_day() { date -r "$1" '+%Y-%m-%d'; }
  fi
 
- # PR state by branch, fetched once as [{number, state, head}] with a lowercase
+-# PR state by branch, fetched once as [{number, state, head}] with a lowercase
 -# state. Origin when its CLI can read this repo's PRs, otherwise gh. Empty when
 -# neither can.
-+# state. Origin when its CLI can read this repo's PRs, otherwise gh.
  prs=$(mktemp)
 -if command -v origin >/dev/null 2>&1 \
 -	&& raw=$(origin pr list --author "@me" --state all --limit 1000 \
@@ -69113,15 +69864,15 @@ index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..812935410c1890a5322a7b07690c0b91
 +elif command -v origin >/dev/null 2>&1 &&
 +	raw=$(origin pr list --author "@me" --state all --limit 1000 \
 +		--json number,status,headRef 2>/dev/null) &&
-+	printf '%s' "$raw" | jq '[.[] | {number, state: .status, head: .headRef}]' >"$prs" 2>/dev/null; then
++	printf '%s' "$raw" | jq '[.[] | {number, state: (.status // "" | ascii_downcase), head: .headRef, oid: null}]' >"$prs" 2>/dev/null; then
 +	pr_known=yes
 +elif ! command -v gh >/dev/null 2>&1; then
 +	echo "warn: gh not found; PR data unavailable, PR column is ? and nothing is bucketed safe" >&2
  elif raw=$(gh pr list --author "@me" --state all --limit 1000 \
 -	--json number,state,headRefName 2>/dev/null); then
 -	printf '%s' "$raw" | jq '[.[] | {number, state: (.state | ascii_downcase), head: .headRefName}]' > "$prs" 2>/dev/null
-+	--json number,state,headRefName 2>/dev/null) &&
-+	printf '%s' "$raw" | jq '[.[] | {number, state: (.state | ascii_downcase), head: .headRefName}]' >"$prs" 2>/dev/null; then
++	--json number,state,headRefName,headRefOid 2>/dev/null) &&
++	printf '%s' "$raw" | jq '[.[] | {number, state: (.state // "" | ascii_downcase), head: .headRefName, oid: .headRefOid}]' >"$prs" 2>/dev/null; then
 +	pr_known=yes
 +else
 +	echo "warn: gh pr list failed (not authenticated? run gh auth login); PR data unavailable, PR column is ? and nothing is bucketed safe" >&2
@@ -69139,17 +69890,31 @@ index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..812935410c1890a5322a7b07690c0b91
 +# `opencode session list` omits child sessions, so page through the API.
 +sessions=$(mktemp)
 +echo "[]" >"$sessions"
++sessions_known=no
 +if [ "$have_jq" = yes ] && command -v opencode >/dev/null 2>&1; then
 +	route="/api/session?limit=1000"
-+	while page=$(cd "$main_wt" && opencode api get "$route" 2>/dev/null) &&
-+		printf '%s' "$page" | jq -s '.[0] + [.[1].data[] | {directory: .location.directory, updated: .time.updated}]' \
-+			"$sessions" - >"$sessions.page" 2>/dev/null; do
-+		mv "$sessions.page" "$sessions"
-+		next=$(printf '%s' "$page" | jq -r 'if (.data | length) > 0 then .cursor.next // empty else empty end')
-+		[ -n "$next" ] || break
++	while :; do
++		if ! page=$(cd "$main_wt" && opencode api get "$route" 2>/dev/null) ||
++			! next=$(printf '%s' "$page" | jq -er '
++				select((.data | type) == "array" and
++					all(.data[]; (.location.directory | type) == "string" and (.time.updated | type) == "number")) |
++				if (.data | length) == 0 then "" else (.cursor.next // "" | strings) end' 2>/dev/null) ||
++			! printf '%s' "$page" | jq -s '.[0] + [.[1].data[] | {directory: .location.directory, updated: .time.updated}]' \
++				"$sessions" - >"$sessions.page" 2>/dev/null; then
++			break
++		fi
++		mv "$sessions.page" "$sessions" || break
++		[ -n "$next" ] || {
++			sessions_known=yes; break
++		}
++		[ "$route" != "/api/session?cursor=$next" ] || break
 +		route="/api/session?cursor=$next"
 +	done
 +	rm -f "$sessions.page"
++	[ "$sessions_known" = yes ] ||
++		echo "warn: opencode api get /api/session failed; OpenCode session data incomplete, LAST_CHAT may be ? and nothing is bucketed safe" >&2
++elif [ "$have_jq" = yes ]; then
++	echo "warn: opencode not found; OpenCode session data unavailable, LAST_CHAT may be ? and nothing is bucketed safe" >&2
 +fi
 +
  echo "# base: $base"
@@ -69168,9 +69933,10 @@ index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..812935410c1890a5322a7b07690c0b91
 -	age=$([ "$head_ts" -gt 0 ] 2>/dev/null && echo "$(( (now - head_ts) / 86400 ))d" || echo "?")
 +	age=$([ "$head_ts" -gt 0 ] 2>/dev/null && echo "$(((now - head_ts) / 86400))d" || echo "?")
 
- 	# Squash-merged branches are not ancestors of the base, so PR state is the
- 	# real signal; merge-base only catches fast-forward/rebase merges.
- 	git merge-base --is-ancestor "$head" "$base" 2>/dev/null && merged=YES || merged=no
+-	# Squash-merged branches are not ancestors of the base, so PR state is the
+-	# real signal; merge-base only catches fast-forward/rebase merges.
+-	git merge-base --is-ancestor "$head" "$base" 2>/dev/null && merged=YES || merged=no
++	git merge-base --is-ancestor "$head" "$base" 2>/dev/null && head_in_base=YES || head_in_base=no
 
  	# Distinguish real WIP (tracked edits) from disposable untracked scratch.
 -	porcelain=$(git -C "$wt" status --porcelain 2>/dev/null)
@@ -69198,10 +69964,15 @@ index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..812935410c1890a5322a7b07690c0b91
 -	pr=$([ -n "$branch" ] && jq -r --arg b "$branch" \
 -		'.[] | select(.head==$b) | "#\(.number)/\(.state)"' "$prs" 2>/dev/null | head -1)
 -	[ -z "$pr" ] && pr="-"
++	pr_merged=no
 +	if [ "$pr_known" = yes ]; then
-+		pr=$([ -n "$branch" ] && jq -r --arg b "$branch" \
-+			'.[] | select(.head==$b) | "#\(.number)/\(.state)"' "$prs" 2>/dev/null | head -1)
++		pr=$([ -n "$branch" ] && jq -r --arg b "$branch" --arg h "$head" \
++			'[.[] | select(.head==$b)][0] // empty |
++			"#\(.number)/\(.state)" + (if .state != "merged" then ""
++				elif .oid == null then ":head-unknown"
++				elif .oid == $h then "" else ":head-moved" end)' "$prs" 2>/dev/null)
 +		[ -z "$pr" ] && pr="-"
++		case "$pr" in */merged) pr_merged=yes ;; esac
 +	else pr="?"; fi
 
  	# Most recent chat whose transcript operated in this worktree. Match path
@@ -69221,7 +69992,9 @@ index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..812935410c1890a5322a7b07690c0b91
 -	recent=$([ "$last_ts" -gt 0 ] 2>/dev/null && [ $(( (now - last_ts) / 86400 )) -le 4 ] && echo yes || echo no)
 +	oc_ts=$(jq -r --arg wt "$wt" '[.[] | select(.directory == $wt or (.directory | startswith($wt + "/"))) | .updated / 1000 | floor] | max // 0' "$sessions" 2>/dev/null)
 +	[ "${oc_ts:-0}" -gt "$last_ts" ] 2>/dev/null && last_ts=$oc_ts
-+	[ "$last_ts" -gt 0 ] && last=$(fmt_day "$last_ts" 2>/dev/null)
++	if [ "$last_ts" -gt 0 ]; then
++		last=$(fmt_day "$last_ts" 2>/dev/null)
++	elif [ "$sessions_known" = no ]; then last="?"; fi
 +	recent=no
 +	for ts in "$last_ts" "${git_ts:-0}"; do
 +		[ "$ts" -gt 0 ] 2>/dev/null && [ $(((now - ts) / 86400)) -le 4 ] && recent=yes
@@ -69236,7 +70009,7 @@ index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..812935410c1890a5322a7b07690c0b91
 +		case "$pr" in */open | */draft) bucket=hold-open-pr ;; *)
 +			if [ "$recent" = yes ]; then
 +				bucket=verify-recent-chat
-+			elif [ "$pr_known" = yes ] && { [ "$merged" = YES ] || [ "$pr" != "-" ]; }; then
++			elif [ "$pr_known" = yes ] && [ "$sessions_known" = yes ] && { [ "$head_in_base" = YES ] || [ "$pr_merged" = yes ]; }; then
 +				bucket=safe
 +			else bucket=review; fi
 +			;;
@@ -69245,7 +70018,8 @@ index 47e08919d7b08c32923a7bdaaa70b17ca708f5f6..812935410c1890a5322a7b07690c0b91
  	esac
 
  	printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
- 		"$size" "$age" "$merged" "$dirty" "$remote" "$pr" "$last" "$bucket" "$wt"
+-		"$size" "$age" "$merged" "$dirty" "$remote" "$pr" "$last" "$bucket" "$wt"
++		"$size" "$age" "$head_in_base" "$dirty" "$remote" "$pr" "$last" "$bucket" "$wt"
  done | sort -t$'\t' -k1,1 -rh
 
 -rm -f "$prs"
@@ -69502,7 +70276,7 @@ index 7d3aeb8c219bf20aea4cbc321892fca9cbd582f1..dedf4ada2c74edced646c4f85112735f
  echo "statechart needs Node 22.18 to 22.x, Node 23.6 or later, Bun 1.1.5 or later, or Deno 2.0 or later." >&2
  exit 127
 diff --git a/skills/statechart/scripts/statechart.ts b/skills/statechart/scripts/statechart.ts
-index 7ca45e769b782fb0022feca4935d59d0a9768826..ab935c8739b67ce10c9d084ea39e94d28e503754 100644
+index 7ca45e769b782fb0022feca4935d59d0a9768826..0c91dde8cb0ec9cfa0719614a4db42796345a27d 100644
 --- a/skills/statechart/scripts/statechart.ts
 +++ b/skills/statechart/scripts/statechart.ts
 @@ -64,9 +64,14 @@ try {
@@ -69531,6 +70305,15 @@ index 7ca45e769b782fb0022feca4935d59d0a9768826..ab935c8739b67ce10c9d084ea39e94d2
    if (command.mode === "tla" && !fs.existsSync(command.configFile))
      throw new Error(`Cannot find the TLC config ${command.configFile}. Pass --config FILE.`);
    if (
+@@ -109,7 +118,7 @@ try {
+     !fs.existsSync(command.leanFile)
+   )
+     throw new Error(`Cannot find Lean file ${command.leanFile}.`);
+-  if (command.mode === "lean" && command.viewFile && !fs.existsSync(command.viewFile))
++  if (command.viewFile && !fs.existsSync(command.viewFile))
+     throw new Error(`Cannot find the view file ${command.viewFile}.`);
+
+   const { out } = command;
 @@ -154,6 +163,9 @@ try {
            "--allow-write",
            "--allow-run",
@@ -69563,10 +70346,26 @@ index 0000000000000000000000000000000000000000..e20aab46d7b4028bdf22948e01decac9
 +  },
 +});
 diff --git a/skills/statechart/scripts/test/cli.test.ts b/skills/statechart/scripts/test/cli.test.ts
-index ee80722d6fdbb1e3c091c0c9f6f981636f61a264..0ae11647f6896b6a9739296c297e109864e74e75 100644
+index ee80722d6fdbb1e3c091c0c9f6f981636f61a264..2a4db6162e33e66376144e229aa4031cc0841346 100644
 --- a/skills/statechart/scripts/test/cli.test.ts
 +++ b/skills/statechart/scripts/test/cli.test.ts
-@@ -1122,6 +1122,31 @@ for (const [what, args, words] of [
+@@ -838,6 +838,15 @@ for (const [what, body, words] of [
+   });
+ }
+
++test("a missing view file is reported without loader details", () => {
++  const dir = path.join(corpus, "Login");
++  const view = path.join(dir, "missing-view.mjs");
++  const r = run(dir, { view, args: ["--view", view] });
++  assert.equal(r.status, 2);
++  assert.equal(r.stderr, `Cannot find the view file ${view}.\n`);
++  assert.equal(fs.existsSync(r.out), false);
++});
++
+ test("a view module that throws null stops the command with exit 2 and no stack trace", () => {
+   const r = run(path.join(corpus, "Login"), { view: writeView("throw null;\n") });
+   assert.equal(r.status, 2);
+@@ -1122,6 +1131,31 @@ for (const [what, args, words] of [
    });
  }
 
@@ -69598,6 +70397,43 @@ index ee80722d6fdbb1e3c091c0c9f6f981636f61a264..0ae11647f6896b6a9739296c297e1098
  const contents = (p: string) => {
    const stat = fs.lstatSync(p);
    if (stat.isSymbolicLink()) return fs.readlinkSync(p);
+diff --git a/skills/statechart/scripts/worker.ts b/skills/statechart/scripts/worker.ts
+index 1d5a1a66ae7080f9ebf81b0f84718c654f4b6061..0ec778325091c227f5492487b007b0774a5685fe 100644
+--- a/skills/statechart/scripts/worker.ts
++++ b/skills/statechart/scripts/worker.ts
+@@ -12,6 +12,14 @@ import { check, messageOf } from "./run.ts";
+
+ const [mode, stage, ...rest] = process.argv.slice(2);
+
++async function importView(file: string): Promise<Record<string, unknown>> {
++  const url = pathToFileURL(path.resolve(file)).href;
++  if (process.versions.bun || process.versions.deno) return import(url);
++  // Top-level await avoids Node 26's stderr excerpt for primitive throws during synchronous ESM evaluation.
++  const wrapper = `export * as view from ${JSON.stringify(url)};\nawait undefined;\n`;
++  return (await import(`data:text/javascript,${encodeURIComponent(wrapper)}`)).view;
++}
++
+ try {
+   const draft = path.join(stage, "draft");
+   let exit: number;
+@@ -19,7 +27,7 @@ try {
+   if (mode === "lean") {
+     const [leanFile, theorem, tacticsFlag, viewFile] = rest;
+     const view = checkLeanView(
+-      viewFile ? await import(pathToFileURL(path.resolve(viewFile)).href) : {},
++      viewFile ? await importView(viewFile) : {},
+       inspect,
+     );
+     const facts = await extractFacts({ file: leanFile, theorem });
+@@ -38,7 +46,7 @@ try {
+   } else {
+     const [specFile, configFile, viewFile] = rest;
+     const view = checkView(
+-      viewFile ? await import(pathToFileURL(path.resolve(viewFile)).href) : {},
++      viewFile ? await importView(viewFile) : {},
+       inspect,
+     );
+     const compiled = compile(await check(specFile, configFile), view);
 diff --git a/skills/swarm/SKILL.md b/skills/swarm/SKILL.md
 index cf1deb77e2c7b83f9bda0551430ea166bf062977..3535fcdaade976a3a0d134780e3148dfc86beeb1 100644
 --- a/skills/swarm/SKILL.md

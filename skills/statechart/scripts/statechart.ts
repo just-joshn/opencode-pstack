@@ -118,7 +118,7 @@ try {
     !fs.existsSync(command.leanFile)
   )
     throw new Error(`Cannot find Lean file ${command.leanFile}.`);
-  if (command.mode === "lean" && command.viewFile && !fs.existsSync(command.viewFile))
+  if (command.viewFile && !fs.existsSync(command.viewFile))
     throw new Error(`Cannot find the view file ${command.viewFile}.`);
 
   const { out } = command;

@@ -367,9 +367,10 @@ async function pollUntilTerminal<V>(args: {
   readonly options: T.PollingOptions;
   readonly stamp: VerdictStamp;
   readonly step: () => Promise<StepResult<V>>;
+  readonly startedAt?: number;
 }): Promise<V | T.BlockerVerdict | T.TimeoutVerdict> {
   let failures = 0;
-  const started = args.dependencies.clock.now();
+  const started = args.startedAt ?? args.dependencies.clock.now();
   const sleep = async (seconds: number): Promise<void> => {
     const remaining = args.options.timeout > 0
       ? Math.max(0, args.options.timeout - (args.dependencies.clock.now() - started))
@@ -426,6 +427,7 @@ export async function runSimple(args: {
   readonly mode: T.WatchMode;
   readonly statusOnly: boolean;
   readonly options: T.PollingOptions;
+  readonly startedAt?: number;
 }): Promise<T.TerminalVerdict> {
   const stamp = verdictFactory(args.dependencies.clock, args.mode);
   const step = async (): Promise<StepResult<T.TerminalVerdict>> => {
@@ -521,6 +523,7 @@ export async function runSimple(args: {
     options: args.options,
     stamp,
     step,
+    startedAt: args.startedAt,
   });
 }
 export type QueueWork =
@@ -540,7 +543,8 @@ export interface QueueState {
 }
 export const createQueueState = (
   queue: T.NonEmpty<T.PrContext>,
-  now: number
+  now: number,
+  startedAt = now
 ): QueueState => ({
   queue,
   snapshots: new Map(),
@@ -548,7 +552,7 @@ export const createQueueState = (
   nextSweepAt: now,
   frontier: null,
   lastWaitKey: null,
-  startedAt: now,
+  startedAt,
 });
 const orderedRows = (state: QueueState): T.PrSnapshot[] =>
   state.queue.flatMap((context) => {
@@ -714,8 +718,10 @@ export async function runQueued(args: {
   readonly dependencies: RunDependencies;
   readonly contexts: T.NonEmpty<T.PrContext>;
   readonly options: T.PollingOptions;
+  readonly startedAt?: number;
 }): Promise<T.QueueTerminalVerdict> {
-  let state = createQueueState(args.contexts, args.dependencies.clock.now());
+  const now = args.dependencies.clock.now();
+  let state = createQueueState(args.contexts, now, args.startedAt ?? now);
   const stamp = verdictFactory(args.dependencies.clock, "queued-stack");
   args.dependencies.emit(
     stamp({ kind: "QUEUE", terminal: false, queue: args.contexts })
@@ -838,5 +844,6 @@ export async function runQueued(args: {
     options: args.options,
     stamp,
     step,
+    startedAt: args.startedAt,
   });
 }

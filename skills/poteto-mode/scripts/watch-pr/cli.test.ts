@@ -1,6 +1,16 @@
 import { describe, expect, it } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { type CliRuntime, main, parseArgs } from "./cli.ts";
-import { fakeReader, passingCheck } from "./fakes.test-helper.ts";
+import {
+  failedCheck,
+  fakeReader,
+  passingCheck,
+  pendingCheck,
+} from "./fakes.test-helper.ts";
+import { WatcherQueryError } from "./github.ts";
 import { renderJson, renderPretty } from "./render.ts";
 import type { GitHubReader, WatcherVerdict } from "./types.ts";
 import { parsePrNumber } from "./types.ts";
@@ -214,6 +224,39 @@ describe("main", () => {
     });
   });
 
+  it("watches the whole connected stack when seeded from a tip", async () => {
+    const reader = fakeReader({
+      openPullRequests: [
+        { number: parsePrNumber(1), headRefName: "parent", baseRefName: "main", isCrossRepository: false },
+        { number: parsePrNumber(2), headRefName: "a", baseRefName: "parent", isCrossRepository: false },
+        { number: parsePrNumber(3), headRefName: "b", baseRefName: "parent", isCrossRepository: false },
+      ],
+    });
+    const failing = fakeReader({
+      fastPath: { kind: "checks", checks: [failedCheck()] },
+    });
+    const harness = testRuntime({
+      ...reader,
+      checksFastPath: (pr) =>
+        Number(pr.number) === 3
+          ? failing.checksFastPath(pr)
+          : reader.checksFastPath(pr),
+    });
+    const code = await main(
+      ["--owner", "owner", "--repo", "repo", "--stack", "--pr", "2"],
+      harness.runtime
+    );
+    expect(code).toBe(4);
+    const verdicts = harness.stdout.map((line) => JSON.parse(line));
+    expect(
+      verdicts[0].rows.map((row: { context: { number: number } }) => row.context.number)
+    ).toEqual([1, 2, 3]);
+    expect(verdicts.at(-1)).toMatchObject({
+      kind: "BLOCKER",
+      blocker: { kind: "failing-checks", pr: { number: 3 } },
+    });
+  });
+
   it("shows help without touching the reader", async () => {
     const reader = fakeReader();
     const harness = testRuntime(reader);
@@ -221,4 +264,199 @@ describe("main", () => {
     expect(harness.stdout.join("")).toContain("JSON (NDJSON while polling)");
     expect(reader.calls).toEqual([]);
   });
+});
+
+describe("--timeout end-to-end deadline", () => {
+  const never = <V>(): Promise<V> => new Promise<V>(() => {});
+  const lines = (stdout: readonly string[]) =>
+    stdout.map((line) => JSON.parse(line));
+
+  it("times out while stack discovery is in flight", async () => {
+    const harness = testRuntime({ ...fakeReader(), openPullRequests: never });
+    const code = await main(
+      ["--owner", "o", "--repo", "r", "--stack", "--pr", "1", "--timeout", "0.05"],
+      harness.runtime
+    );
+    expect(code).toBe(5);
+    expect(lines(harness.stdout)).toEqual([
+      expect.objectContaining({
+        kind: "TIMEOUT",
+        mode: "stack",
+        exitCode: 5,
+        reason: { kind: "no-status" },
+      }),
+    ]);
+  });
+
+  it("times out while a status read is in flight", async () => {
+    const harness = testRuntime({ ...fakeReader(), pullRequest: never });
+    const code = await main(
+      ["--owner", "o", "--repo", "r", "--pr", "1", "--status-only", "--timeout", "0.05"],
+      harness.runtime
+    );
+    expect(code).toBe(5);
+    expect(lines(harness.stdout)).toEqual([
+      expect.objectContaining({ kind: "TIMEOUT", reason: { kind: "no-status" } }),
+    ]);
+  });
+
+  it("keeps the pending reason when the deadline cuts a re-poll short", async () => {
+    const pending = fakeReader({
+      fastPath: { kind: "checks", checks: [pendingCheck()] },
+    });
+    let reads = 0;
+    const harness = testRuntime({
+      ...pending,
+      pullRequest: (pr) => (++reads === 1 ? pending.pullRequest(pr) : never()),
+    });
+    const runtime = {
+      ...harness.runtime,
+      clock: { ...harness.runtime.clock, sleep: async () => {} },
+    };
+    const code = await main(
+      ["--owner", "o", "--repo", "r", "--pr", "1", "--interval", "1", "--timeout", "0.05"],
+      runtime
+    );
+    expect(code).toBe(5);
+    const verdicts = lines(harness.stdout);
+    expect(verdicts.map((verdict) => verdict.kind)).toEqual(["WAITING", "TIMEOUT"]);
+    expect(verdicts[1].reason).toMatchObject({
+      kind: "pending-checks",
+      pending: [{ name: "ci" }],
+    });
+  });
+
+  it("reports a READY observed after the deadline as TIMEOUT", async () => {
+    let now = 0;
+    const reader = fakeReader();
+    const harness = testRuntime({
+      ...reader,
+      async pullRequest(pr) {
+        now = 10;
+        return reader.pullRequest(pr);
+      },
+    });
+    const runtime = {
+      ...harness.runtime,
+      clock: { ...harness.runtime.clock, now: () => now },
+    };
+    const code = await main(
+      ["--owner", "o", "--repo", "r", "--pr", "1", "--timeout", "5"],
+      runtime
+    );
+    expect(code).toBe(5);
+    expect(lines(harness.stdout)).toEqual([
+      expect.objectContaining({ kind: "TIMEOUT", reason: { kind: "no-status" } }),
+    ]);
+  });
+
+  it("keeps a prompt auth failure as a query blocker", async () => {
+    const harness = testRuntime({
+      ...fakeReader(),
+      async pullRequest() {
+        throw new WatcherQueryError({
+          kind: "command-exit",
+          retryable: false,
+          code: 4,
+          detail: "gh is not authenticated; run `gh auth login`",
+        });
+      },
+    });
+    const code = await main(
+      ["--owner", "o", "--repo", "r", "--pr", "1", "--timeout", "5"],
+      harness.runtime
+    );
+    expect(code).toBe(7);
+    expect(lines(harness.stdout)).toEqual([
+      expect.objectContaining({
+        kind: "BLOCKER",
+        blocker: expect.objectContaining({ kind: "status-query" }),
+      }),
+    ]);
+  });
+
+  it("does not immediately expire a timeout longer than a single timer", async () => {
+    const reader = fakeReader();
+    const harness = testRuntime({
+      ...reader,
+      async pullRequest(pr) {
+        await Bun.sleep(10);
+        return reader.pullRequest(pr);
+      },
+    });
+    const code = await main(
+      ["--owner", "o", "--repo", "r", "--pr", "1", "--timeout", "3000000"],
+      harness.runtime
+    );
+    expect(code).toBe(0);
+    expect(lines(harness.stdout)).toEqual([expect.objectContaining({ kind: "READY" })]);
+  });
+
+  it("aborts a slow gh subprocess and exits at the deadline", () => {
+    const directory = mkdtempSync(join(tmpdir(), "watch-pr-deadline-"));
+    try {
+      const calls = join(directory, "calls");
+      writeFileSync(
+        join(directory, "gh"),
+        `#!/bin/sh\ntrap '' TERM\necho "$*" >> "${calls}"\nexec sleep 30\n`,
+        { mode: 0o755 }
+      );
+      const started = performance.now();
+      const child = spawnSync(
+        join(import.meta.dir, "watch-pr"),
+        ["--owner", "o", "--repo", "r", "--pr", "2", "--timeout", "0.3"],
+        {
+          encoding: "utf8",
+          timeout: 10_000,
+          env: { ...process.env, PATH: `${directory}:${process.env.PATH}` },
+        }
+      );
+      const elapsed = (performance.now() - started) / 1_000;
+      expect(child.error).toBeUndefined();
+      expect(child.status).toBe(5);
+      expect(elapsed).toBeLessThan(3);
+      expect(readFileSync(calls, "utf8")).toContain("pr view 2");
+      expect(lines(child.stdout.trim().split("\n"))).toEqual([
+        expect.objectContaining({ kind: "TIMEOUT", reason: { kind: "no-status" } }),
+      ]);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("exits at the deadline when a gh wrapper's helper still holds its pipes", () => {
+    const directory = mkdtempSync(join(tmpdir(), "watch-pr-deadline-"));
+    const helperPid = join(directory, "helper.pid");
+    try {
+      writeFileSync(
+        join(directory, "gh"),
+        `#!/bin/sh\nsleep 8 &\nprintf '%s\\n' "$!" > "$HELPER_PID_FILE"\nwait\n`,
+        { mode: 0o755 }
+      );
+      const started = performance.now();
+      const child = spawnSync(
+        join(import.meta.dir, "watch-pr"),
+        ["--owner", "o", "--repo", "r", "--pr", "2", "--timeout", "0.3"],
+        {
+          encoding: "utf8",
+          timeout: 10_000,
+          env: { ...process.env, PATH: `${directory}:${process.env.PATH}`, HELPER_PID_FILE: helperPid },
+        }
+      );
+      const elapsed = (performance.now() - started) / 1_000;
+      expect(child.error).toBeUndefined();
+      expect(child.status).toBe(5);
+      expect(readFileSync(helperPid, "utf8")).toMatch(/^\d+\n$/);
+      expect(elapsed).toBeLessThan(3);
+      expect(lines(child.stdout.trim().split("\n"))).toEqual([
+        expect.objectContaining({ kind: "TIMEOUT", reason: { kind: "no-status" } }),
+      ]);
+    } finally {
+      try {
+        const pid = Number(readFileSync(helperPid, "utf8"));
+        if (Number.isSafeInteger(pid) && pid > 1) process.kill(pid, "SIGKILL");
+      } catch {}
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }, 15_000);
 });

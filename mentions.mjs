@@ -1,4 +1,4 @@
-const mention = /@([\w.-]*[\w-])(?=$|\s|[:,;!?)"]|'s?(?:$|\s|[:,;!?)"]|\.+(?:\s|$))|\.+(?:\s|$))/y;
+const mention = /@([\w.-]*[\w-])(?=(?:['’]s?)?(?:$|\s|[:,;!?)"]|[.…]+(?:\s|$)))/y;
 
 export function leadingMentions(text) {
   const found = [];

@@ -689,14 +689,35 @@ test("the installed worktree audit holds a freshly used worktree and does not di
   const stubs = path.join(dir, "bin");
   await mkdir(stubs);
   await writeFile(path.join(stubs, "gh"), "#!/bin/sh\necho '[]'\n", { mode: 0o755 });
+  await writeFile(path.join(stubs, "opencode"), "#!/bin/sh\necho '{\"data\":[],\"cursor\":{}}'\n", { mode: 0o755 });
   const { stdout: tools } = await run("sh", ["-c", "command -v git; command -v jq || true"]);
   const PATH = [...new Set(tools.trim().split("\n").map((tool) => path.dirname(tool))), "/usr/bin", "/bin"].join(":");
   const audit = path.join(pkgDir, "skills/poteto-mode/scripts/worktree-audit.sh");
-  const buckets = (stdout) => Object.fromEntries(stdout.trim().split("\n").slice(2)
-    .map((row) => row.split("\t")).map((cells) => [path.basename(cells[8]), cells[7]]));
+  const rows = (stdout) => Object.fromEntries(stdout.trim().split("\n").slice(2)
+    .map((row) => row.split("\t")).map((cells) => [path.basename(cells[8]), cells]));
+  const buckets = (stdout) => Object.fromEntries(Object.entries(rows(stdout)).map(([name, cells]) => [name, cells[7]]));
   for (const pass of [1, 2]) {
     const { stdout } = await run(audit, ["-b", "origin/main", main], { env: { PATH: `${stubs}:${PATH}`, HOME: home } });
     assert.deepEqual(buckets(stdout), { "fresh work": "verify-recent-chat", "old work": "safe" }, `pass ${pass}`);
+  }
+
+  for (const [label, script] of [
+    ["unreachable server", "#!/bin/sh\necho 'error: connection refused' >&2\nexit 1\n"],
+    ["failed second page", `#!/bin/sh\ncase "$3" in *cursor=*) exit 1 ;; *) echo '{"data":[{"location":{"directory":"/elsewhere"},"time":{"updated":0}}],"cursor":{"next":"p2"}}' ;; esac\n`],
+    ["unreadable page", "#!/bin/sh\necho '<html>bad gateway</html>'\n"],
+    ["incomplete session", "#!/bin/sh\necho '{\"data\":[{}]}'\n"],
+    ["stuck cursor", "#!/bin/sh\necho '{\"data\":[{\"location\":{\"directory\":\"/elsewhere\"},\"time\":{\"updated\":0}}],\"cursor\":{\"next\":\"p2\"}}'\n"],
+  ]) {
+    const failing = path.join(dir, `sessions-${label.replaceAll(" ", "-")}`);
+    await mkdir(failing);
+    await writeFile(path.join(failing, "gh"), "#!/bin/sh\necho '[]'\n", { mode: 0o755 });
+    await writeFile(path.join(failing, "opencode"), script, { mode: 0o755 });
+    const { stdout, stderr } = await run(audit, ["-b", "origin/main", main], {
+      env: { PATH: `${failing}:${PATH}`, HOME: home }, timeout: 10_000,
+    });
+    assert.match(stderr, /OpenCode session/, label);
+    assert.deepEqual(buckets(stdout), { "fresh work": "verify-recent-chat", "old work": "review" }, label);
+    assert.equal(rows(stdout)["old work"][6], "?", `${label}: LAST_CHAT shows the lookup is unknown`);
   }
   const withChild = path.join(dir, "with-child");
   await mkdir(withChild);
@@ -726,6 +747,39 @@ test("the installed worktree audit holds a freshly used worktree and does not di
   const { stdout, stderr } = await run(audit, ["-b", "origin/main", main], { env: { PATH: `${signedOut}:${PATH}`, HOME: home } });
   assert.match(stderr, /gh pr list failed/);
   assert.notEqual(buckets(stdout)["old work"], "safe");
+
+  const heads = {};
+  for (const [branch, name] of [["closed", "closed pr"], ["merged", "merged pr"], ["moved", "merged then moved"]]) {
+    const wt = path.join(dir, name);
+    await git("-C", main, "worktree", "add", "-q", "-b", branch, wt);
+    await writeFile(path.join(wt, branch), `${branch}\n`);
+    await git("-C", wt, "add", branch);
+    await git("-C", wt, "commit", "-qm", branch);
+    heads[branch] = (await git("-C", wt, "rev-parse", "HEAD")).stdout.trim();
+    if (branch === "moved") {
+      await writeFile(path.join(wt, branch), "follow-up\n");
+      await git("-C", wt, "commit", "-qam", "follow-up");
+    }
+    const { stdout: gitDir } = await git("-C", wt, "rev-parse", "--absolute-git-dir");
+    await utimes(gitDir.trim(), staleStat, staleStat);
+  }
+  const prStates = path.join(dir, "pr-states");
+  await mkdir(prStates);
+  const prList = [
+    { number: 12, state: "CLOSED", headRefName: "closed", headRefOid: heads.closed },
+    { number: 13, state: "MERGED", headRefName: "merged", headRefOid: heads.merged },
+    { number: 14, state: "MERGED", headRefName: "moved", headRefOid: heads.moved },
+  ];
+  await writeFile(path.join(prStates, "gh"), `#!/bin/sh\ncat <<'EOF'\n${JSON.stringify(prList)}\nEOF\n`, { mode: 0o755 });
+  await writeFile(path.join(prStates, "opencode"), "#!/bin/sh\necho '{\"data\":[],\"cursor\":{}}'\n", { mode: 0o755 });
+  const { stdout: states } = await run(audit, ["-b", "origin/main", main], { env: { PATH: `${prStates}:${PATH}`, HOME: home } });
+  const table = rows(states);
+  assert.deepEqual(["closed pr", "merged pr", "merged then moved"].map((name) => [2, 5, 7].map((column) => table[name][column])), [
+    ["no", "#12/closed", "review"],
+    ["no", "#13/merged", "safe"],
+    ["no", "#14/merged:head-moved", "review"],
+  ]);
+  assert.equal(table["old work"][7], "safe", "git ancestry alone is merge evidence");
 });
 
 test("concurrent statechart runs succeed from a read-only install and write no cache", async () => {
@@ -768,6 +822,8 @@ test("headless prompts attach a punctuated or capitalized leading mention but no
   const cases = [
     ["@poteto-mode: HEADLESS_COLON", "HEADLESS_COLON", "## Non-negotiables", true],
     ["@Poteto-Mode HEADLESS_CASE", "HEADLESS_CASE", "## Non-negotiables", true],
+    ["@poteto-mode’s HEADLESS_SMART_APOSTROPHE", "HEADLESS_SMART_APOSTROPHE", "## Non-negotiables", true],
+    ["@poteto-mode… HEADLESS_ELLIPSIS", "HEADLESS_ELLIPSIS", "## Non-negotiables", true],
     ["@how.md HEADLESS_FILENAME", "HEADLESS_FILENAME", "Explore the codebase to answer", false],
   ];
   for (const [prompt, marker, body, attached] of cases) {
@@ -860,6 +916,8 @@ test("a leading mention ends at punctuation but not at a filename, path or longe
     ["@tdd's.", true],
     ["@tdd.md MENTION_FILE", false],
     ["@tdd's.md MENTION_POSSESSIVE_FILE", false],
+    ["@tdd’s.md MENTION_SMART_POSSESSIVE_FILE", false],
+    ["@tdd…md MENTION_ELLIPSIS_FILE", false],
     ["@tdd..md MENTION_DOUBLE_DOT_FILE", false],
     ["@tdd/foo MENTION_PATH", false],
     ["@tdd-x MENTION_LONGER", false],
