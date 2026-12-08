@@ -224,6 +224,28 @@ describe("main", () => {
     });
   });
 
+  it("retries a passing failure while resolving the PR in drive mode but not in --status-only", async () => {
+    for (const [argv, code, kinds] of [
+      [["--pr", "1"], 0, ["RETRY", "READY"]],
+      [["--pr", "1", "--status-only"], 7, ["BLOCKER"]],
+    ] as const) {
+      const reader = fakeReader();
+      let attempts = 0;
+      const harness = testRuntime({
+        ...reader,
+        async currentPr(pr) {
+          attempts += 1;
+          if (attempts === 1)
+            throw new WatcherQueryError({ kind: "command-exit", retryable: true, code: 1, detail: "error connecting to api.github.com" });
+          return reader.currentPr(pr);
+        },
+      });
+      const runtime = { ...harness.runtime, clock: { ...harness.runtime.clock, async sleep() {} } };
+      expect(await main([...argv], runtime)).toBe(code);
+      expect(harness.stdout.map((line) => JSON.parse(line).kind)).toEqual([...kinds]);
+    }
+  });
+
   it("watches the whole connected stack when seeded from a tip", async () => {
     const reader = fakeReader({
       openPullRequests: [
