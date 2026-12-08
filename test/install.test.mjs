@@ -808,10 +808,19 @@ test("the installed worktree audit never offers the trunk checkout of a bare rep
   const { stdout: tools } = await run("sh", ["-c", "command -v git; command -v jq || true"]);
   const PATH = [stubs, ...new Set(tools.trim().split("\n").map((tool) => path.dirname(tool))), "/usr/bin", "/bin"].join(":");
   const audit = path.join(pkgDir, "skills/poteto-mode/scripts/worktree-audit.sh");
-  const { stdout } = await run(audit, ["-b", "origin/main", bare], { env: { PATH, HOME: home } });
-  const listed = Object.fromEntries(stdout.trim().split("\n").slice(2)
-    .map((row) => row.split("\t")).map((cells) => [path.basename(cells[8]), cells[7]]));
-  assert.deepEqual(listed, { done: "safe" });
+  const listed = async (base) => {
+    const { stdout } = await run(audit, ["-b", base, bare], { env: { PATH, HOME: home } });
+    return Object.fromEntries(stdout.trim().split("\n").slice(2)
+      .map((row) => row.split("\t")).map((cells) => [path.basename(cells[8]), cells[7]]));
+  };
+  assert.deepEqual(await listed("origin/main"), { done: "safe" });
+
+  for (const [branch, name] of [["release/next", "release trunk"], ["next", "next work"]]) {
+    await git("-C", bare, "worktree", "add", "-q", "-b", branch, path.join(dir, name), "main");
+    const { stdout: gitDir } = await git("-C", path.join(dir, name), "rev-parse", "--absolute-git-dir");
+    await utimes(gitDir.trim(), stale, stale);
+  }
+  assert.deepEqual(await listed("release/next"), { trunk: "safe", done: "safe", "next work": "safe" });
 });
 
 test("the installed decision log quotes every cell a spreadsheet could read as a formula", async () => {
