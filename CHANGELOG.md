@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.2 - 2026-12-07
+
+### Fixed
+
+- Leading skill mentions followed by smart apostrophes or Unicode ellipses now attach in OpenCode. Filename-like mentions still stay plain text.
+- Worktree cleanup warns and withholds `safe` if the OpenCode session lookup is missing, incomplete, or fails. `LAST_CHAT` shows `?` when the audit cannot establish recent chat activity.
+- A closed PR no longer counts as merge evidence. When Git ancestry cannot establish a merge, `safe` requires a merged PR with a head that matches the worktree's HEAD.
+- `watch-pr --stack` checks the same connected open PRs regardless of which member you start from. Starting from a child PR no longer skips its siblings.
+- `watch-pr --timeout` covers PR discovery and in-flight GitHub queries. At the deadline the watcher stops the running query and exits 5 with `TIMEOUT`. The JSON timeout reason is `no-status` when there is no earlier status to report.
+- Statechart reports a view's thrown value without an internal Node 26 loader excerpt. It still exits 2 and leaves the output directory unwritten.
+
 ## 0.8.1 - 2026-12-07
 
 ### Fixed
