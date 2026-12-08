@@ -5,16 +5,11 @@ import {
   InvalidArgumentError,
   Option,
 } from "commander";
+import { GhGitHubReader, discoverStack, resolveContext } from "./github.ts";
 import {
-  GhGitHubReader,
-  WatcherQueryError,
-  discoverStack,
-  resolveContext,
-} from "./github.ts";
-import {
+  queryUntilAnswered,
   runQueued,
   runSimple,
-  statusQueryVerdict,
   verdictFactory,
   type WatchClock,
 } from "./policy.ts";
@@ -242,28 +237,30 @@ async function watch(
   emit: (verdict: T.ProgressVerdict) => void,
   startedAt: number
 ): Promise<T.TerminalVerdict> {
-  let contexts: T.NonEmpty<T.PrContext>;
-  try {
-    const seed = await resolveContext({
-      reader: runtime.reader,
-      owner: options.owner,
-      repo: options.repo,
-      pr: options.pr ?? options.stackPrs[0] ?? null,
-    });
-    contexts =
-      nonEmpty(options.stackPrs.map((number) => ({ ...seed, number }))) ??
-      (options.mode === "single"
-        ? [seed]
-        : await discoverStack(runtime.reader, seed));
-  } catch (error) {
-    if (!(error instanceof WatcherQueryError)) throw error;
-    return statusQueryVerdict(
-      verdictFactory(runtime.clock, options.mode),
-      1,
-      error.failure
-    );
-  }
   const dependencies = { reader: runtime.reader, clock: runtime.clock, emit };
+  const resolved = await queryUntilAnswered({
+    dependencies,
+    mode: options.mode,
+    statusOnly: options.statusOnly,
+    options: options.polling,
+    startedAt,
+    query: async (): Promise<T.NonEmpty<T.PrContext>> => {
+      const seed = await resolveContext({
+        reader: runtime.reader,
+        owner: options.owner,
+        repo: options.repo,
+        pr: options.pr ?? options.stackPrs[0] ?? null,
+      });
+      return (
+        nonEmpty(options.stackPrs.map((number) => ({ ...seed, number }))) ??
+        (options.mode === "single"
+          ? [seed]
+          : await discoverStack(runtime.reader, seed))
+      );
+    },
+  });
+  if (resolved.kind !== "answered") return resolved;
+  const contexts = resolved.value;
   return options.mode === "queued-stack" && !options.statusOnly
     ? runQueued({ dependencies, contexts, options: options.polling, startedAt })
     : runSimple({

@@ -421,6 +421,22 @@ async function pollUntilTerminal<V>(args: {
     }
   }
 }
+export function queryUntilAnswered<V>(args: {
+  readonly dependencies: RunDependencies;
+  readonly mode: T.WatchMode;
+  readonly statusOnly: boolean;
+  readonly options: T.PollingOptions;
+  readonly startedAt?: number;
+  readonly query: () => Promise<V>;
+}): Promise<{ readonly kind: "answered"; readonly value: V } | T.BlockerVerdict | T.TimeoutVerdict> {
+  return pollUntilTerminal({
+    dependencies: args.dependencies,
+    options: args.statusOnly ? { ...args.options, maxQueryErrors: 1 } : args.options,
+    stamp: verdictFactory(args.dependencies.clock, args.mode),
+    step: async () => ({ kind: "terminal", verdict: { kind: "answered", value: await args.query() } as const }),
+    startedAt: args.startedAt,
+  });
+}
 const NO_CHECKS_GRACE_SECONDS = 120;
 export async function runSimple(args: {
   readonly dependencies: RunDependencies;
