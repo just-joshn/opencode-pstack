@@ -66,7 +66,13 @@ git rev-parse --verify --quiet "$base^{commit}" >/dev/null 2>&1 || {
 }
 
 # A bare repository lists itself first, so its trunk is the worktree on the base branch.
-trunk_wt=$(git worktree list --porcelain | awk -v branch="branch refs/heads/${base#*/}" '
+base_ref=$(git rev-parse --symbolic-full-name "$base" 2>/dev/null)
+case "$base_ref" in
+refs/remotes/*) base_branch="${base_ref#refs/remotes/*/}" ;;
+refs/heads/*) base_branch="${base_ref#refs/heads/}" ;;
+*) base_branch="" ;;
+esac
+trunk_wt=$(git worktree list --porcelain | awk -v branch="branch refs/heads/$base_branch" '
 	/^worktree / { wt = substr($0, 10) }
 	$0 == branch { print wt; exit }')
 
