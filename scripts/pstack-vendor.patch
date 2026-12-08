@@ -68851,7 +68851,7 @@ index d9c63e2007449a80000abe75ecaf7f2a0bd5826b..ab1ccb23a446220188b0775efe2b1add
 +  process.exit(1);
  }
 diff --git a/skills/poteto-mode/scripts/watch-pr/cli.test.ts b/skills/poteto-mode/scripts/watch-pr/cli.test.ts
-index 0656b413e6c180858ca42981105944c45caf9dca..831c0e4c77858276933a368f41d5d41e4d0c269a 100644
+index 0656b413e6c180858ca42981105944c45caf9dca..8423939f9519c329147f20dcad30832d296a5e5d 100644
 --- a/skills/poteto-mode/scripts/watch-pr/cli.test.ts
 +++ b/skills/poteto-mode/scripts/watch-pr/cli.test.ts
 @@ -1,6 +1,16 @@
@@ -68872,7 +68872,7 @@ index 0656b413e6c180858ca42981105944c45caf9dca..831c0e4c77858276933a368f41d5d41e
  import { renderJson, renderPretty } from "./render.ts";
  import type { GitHubReader, WatcherVerdict } from "./types.ts";
  import { parsePrNumber } from "./types.ts";
-@@ -214,6 +224,61 @@ describe("main", () => {
+@@ -214,6 +224,63 @@ describe("main", () => {
      });
    });
 
@@ -68894,7 +68894,9 @@ index 0656b413e6c180858ca42981105944c45caf9dca..831c0e4c77858276933a368f41d5d41e
 +      });
 +      const runtime = { ...harness.runtime, clock: { ...harness.runtime.clock, async sleep() {} } };
 +      expect(await main([...argv], runtime)).toBe(code);
-+      expect(harness.stdout.map((line) => JSON.parse(line).kind)).toEqual([...kinds]);
++      const events = harness.stdout.map((line) => JSON.parse(line));
++      expect(events.map((event) => event.kind)).toEqual([...kinds]);
++      expect(events.map((event) => event.sequence)).toEqual(kinds.map((_, index) => index + 1));
 +    }
 +  });
 +
@@ -68934,7 +68936,7 @@ index 0656b413e6c180858ca42981105944c45caf9dca..831c0e4c77858276933a368f41d5d41e
    it("shows help without touching the reader", async () => {
      const reader = fakeReader();
      const harness = testRuntime(reader);
-@@ -222,3 +287,238 @@ describe("main", () => {
+@@ -222,3 +289,238 @@ describe("main", () => {
      expect(reader.calls).toEqual([]);
    });
  });
@@ -69174,7 +69176,7 @@ index 0656b413e6c180858ca42981105944c45caf9dca..831c0e4c77858276933a368f41d5d41e
 +  });
 +});
 diff --git a/skills/poteto-mode/scripts/watch-pr/cli.ts b/skills/poteto-mode/scripts/watch-pr/cli.ts
-index ec8a2f27c5ac24866b699e6395e7d1f32e595068..95a0d8fd0be13f2accba972ef8b423fe1ea7e94e 100644
+index ec8a2f27c5ac24866b699e6395e7d1f32e595068..6f7198b1f583c8c865c69bfd773a2633dc574b84 100644
 --- a/skills/poteto-mode/scripts/watch-pr/cli.ts
 +++ b/skills/poteto-mode/scripts/watch-pr/cli.ts
 @@ -5,22 +5,20 @@ import {
@@ -69233,7 +69235,7 @@ index ec8a2f27c5ac24866b699e6395e7d1f32e595068..95a0d8fd0be13f2accba972ef8b423fe
      clock: {
        now: () => performance.now() / 1_000,
        observedAt: () => new Date().toISOString(),
-@@ -182,42 +187,122 @@ export async function main(
+@@ -182,42 +187,125 @@ export async function main(
      return error.exitCode === 0 ? 0 : 64;
    }
    const render = options.pretty ? renderPretty : renderJson;
@@ -69323,9 +69325,11 @@ index ec8a2f27c5ac24866b699e6395e7d1f32e595068..95a0d8fd0be13f2accba972ef8b423fe
 +  startedAt: number
 +): Promise<T.TerminalVerdict> {
 +  const dependencies = { reader: runtime.reader, clock: runtime.clock, emit };
++  const sequence = { value: 0 };
 +  const resolved = await queryUntilAnswered({
 +    dependencies,
 +    mode: options.mode,
++    sequence,
 +    statusOnly: options.statusOnly,
 +    options: options.polling,
 +    startedAt,
@@ -69347,7 +69351,7 @@ index ec8a2f27c5ac24866b699e6395e7d1f32e595068..95a0d8fd0be13f2accba972ef8b423fe
 +  if (resolved.kind !== "answered") return resolved;
 +  const contexts = resolved.value;
 +  return options.mode === "queued-stack" && !options.statusOnly
-+    ? runQueued({ dependencies, contexts, options: options.polling, startedAt })
++    ? runQueued({ dependencies, contexts, options: options.polling, startedAt, sequence })
 +    : runSimple({
 +        dependencies,
 +        contexts,
@@ -69355,6 +69359,7 @@ index ec8a2f27c5ac24866b699e6395e7d1f32e595068..95a0d8fd0be13f2accba972ef8b423fe
 +        statusOnly: options.statusOnly,
 +        options: options.polling,
 +        startedAt,
++        sequence,
 +      });
 +}
 +function progressTracker(mode: T.WatchMode) {
@@ -69444,7 +69449,7 @@ index 84ccf596b01e03e7fb77e73ea82ec3b1738026ad..b65b6eb4a8194e3a735736dfe60226ca
        calls.push("pullRequest");
        return { ...defaults, ...options.facts, context: requested };
 diff --git a/skills/poteto-mode/scripts/watch-pr/github.test.ts b/skills/poteto-mode/scripts/watch-pr/github.test.ts
-index 4e58938389bb8ac6f3728aea65c56e30ed047a5e..a95454b26adae0a8a36bf846d24e9635d1ddf1fb 100644
+index 4e58938389bb8ac6f3728aea65c56e30ed047a5e..6a886e423cded344a5c7e8e11546d6279a8058a7 100644
 --- a/skills/poteto-mode/scripts/watch-pr/github.test.ts
 +++ b/skills/poteto-mode/scripts/watch-pr/github.test.ts
 @@ -4,7 +4,6 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -69477,7 +69482,7 @@ index 4e58938389bb8ac6f3728aea65c56e30ed047a5e..a95454b26adae0a8a36bf846d24e9635
      expect(reader.calls).toEqual(["checksFastPath", "checkRollupPage:null"]);
    });
  });
-@@ -404,17 +401,49 @@ describe("context and stack discovery", () => {
+@@ -404,17 +401,68 @@ describe("context and stack discovery", () => {
      expect(reader.calls).toEqual([]);
    });
 
@@ -69535,10 +69540,29 @@ index 4e58938389bb8ac6f3728aea65c56e30ed047a5e..a95454b26adae0a8a36bf846d24e9635
 +    } finally {
 +      rmSync(directory, { recursive: true, force: true });
 +    }
++  });
++
++  it("reports a branch without a PR as not found instead of retrying", () => {
++    const directory = mkdtempSync(join(tmpdir(), "watch-pr-no-pr-"));
++    try {
++      writeFileSync(join(directory, "gh"), `#!/bin/sh
++echo 'no pull requests found for branch "feature"' >&2
++exit 1
++`, { mode: 0o755 });
++      const program = `import { GhGitHubReader } from ${JSON.stringify(import.meta.dir + "/github.ts")};
++        try { await new GhGitHubReader().currentPr(null); } catch (error) { console.log(JSON.stringify(error.failure)); }`;
++      const child = spawnSync(process.execPath, ["-e", program], {
++        cwd: directory, encoding: "utf8", timeout: 5000,
++        env: { ...process.env, PATH: directory + ":" + process.env.PATH },
++      });
++      expect(JSON.parse(child.stdout)).toMatchObject({ kind: "not-found", retryable: false });
++    } finally {
++      rmSync(directory, { recursive: true, force: true });
++    }
    });
 
    it("orders the connected stack bottom-to-top", () => {
-@@ -440,6 +469,48 @@ describe("context and stack discovery", () => {
+@@ -440,6 +488,48 @@ describe("context and stack discovery", () => {
      ]);
      expect(ordered.map((item) => Number(item.number))).toEqual([41, 42, 43]);
    });
@@ -69587,7 +69611,7 @@ index 4e58938389bb8ac6f3728aea65c56e30ed047a5e..a95454b26adae0a8a36bf846d24e9635
    it("does not use a fork's same-named head as a stack parent", () => {
      const ordered = orderStack(context, [
        { number: parsePrNumber(41), headRefName: "base-feature", baseRefName: "main", isCrossRepository: true },
-@@ -496,3 +567,92 @@ printf '%s\\n' '[{"number":42,"headRefName":"feature","baseRefName":"main","isCr
+@@ -496,3 +586,92 @@ printf '%s\\n' '[{"number":42,"headRefName":"feature","baseRefName":"main","isCr
    });
 
  });
@@ -69681,7 +69705,7 @@ index 4e58938389bb8ac6f3728aea65c56e30ed047a5e..a95454b26adae0a8a36bf846d24e9635
 +  });
 +});
 diff --git a/skills/poteto-mode/scripts/watch-pr/github.ts b/skills/poteto-mode/scripts/watch-pr/github.ts
-index 123a33b19f807cff4c641fff3d44f9a02ba449e0..58ef4bb855fa2564592a041af3f3fb6423f00fce 100644
+index 123a33b19f807cff4c641fff3d44f9a02ba449e0..717ed7b9524b9250ac36980a050fb8ad77c944c5 100644
 --- a/skills/poteto-mode/scripts/watch-pr/github.ts
 +++ b/skills/poteto-mode/scripts/watch-pr/github.ts
 @@ -21,19 +21,26 @@ export class WatcherQueryError extends Error {
@@ -69759,7 +69783,7 @@ index 123a33b19f807cff4c641fff3d44f9a02ba449e0..58ef4bb855fa2564592a041af3f3fb64
 +): Promise<unknown> {
 +  const result = await run(argv, signal);
 +  if (result.code !== 0) {
-+    if (/Could not resolve to a (PullRequest|Repository)\b/.test(result.stderr))
++    if (/Could not resolve to a (PullRequest|Repository)\b|no pull requests found for branch/.test(result.stderr))
 +      throw new WatcherQueryError({
 +        kind: "not-found",
 +        retryable: false,
@@ -70178,10 +70202,36 @@ index 966b7536754602e2550bf7245eed2124af623b76..81b6b9a85a1370d100251adaa45048b9
 +  });
 +});
 diff --git a/skills/poteto-mode/scripts/watch-pr/policy.ts b/skills/poteto-mode/scripts/watch-pr/policy.ts
-index 8179f2d8ba5bf675feb3b1449161360827031518..b35417b1febd4745df3adfe3322c02694c6e7756 100644
+index 8179f2d8ba5bf675feb3b1449161360827031518..6a09a2f150e60ed5442923f23b46e3263874265e 100644
 --- a/skills/poteto-mode/scripts/watch-pr/policy.ts
 +++ b/skills/poteto-mode/scripts/watch-pr/policy.ts
-@@ -367,9 +367,10 @@ async function pollUntilTerminal<V>(args: {
+@@ -284,11 +284,14 @@ export interface VerdictStamp<M extends T.WatchMode = T.WatchMode> {
+     mode: M2
+   ): Envelope<M2> & P;
+ }
++export interface SequenceCounter {
++  value: number;
++}
+ export function verdictFactory<M extends T.WatchMode>(
+   clock: WatchClock,
+-  mode: M
++  mode: M,
++  sequence: SequenceCounter = { value: 0 }
+ ): VerdictStamp<M> {
+-  let sequence = 0;
+   function stamp<const P extends VerdictPayload>(payload: P): Envelope<M> & P;
+   function stamp<const P extends VerdictPayload, M2 extends T.WatchMode>(
+     payload: P,
+@@ -300,7 +303,7 @@ export function verdictFactory<M extends T.WatchMode>(
+   ): Envelope<T.WatchMode> & P {
+     return {
+       schemaVersion: 1,
+-      sequence: (sequence += 1),
++      sequence: (sequence.value += 1),
+       observedAt: clock.observedAt(),
+       mode: override ?? mode,
+       ...payload,
+@@ -367,9 +370,10 @@ async function pollUntilTerminal<V>(args: {
    readonly options: T.PollingOptions;
    readonly stamp: VerdictStamp;
    readonly step: () => Promise<StepResult<V>>;
@@ -70193,13 +70243,14 @@ index 8179f2d8ba5bf675feb3b1449161360827031518..b35417b1febd4745df3adfe3322c0269
    const sleep = async (seconds: number): Promise<void> => {
      const remaining = args.options.timeout > 0
        ? Math.max(0, args.options.timeout - (args.dependencies.clock.now() - started))
-@@ -420,14 +421,33 @@ async function pollUntilTerminal<V>(args: {
+@@ -420,14 +424,35 @@ async function pollUntilTerminal<V>(args: {
      }
    }
  }
 +export function queryUntilAnswered<V>(args: {
 +  readonly dependencies: RunDependencies;
 +  readonly mode: T.WatchMode;
++  readonly sequence: SequenceCounter;
 +  readonly statusOnly: boolean;
 +  readonly options: T.PollingOptions;
 +  readonly startedAt?: number;
@@ -70208,7 +70259,7 @@ index 8179f2d8ba5bf675feb3b1449161360827031518..b35417b1febd4745df3adfe3322c0269
 +  return pollUntilTerminal({
 +    dependencies: args.dependencies,
 +    options: args.statusOnly ? { ...args.options, maxQueryErrors: 1 } : args.options,
-+    stamp: verdictFactory(args.dependencies.clock, args.mode),
++    stamp: verdictFactory(args.dependencies.clock, args.mode, args.sequence),
 +    step: async () => ({ kind: "terminal", verdict: { kind: "answered", value: await args.query() } as const }),
 +    startedAt: args.startedAt,
 +  });
@@ -70221,13 +70272,15 @@ index 8179f2d8ba5bf675feb3b1449161360827031518..b35417b1febd4745df3adfe3322c0269
    readonly statusOnly: boolean;
    readonly options: T.PollingOptions;
 +  readonly startedAt?: number;
++  readonly sequence?: SequenceCounter;
  }): Promise<T.TerminalVerdict> {
-   const stamp = verdictFactory(args.dependencies.clock, args.mode);
+-  const stamp = verdictFactory(args.dependencies.clock, args.mode);
++  const stamp = verdictFactory(args.dependencies.clock, args.mode, args.sequence);
 +  const noChecksSince = new Map<string, number>();
    const step = async (): Promise<StepResult<T.TerminalVerdict>> => {
      const rows: T.PrSnapshot[] = [];
      for (const context of args.contexts)
-@@ -461,6 +481,22 @@ export async function runSimple(args: {
+@@ -461,6 +486,22 @@ export async function runSimple(args: {
            args.mode
          )
        );
@@ -70250,7 +70303,7 @@ index 8179f2d8ba5bf675feb3b1449161360827031518..b35417b1febd4745df3adfe3322c0269
      const decision =
        args.mode === "single"
          ? classifyPr(complete[0], args.options.allowDraft)
-@@ -470,6 +506,33 @@ export async function runSimple(args: {
+@@ -470,6 +511,33 @@ export async function runSimple(args: {
          kind: "terminal",
          verdict: blockerVerdict(stamp, decision.blocker),
        };
@@ -70284,7 +70337,7 @@ index 8179f2d8ba5bf675feb3b1449161360827031518..b35417b1febd4745df3adfe3322c0269
      if (decision.kind === "ready" || decision.kind === "merged")
        return {
          kind: "terminal",
-@@ -518,9 +581,12 @@ export async function runSimple(args: {
+@@ -518,9 +586,12 @@ export async function runSimple(args: {
    };
    return pollUntilTerminal({
      dependencies: args.dependencies,
@@ -70298,7 +70351,7 @@ index 8179f2d8ba5bf675feb3b1449161360827031518..b35417b1febd4745df3adfe3322c0269
    });
  }
  export type QueueWork =
-@@ -540,7 +606,8 @@ export interface QueueState {
+@@ -540,7 +611,8 @@ export interface QueueState {
  }
  export const createQueueState = (
    queue: T.NonEmpty<T.PrContext>,
@@ -70308,7 +70361,7 @@ index 8179f2d8ba5bf675feb3b1449161360827031518..b35417b1febd4745df3adfe3322c0269
  ): QueueState => ({
    queue,
    snapshots: new Map(),
-@@ -548,7 +615,7 @@ export const createQueueState = (
+@@ -548,7 +620,7 @@ export const createQueueState = (
    nextSweepAt: now,
    frontier: null,
    lastWaitKey: null,
@@ -70317,19 +70370,22 @@ index 8179f2d8ba5bf675feb3b1449161360827031518..b35417b1febd4745df3adfe3322c0269
  });
  const orderedRows = (state: QueueState): T.PrSnapshot[] =>
    state.queue.flatMap((context) => {
-@@ -714,8 +781,10 @@ export async function runQueued(args: {
+@@ -714,9 +786,12 @@ export async function runQueued(args: {
    readonly dependencies: RunDependencies;
    readonly contexts: T.NonEmpty<T.PrContext>;
    readonly options: T.PollingOptions;
 +  readonly startedAt?: number;
++  readonly sequence?: SequenceCounter;
  }): Promise<T.QueueTerminalVerdict> {
 -  let state = createQueueState(args.contexts, args.dependencies.clock.now());
+-  const stamp = verdictFactory(args.dependencies.clock, "queued-stack");
 +  const now = args.dependencies.clock.now();
 +  let state = createQueueState(args.contexts, now, args.startedAt ?? now);
-   const stamp = verdictFactory(args.dependencies.clock, "queued-stack");
++  const stamp = verdictFactory(args.dependencies.clock, "queued-stack", args.sequence);
    args.dependencies.emit(
      stamp({ kind: "QUEUE", terminal: false, queue: args.contexts })
-@@ -838,5 +907,6 @@ export async function runQueued(args: {
+   );
+@@ -838,5 +913,6 @@ export async function runQueued(args: {
      options: args.options,
      stamp,
      step,
