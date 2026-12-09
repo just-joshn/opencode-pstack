@@ -21,9 +21,6 @@ import {
 import { renderJson, renderPretty } from "./render.ts";
 import type * as T from "./types.ts";
 import { nonEmpty, parsePrNumber } from "./types.ts";
-
-const MAX_TIMER_DELAY_MS = 2_147_483_647;
-
 export interface CliOptions {
   readonly owner: string | null;
   readonly repo: string | null;
@@ -158,13 +155,10 @@ export interface CliRuntime {
   readonly clock: WatchClock;
   readonly stdout: (value: string) => void;
   readonly stderr: (value: string) => void;
-  readonly cancel?: () => void;
 }
 function realRuntime(): CliRuntime {
-  const controller = new AbortController();
   return {
-    reader: new GhGitHubReader(controller.signal),
-    cancel: () => controller.abort(new Error("watch-pr deadline passed")),
+    reader: new GhGitHubReader(),
     clock: {
       now: () => performance.now() / 1_000,
       observedAt: () => new Date().toISOString(),
@@ -188,56 +182,8 @@ export async function main(
     return error.exitCode === 0 ? 0 : 64;
   }
   const render = options.pretty ? renderPretty : renderJson;
-  const timeout = options.polling.timeout;
-  const startedAt = runtime.clock.now();
-  const progress = progressTracker(options.mode);
-  let done = false;
-  const emit = (verdict: T.ProgressVerdict): void => {
-    if (done) return;
-    progress.observe(verdict);
+  const emit = (verdict: T.ProgressVerdict): void =>
     runtime.stdout(render(verdict));
-  };
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<"deadline">((resolve) => {
-    if (timeout === 0) return;
-    const expiresAt = performance.now() + timeout * 1_000;
-    const schedule = (): void => {
-      const remaining = expiresAt - performance.now();
-      if (remaining <= 0) resolve("deadline");
-      else timer = setTimeout(schedule, Math.min(Math.ceil(remaining), MAX_TIMER_DELAY_MS));
-    };
-    schedule();
-  });
-  const work = watch(options, runtime, emit, startedAt);
-  const outcome = await Promise.race([work, deadline]).finally(() => {
-    done = true;
-    clearTimeout(timer);
-  });
-  if (outcome === "deadline") runtime.cancel?.();
-  const verdict: T.TerminalVerdict =
-    outcome === "deadline" ||
-    (timeout > 0 &&
-      outcome.kind !== "TIMEOUT" &&
-      runtime.clock.now() - startedAt >= timeout)
-      ? {
-          ...verdictFactory(runtime.clock, options.mode)({
-            kind: "TIMEOUT",
-            terminal: true,
-            exitCode: 5,
-            reason: progress.timeoutReason(),
-          }),
-          sequence: progress.lastSequence() + 1,
-        }
-      : outcome;
-  runtime.stdout(render(verdict));
-  return verdict.exitCode;
-}
-async function watch(
-  options: CliOptions,
-  runtime: CliRuntime,
-  emit: (verdict: T.ProgressVerdict) => void,
-  startedAt: number
-): Promise<T.TerminalVerdict> {
   let contexts: T.NonEmpty<T.PrContext>;
   try {
     const seed = await resolveContext({
@@ -253,53 +199,25 @@ async function watch(
         : await discoverStack(runtime.reader, seed));
   } catch (error) {
     if (!(error instanceof WatcherQueryError)) throw error;
-    return statusQueryVerdict(
+    const verdict = statusQueryVerdict(
       verdictFactory(runtime.clock, options.mode),
       1,
       error.failure
     );
+    runtime.stdout(render(verdict));
+    return verdict.exitCode;
   }
   const dependencies = { reader: runtime.reader, clock: runtime.clock, emit };
-  return options.mode === "queued-stack" && !options.statusOnly
-    ? runQueued({ dependencies, contexts, options: options.polling, startedAt })
-    : runSimple({
-        dependencies,
-        contexts,
-        mode: options.mode,
-        statusOnly: options.statusOnly,
-        options: options.polling,
-        startedAt,
-      });
-}
-function progressTracker(mode: T.WatchMode) {
-  let sequence = 0;
-  let reason: T.TimeoutVerdict["reason"] = { kind: "no-status" };
-  let frontier: T.PrContext | null = null;
-  let unmerged: number | null = null;
-  return {
-    lastSequence: () => sequence,
-    timeoutReason: () => reason,
-    observe(verdict: T.ProgressVerdict): void {
-      sequence = verdict.sequence;
-      if (verdict.kind === "RETRY") {
-        reason = { kind: "status-unavailable", failure: verdict.failure };
-        return;
-      }
-      if (verdict.kind === "STATUS" && verdict.reason === "whole-stack-sweep")
-        unmerged = verdict.rows.filter((row) => row.kind !== "merged").length;
-      if (verdict.kind === "ADVANCE") {
-        frontier = verdict.frontier;
-        unmerged = verdict.remaining;
-      }
-      if (verdict.kind === "WAITING") {
-        frontier = verdict.frontier;
-        if (verdict.reason.kind === "merge-queue")
-          unmerged = verdict.reason.unmergedCount;
-        else if (mode !== "queued-stack")
-          reason = { kind: "pending-checks", pending: verdict.reason.pending };
-      }
-      if (mode === "queued-stack" && frontier !== null && unmerged !== null)
-        reason = { kind: "queued-stack", frontier, unmergedCount: unmerged };
-    },
-  };
+  const verdict =
+    options.mode === "queued-stack" && !options.statusOnly
+      ? await runQueued({ dependencies, contexts, options: options.polling })
+      : await runSimple({
+          dependencies,
+          contexts,
+          mode: options.mode,
+          statusOnly: options.statusOnly,
+          options: options.polling,
+        });
+  runtime.stdout(render(verdict));
+  return verdict.exitCode;
 }

@@ -29,24 +29,11 @@ export class ChecksUnavailable extends WatcherQueryError {
 }
 const firstLine = (value: string): string =>
   value.trim().split(/\r?\n/, 1)[0]?.slice(0, 240) ?? "";
-function run(
-  argv: readonly [string, ...string[]],
-  signal?: AbortSignal
-): Promise<CommandResult> {
+function run(argv: readonly [string, ...string[]]): Promise<CommandResult> {
   return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(signal.reason);
     const child = spawn(argv[0], argv.slice(1), {
       stdio: ["ignore", "pipe", "pipe"],
     });
-    const abort = (): void => {
-      child.kill("SIGKILL");
-      // A wrapper's descendants can keep these pipes open after it exits.
-      child.stdout.destroy();
-      child.stderr.destroy();
-      reject(signal?.reason);
-    };
-    signal?.addEventListener("abort", abort, { once: true });
-    child.on("close", () => signal?.removeEventListener("abort", abort));
     let stdout = "";
     let stderr = "";
     child.stdout.setEncoding("utf8");
@@ -57,20 +44,7 @@ function run(
     child.stderr.on("data", (chunk: string) => {
       stderr += chunk;
     });
-    child.on("error", (error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") return reject(error);
-      reject(
-        new WatcherQueryError({
-          kind: "command-exit",
-          retryable: false,
-          code: 127,
-          detail:
-            argv[0] === "gh"
-              ? "gh not found on PATH; install the GitHub CLI (https://cli.github.com) and run `gh auth login`"
-              : `${argv[0]} not found on PATH`,
-        })
-      );
-    });
+    child.on("error", reject);
     child.on("close", (code) => resolve({ code: code ?? -1, stdout, stderr }));
   });
 }
@@ -85,25 +59,16 @@ function parseJson(text: string, label: string): unknown {
     });
   }
 }
-const isAuthFailure = (result: CommandResult): boolean =>
-  result.code === 4 ||
-  /gh auth login|not logged in|bad credentials|HTTP 401/i.test(result.stderr);
-async function runJson(
-  argv: readonly [string, ...string[]],
-  signal?: AbortSignal
-): Promise<unknown> {
-  const result = await run(argv, signal);
-  if (result.code !== 0) {
-    const authFailure = isAuthFailure(result);
+async function runJson(argv: readonly [string, ...string[]]): Promise<unknown> {
+  const result = await run(argv);
+  if (result.code !== 0)
     throw new WatcherQueryError({
       kind: "command-exit",
-      retryable: !authFailure,
+      retryable: true,
       code: result.code,
-      detail: authFailure
-        ? "gh is not authenticated; run `gh auth login`"
-        : firstLine(result.stderr) || `${argv.join(" ")} exited ${result.code}`,
+      detail:
+        firstLine(result.stderr) || `${argv.join(" ")} exited ${result.code}`,
     });
-  }
   return parseJson(result.stdout, argv.join(" "));
 }
 function raw(value: unknown): string {
@@ -491,25 +456,15 @@ function graphqlArgs(
 }
 
 export class GhGitHubReader implements T.GitHubReader {
-  readonly #signal: AbortSignal | undefined;
-  constructor(signal?: AbortSignal) {
-    this.#signal = signal;
-  }
-  private run(argv: readonly [string, ...string[]]): Promise<CommandResult> {
-    return run(argv, this.#signal);
-  }
-  private json(argv: readonly [string, ...string[]]): Promise<unknown> {
-    return runJson(argv, this.#signal);
-  }
   async originRepo(): Promise<T.Repository | null> {
-    const result = await this.run(["git", "remote", "get-url", "origin"]);
+    const result = await run(["git", "remote", "get-url", "origin"]);
     return result.code === 0 ? parseRemote(result.stdout) : null;
   }
   async currentPr(pr: T.PrNumber | null): Promise<T.PrContext> {
     const argv: [string, ...string[]] = ["gh", "pr", "view"];
     if (pr !== null) argv.push(String(pr));
     argv.push("--json", "number,url");
-    const object = record(await this.json(argv), "current PR");
+    const object = record(await runJson(argv), "current PR");
     const parsed = parsePrUrl(string(object.url, "current PR.url"));
     return {
       ...parsed,
@@ -518,7 +473,7 @@ export class GhGitHubReader implements T.GitHubReader {
   }
   async pullRequest(context: T.PrContext): Promise<T.PullRequestFacts> {
     return parsePullRequest(
-      await this.json([
+      await runJson([
         "gh",
         "pr",
         "view",
@@ -534,7 +489,7 @@ export class GhGitHubReader implements T.GitHubReader {
   async openPullRequests(
     repository: T.Repository
   ): Promise<readonly T.OpenPullRequest[]> {
-    const value = await this.json([
+    const value = await runJson([
       "gh",
       "pr",
       "list",
@@ -566,7 +521,7 @@ export class GhGitHubReader implements T.GitHubReader {
     });
   }
   async checksFastPath(context: T.PrContext): Promise<T.ChecksFastPath> {
-    const result = await this.run([
+    const result = await run([
       "gh",
       "pr",
       "checks",
@@ -593,7 +548,7 @@ export class GhGitHubReader implements T.GitHubReader {
   ): Promise<T.RollupPage> {
     const argv = graphqlArgs(PR_CHECK_ROLLUP_QUERY, context);
     if (after !== null) argv.push("-f", `after=${after}`);
-    const value = await this.json(argv);
+    const value = await runJson(argv);
     const commits = list(
       at(value, ["data", "repository", "pullRequest", "commits", "nodes"]),
       "commits.nodes"
@@ -627,12 +582,12 @@ export class GhGitHubReader implements T.GitHubReader {
   ): Promise<T.ReviewThreadPage> {
     const argv = graphqlArgs(REVIEW_THREADS_QUERY, context);
     if (after !== null) argv.push("-f", `after=${after}`);
-    return parseReviewThreadPage(await this.json(argv));
+    return parseReviewThreadPage(await runJson(argv));
   }
   async commitRollups(
     context: T.PrContext
   ): Promise<readonly T.CommitRollup[]> {
-    const value = await this.json(graphqlArgs(PR_COMMIT_STATUS_QUERY, context));
+    const value = await runJson(graphqlArgs(PR_COMMIT_STATUS_QUERY, context));
     const commits = list(
       at(value, ["data", "repository", "pullRequest", "commits", "nodes"]),
       "commits.nodes"
@@ -718,45 +673,49 @@ export function orderStack(
   context: T.PrContext,
   open: readonly T.OpenPullRequest[]
 ): T.NonEmpty<T.PrContext> {
-  const sorted = [...open].sort((a, b) => a.number - b.number);
-  const start = sorted.find((pr) => pr.number === context.number);
-  if (start === undefined) return [context];
+  const byNumber = new Map(open.map((pr) => [pr.number, pr]));
   // A base ref belongs to this repository. A fork head with the same name
   // cannot be its parent, even when that name is the default branch.
-  const parentsOf = (pr: T.OpenPullRequest) =>
-    sorted.filter(
-      (parent) =>
-        parent !== pr &&
-        !parent.isCrossRepository &&
-        parent.headRefName === pr.baseRefName
-    );
-  const childrenOf = (pr: T.OpenPullRequest) =>
-    pr.isCrossRepository
-      ? []
-      : sorted.filter(
-          (child) => child !== pr && child.baseRefName === pr.headRefName
-        );
-  const component = new Set([start]);
-  for (const pr of component)
-    for (const next of [...parentsOf(pr), ...childrenOf(pr)]) component.add(next);
-  const members = sorted.filter((pr) => component.has(pr));
-  const ordered: T.OpenPullRequest[] = [];
-  const placed = new Set<T.OpenPullRequest>();
-  const place = (pr: T.OpenPullRequest): void => {
-    placed.add(pr);
-    ordered.push(pr);
-    for (const child of childrenOf(pr))
-      if (!placed.has(child) && parentsOf(child).every((p) => placed.has(p)))
-        place(child);
+  const byHead = new Map(
+    open.filter((pr) => !pr.isCrossRepository).map((pr) => [pr.headRefName, pr])
+  );
+  const children = new Map<string, T.OpenPullRequest[]>();
+  for (const pr of open)
+    children.set(pr.baseRefName, [...(children.get(pr.baseRefName) ?? []), pr]);
+  for (const values of children.values())
+    values.sort((a, b) => a.number - b.number);
+  const start = byNumber.get(context.number);
+  if (start === undefined) return [context];
+  const down: T.OpenPullRequest[] = [];
+  let current = start;
+  while (byHead.has(current.baseRefName)) {
+    const parent = byHead.get(current.baseRefName);
+    if (parent === undefined) break;
+    down.push(parent);
+    current = parent;
+  }
+  const seen = new Set<T.PrNumber>([
+    ...down.map((pr) => pr.number),
+    start.number,
+  ]);
+  const up: T.OpenPullRequest[] = [];
+  const visit = (parent: T.OpenPullRequest): void => {
+    if (parent.isCrossRepository) return;
+    for (const child of children.get(parent.headRefName) ?? []) {
+      if (seen.has(child.number)) continue;
+      seen.add(child.number);
+      up.push(child);
+      visit(child);
+    }
   };
-  for (const pr of members)
-    if (!placed.has(pr) && parentsOf(pr).length === 0) place(pr);
-  // Cycles can leave PRs without a root.
-  for (const pr of members) if (!placed.has(pr)) place(pr);
+  visit(start);
   return (
-    nonEmpty(ordered.map((pr) => ({ ...context, number: pr.number }))) ?? [
-      context,
-    ]
+    nonEmpty(
+      [...down.reverse(), start, ...up].map((pr) => ({
+        ...context,
+        number: pr.number,
+      }))
+    ) ?? [context]
   );
 }
 export async function discoverStack(

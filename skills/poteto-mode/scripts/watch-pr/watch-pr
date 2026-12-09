@@ -1,15 +1,6 @@
-#!/bin/sh
-self=$0
-while [ -L "$self" ]; do
-  link=$(readlink "$self")
-  case $link in
-    /*) self=$link ;;
-    *) self=$(dirname "$self")/$link ;;
-  esac
-done
-dir=$(cd "$(dirname "$self")" && pwd -P) || exit 1
-if ! command -v bun >/dev/null 2>&1; then
-  echo "watch-pr needs Bun (https://bun.sh). Install it and make sure \`bun\` is on PATH." >&2
-  exit 127
-fi
-exec bun "$dir/entry.ts" "$@"
+#!/usr/bin/env bun
+import { ensureDependenciesInstalled } from "../bootstrap.ts";
+
+ensureDependenciesInstalled();
+const { main } = await import("./cli.ts");
+process.exitCode = await main(process.argv.slice(2));

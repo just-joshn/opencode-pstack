@@ -12,14 +12,6 @@ import { check, messageOf } from "./run.ts";
 
 const [mode, stage, ...rest] = process.argv.slice(2);
 
-async function importView(file: string): Promise<Record<string, unknown>> {
-  const url = pathToFileURL(path.resolve(file)).href;
-  if (process.versions.bun || process.versions.deno) return import(url);
-  // Top-level await avoids Node 26's stderr excerpt for primitive throws during synchronous ESM evaluation.
-  const wrapper = `export * as view from ${JSON.stringify(url)};\nawait undefined;\n`;
-  return (await import(`data:text/javascript,${encodeURIComponent(wrapper)}`)).view;
-}
-
 try {
   const draft = path.join(stage, "draft");
   let exit: number;
@@ -27,7 +19,7 @@ try {
   if (mode === "lean") {
     const [leanFile, theorem, tacticsFlag, viewFile] = rest;
     const view = checkLeanView(
-      viewFile ? await importView(viewFile) : {},
+      viewFile ? await import(pathToFileURL(path.resolve(viewFile)).href) : {},
       inspect,
     );
     const facts = await extractFacts({ file: leanFile, theorem });
@@ -46,7 +38,7 @@ try {
   } else {
     const [specFile, configFile, viewFile] = rest;
     const view = checkView(
-      viewFile ? await importView(viewFile) : {},
+      viewFile ? await import(pathToFileURL(path.resolve(viewFile)).href) : {},
       inspect,
     );
     const compiled = compile(await check(specFile, configFile), view);

@@ -215,7 +215,7 @@ export type QueryFailure =
     }
   | {
       readonly kind: "command-exit";
-      readonly retryable: boolean;
+      readonly retryable: true;
       readonly detail: string;
       readonly code: number;
     }
@@ -338,7 +338,6 @@ export type TimeoutVerdict = Terminal<"TIMEOUT", 5> & {
         readonly pending: NonEmpty<PendingCheck>;
       }
     | { readonly kind: "status-unavailable"; readonly failure: QueryFailure }
-    | { readonly kind: "no-status" }
     | {
         readonly kind: "queued-stack";
         readonly frontier: PrContext;

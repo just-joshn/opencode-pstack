@@ -440,48 +440,6 @@ describe("context and stack discovery", () => {
     ]);
     expect(ordered.map((item) => Number(item.number))).toEqual([41, 42, 43]);
   });
-  it("returns the same connected stack from every seed", () => {
-    const open = [
-      { number: parsePrNumber(3), headRefName: "b", baseRefName: "parent", isCrossRepository: false },
-      { number: parsePrNumber(1), headRefName: "parent", baseRefName: "main", isCrossRepository: false },
-      { number: parsePrNumber(4), headRefName: "c", baseRefName: "a", isCrossRepository: false },
-      { number: parsePrNumber(2), headRefName: "a", baseRefName: "parent", isCrossRepository: false },
-      { number: parsePrNumber(9), headRefName: "other", baseRefName: "main", isCrossRepository: false },
-    ];
-    for (const seed of [1, 2, 3, 4])
-      expect(
-        orderStack({ ...context, number: parsePrNumber(seed) }, open).map(
-          (item) => Number(item.number)
-        )
-      ).toEqual([1, 2, 4, 3]);
-  });
-  it("includes both shared-head parents of a dependent PR from every seed", () => {
-    const open = [
-      { number: parsePrNumber(1), headRefName: "parent", baseRefName: "main", isCrossRepository: false },
-      { number: parsePrNumber(2), headRefName: "child", baseRefName: "parent", isCrossRepository: false },
-      { number: parsePrNumber(3), headRefName: "parent", baseRefName: "release", isCrossRepository: false },
-      { number: parsePrNumber(9), headRefName: "other", baseRefName: "main", isCrossRepository: false },
-    ];
-    for (const seed of [1, 2, 3])
-      expect(
-        orderStack({ ...context, number: parsePrNumber(seed) }, open).map(
-          (item) => Number(item.number)
-        )
-      ).toEqual([1, 3, 2]);
-  });
-  it("returns the same order from every seed of a branch cycle", () => {
-    const open = [
-      { number: parsePrNumber(1), headRefName: "a", baseRefName: "b", isCrossRepository: false },
-      { number: parsePrNumber(2), headRefName: "b", baseRefName: "a", isCrossRepository: false },
-      { number: parsePrNumber(3), headRefName: "c", baseRefName: "b", isCrossRepository: false },
-    ];
-    for (const seed of [1, 2, 3])
-      expect(
-        orderStack({ ...context, number: parsePrNumber(seed) }, open).map(
-          (item) => Number(item.number)
-        )
-      ).toEqual([1, 2, 3]);
-  });
   it("does not use a fork's same-named head as a stack parent", () => {
     const ordered = orderStack(context, [
       { number: parsePrNumber(41), headRefName: "base-feature", baseRefName: "main", isCrossRepository: true },
@@ -537,57 +495,4 @@ printf '%s\\n' '[{"number":42,"headRefName":"feature","baseRefName":"main","isCr
     }
   });
 
-});
-
-describe("gh failures that retrying cannot fix", () => {
-  const readOpenPrs = (path: string) => {
-    const program = `import { GhGitHubReader } from ${JSON.stringify(import.meta.dir + "/github.ts")};
-      try { await new GhGitHubReader().openPullRequests({ owner: "o", repo: "r" }); }
-      catch (e) { console.log(JSON.stringify(e.failure)); }`;
-    const child = spawnSync(process.execPath, ["-e", program], {
-      encoding: "utf8", timeout: 5000, env: { ...process.env, PATH: path },
-    });
-    expect(child.error).toBeUndefined();
-    return JSON.parse(child.stdout);
-  };
-
-  it("treats an unauthenticated gh as non-retryable", () => {
-    const directory = mkdtempSync(join(tmpdir(), "watch-pr-auth-"));
-    try {
-      writeFileSync(join(directory, "gh"), `#!/bin/sh
-echo "To get started with GitHub CLI, please run:  gh auth login" >&2
-exit 4
-`, { mode: 0o755 });
-      const failure = readOpenPrs(directory + ":" + process.env.PATH);
-      expect(failure.retryable).toBe(false);
-      expect(failure.detail).toContain("gh auth login");
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
-  });
-
-  it("keeps other gh exits retryable", () => {
-    const directory = mkdtempSync(join(tmpdir(), "watch-pr-flaky-"));
-    try {
-      writeFileSync(join(directory, "gh"), `#!/bin/sh
-echo "HTTP 502: Bad Gateway" >&2
-exit 1
-`, { mode: 0o755 });
-      expect(readOpenPrs(directory + ":" + process.env.PATH).retryable).toBe(true);
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
-  });
-
-  it("treats a missing gh as non-retryable instead of crashing", () => {
-    const directory = mkdtempSync(join(tmpdir(), "watch-pr-nogh-"));
-    try {
-      const failure = readOpenPrs(directory);
-      expect(failure.retryable).toBe(false);
-      expect(failure.code).toBe(127);
-      expect(failure.detail).toContain("gh not found");
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
-  });
 });

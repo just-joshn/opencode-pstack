@@ -1,43 +1,38 @@
 {
-  "name": "@justjoshn/opencode-pstack",
-  "version": "0.8.2",
-  "description": "Cursor pstack skills and agents for OpenCode V2",
+  "name": "opencode-pstack",
+  "version": "1.0.0",
+  "description": "Native OpenCode v2 plugin providing full parity with Cursor's pstack plugin and its cursor-team-kit dependencies",
   "type": "module",
   "license": "MIT",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/just-joshn/opencode-pstack.git"
-  },
   "exports": {
-    ".": "./index.mjs"
+    ".": "./src/index.ts"
   },
   "files": [
-    "CHANGELOG.md",
-    "index.mjs",
-    "mentions.mjs",
-    "agents",
+    "src",
     "skills",
+    "agents",
     "docs/guide",
     "docs/harness",
     "LICENSES",
-    "!skills/statechart/scripts/dist",
-    "!skills/statechart/scripts/test/*",
-    "skills/statechart/scripts/test/lean-corpus",
-    "!**/node_modules"
+    "LICENSE",
+    "README.md"
   ],
   "scripts": {
-    "test": "node scripts/check-pstack-docs.mjs && node --test test/install.test.mjs"
+    "typecheck": "tsc --noEmit",
+    "generate": "node scripts/generate-opencode-pstack.mjs",
+    "check:upstream": "node scripts/generate-opencode-pstack.mjs --check",
+    "check:parity": "node scripts/verify-parity.mjs",
+    "test:unit": "node --test test/unit.test.mjs",
+    "test:integration": "node --test test/parity.test.mjs",
+    "test": "npm run typecheck && npm run check:upstream && npm run check:parity && npm run test:unit && npm run test:integration"
   },
   "dependencies": {
-    "yaml": "2.9.1",
-    "commander": "14.0.0"
+    "@opencode/plugin": "2.5.0",
+    "yaml": "^2.7.0"
   },
   "devDependencies": {
-    "@opencode/cli": "2.4.5"
-  },
-  "publishConfig": {
-    "access": "public",
-    "provenance": true,
-    "registry": "https://registry.npmjs.org"
+    "@opencode/cli": "2.5.0",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.8.0"
   }
 }
