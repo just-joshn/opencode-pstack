@@ -9,7 +9,7 @@ pstack skills use Cursor names. In OpenCode, read this file once per session, th
 | `Task` | `subagent`. Supply `agent`, `description`, and `prompt` (plus optional `model` and `sessionID`). Record the returned `sessionID`. |
 | `AskQuestion` | `question` when the client supports interactive prompts. In headless `opencode run`, `question` is auto-rejected, so ask in plain text. |
 | Open a todolist, or copy steps into the todolist tool | Use `todowrite` if enabled (`experimental.todo: true`). Otherwise keep the checklist in your reply and update it at each phase. |
-| `Run another pstack skill` (`/name` or "the **name** skill") | Call the `skill` tool with `{ "id": "<name>" }`. `disable-model-invocation: true` hides a skill from the advertised list (`autoinvoke: false`) while still allowing explicit loading by ID. If `skill` is unavailable, `read` `<pstack>/skills/<name>/SKILL.md`. Tell the user to type `/<name>`, `/pstack:<name>`, or `@<name>`. A principle cited as "the **x** principle skill" has ID `principle-x`. |
+| Run another pstack skill (`/name` or "the **name** skill") | Call the `skill` tool with `{ "id": "<name>" }`. `disable-model-invocation: true` hides a skill from the advertised list (`autoinvoke: false`) while still allowing explicit loading by ID. If `skill` is unavailable, `read` `<pstack>/skills/<name>/SKILL.md`. Tell the user to type `/<name>`, `/pstack:<name>`, or `@<name>`. A principle cited as "the **x** principle skill" has ID `principle-x`. |
 | `Read`, `Write`, `Edit`, `Bash` | `read`, `write`, `edit` (or `patch`), `shell`. |
 | `Grep`, `Glob` | `grep`, `glob` (or `shell` with `rg` when not exposed). |
 
