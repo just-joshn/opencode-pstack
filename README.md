@@ -37,7 +37,7 @@ The plugin registers two subagents without pinned model slugs so each inherits t
 
 ## Regenerate and verify parity
 
-The vendored tree (63 skills, 2 agents, 17 guide assets, and 2 licenses, totaling 629 generated files) is built from [`cursor/plugins`](https://github.com/cursor/plugins) at commit `cdc384e8db8b16cd19717e2d12ed5597c10eaeeb`.
+The vendored tree (63 skills, 2 agents, 17 guide assets, and 2 licenses, totaling 629 generated files) is built from [`cursor/plugins`](https://github.com/cursor/plugins) at commit `1d1b72adc74c5cfef7a5fbcf8efffb6987f925ce`.
 
 ```sh
 node scripts/generate-opencode-pstack.mjs /path/to/cursor-plugins --check
@@ -50,4 +50,4 @@ npm test
 2. `npm run check:upstream` verifies the 629 generated files match the pinned `cursor/plugins` commit.
 3. `npm run check:parity` audits the SDK contract, skill and agent inventory, guide assets, adapter coverage against `claude-code.md`, and all internal Markdown links and heading anchors.
 4. `npm run test:unit` runs unit tests for mention parsing, permission evaluation, path boundaries, and malformed profile handling.
-5. `npm run test:integration` packs a tarball, installs it with `npm install --omit=dev`, starts a real OpenCode v2.5.0 server, and runs 11 end-to-end tests against live HTTP APIs and CLI commands.
+5. `npm run test:integration` packs a tarball, installs it with `npm install --omit=dev`, starts a real OpenCode v2.5.0 server, and runs 12 end-to-end tests against live HTTP APIs and CLI commands.

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { parse, stringify } from "yaml";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const PINNED_COMMIT = "cdc384e8db8b16cd19717e2d12ed5597c10eaeeb";
+const PINNED_COMMIT = "1d1b72adc74c5cfef7a5fbcf8efffb6987f925ce";
 const GITHUB = "https://github.com/cursor/plugins";
 const ADAPTER = "docs/harness/opencode.md";
 const GUIDE = "docs/guide";
