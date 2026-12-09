@@ -30,7 +30,7 @@
   },
   "dependencies": {
     "yaml": "2.9.1",
-    "commander": "14.0.0"
+    "commander": "15.1.0"
   },
   "devDependencies": {
     "@opencode/cli": "2.4.5"
