@@ -1,58 +1,53 @@
-# pstack for OpenCode
+# opencode-pstack
 
-Run [Cursor's pstack skills and playbooks](https://github.com/cursor/plugins/tree/main/pstack) in OpenCode V2. The plugin registers the skills and agents. The [OpenCode adapter](./docs/harness/opencode.md) maps the shared Cursor instructions.
+`opencode-pstack` is a native OpenCode v2 plugin for Cursor's [`pstack`](https://github.com/cursor/plugins/tree/main/pstack) skills, agents, and `cursor-team-kit` dependencies (`deslop`, `control-cli`, and `control-ui`).
+
+The plugin uses `@opencode/plugin` (`Plugin.define`) and ships [the OpenCode adapter](./docs/harness/opencode.md), the OpenCode v2 equivalent of Cursor's [Claude Code adapter](https://github.com/cursor/plugins/blob/main/harness/pstack/claude-code/docs/harness/claude-code.md). Read [the shared pstack guide](./docs/guide/README.md) for workflow examples.
 
 ## Install
 
-Add the package to `plugins` in your `opencode.json` or `opencode.jsonc`. Pin the version so updates happen when you choose.
+Install from a local checkout or a GitHub repository in `opencode.jsonc`:
 
 ```jsonc
 {
-  "plugins": ["@justjoshn/opencode-pstack@0.8.2"]
+	"$schema": "https://opencode.ai/config.json",
+	"plugins": ["/absolute/path/to/opencode-pstack"]
 }
 ```
 
-To try a local checkout, run `npm ci` there and use its absolute path in `plugins` instead. The installed-package tests target OpenCode 2.4.5.
+For a local checkout, install runtime dependencies with `npm install --omit=dev` before pointing `plugins` at the checkout directory. To install from GitHub once merged, run `opencode plugin add github:just-joshn/opencode-pstack`.
 
 ## Use
 
-1. Attach [`@setup-pstack`](./skills/setup-pstack/SKILL.md) to set your budget and confirm model choices. This writes a model rule under your OpenCode configuration directory.
-2. Attach [`@poteto-mode`](./skills/poteto-mode/SKILL.md) and describe your task and how to verify it.
+1. Run `/setup-pstack`, `/pstack:setup-pstack`, or `@setup-pstack` to inspect your live OpenCode models and write `<config>/rules/pstack-models.md`.
+2. Start a task with `/poteto-mode`, `/pstack:poteto-mode`, or `@poteto-mode`, followed by your goal and verification bar.
 
-You can attach any bundled skill by ID. Type the full id, such as `@poteto-help`. Attach several at once with `@tdd @unslop fix the retry bug`. Put every mention at the start of the prompt. A mention typed or pasted later in the prompt attaches only when you pick it from the TUI autocomplete. With the plugin loaded, you can also start a headless prompt with a skill mention:
+The plugin registers all 63 bundled skills (60 from `pstack` and 3 from `cursor-team-kit`) in three places.
 
-```sh
-opencode run "@poteto-mode trace how retry state is stored"
-```
+- Native OpenCode skills through `ctx.skill.transform`. The model discovers skills with `autoinvoke: true` and loads any skill by exact ID through the `skill` tool or `@<skill-id>`.
+- Slash commands through `ctx.command.transform`. Every skill registers `/pstack:<skill-id>`, and also `/<skill-id>` when no existing command uses that name.
+- Headless leading mentions through `ctx.session.hook("prompt")`. Leading `@<skill-id>` mentions attach automatically in `opencode run`.
 
-If you are stuck, attach `@poteto-help` with a question.
+## Bundled agents
 
-If you upgrade from 0.5.0 or earlier, rerun `@setup-pstack`. Those versions kept role choices in `<config>/pstack/models.json`, and nothing reads that file now. Setup offers the old choices as candidates.
+The plugin registers two subagents without pinned model slugs so each inherits the parent model unless the caller passes `model` to `subagent`.
 
-The plugin registers [`pstack/poteto-agent`](./agents/poteto-agent.md) for delegated work and [`pstack/comment-sicko`](./agents/comment-sicko.md) for comment review. Neither agent pins a model. The parent supplies the scoped diff and any relevant history. The reviewer can read and search files. It cannot read `.env` and `.envrc` files, SSH keys, `.aws`, `.gnupg`, `.netrc`, GitHub CLI tokens, or OpenCode's `auth.json`, whether inside the project, outside it, or through a symlink. `.env.example` stays readable. OpenCode checks `grep` against the search pattern rather than the file, so a `grep` over a folder that contains a secret file, such as the project or your home folder, can still return its lines. The parent applies accepted changes.
+- [`pstack/poteto-agent`](./agents/poteto-agent.md). Delegate worker subagent (`mode: subagent`). Denies `question` and reads of `.env` and `.envrc` files, while keeping `*.env.example` readable.
+- [`pstack/comment-sicko`](./agents/comment-sicko.md). Read-only comment reviewer (`mode: subagent`). Allows `read`, `glob`, and `grep`, and denies edits, shell commands, and secret files (including symlink targets), even under a global `allow *` permission rule.
 
-Read the [setup guide](./docs/guide/01-setup.md) for the model rule and [the shared guide](./docs/guide/README.md) for workflow examples. The package also bundles [`@deslop`](./skills/deslop/SKILL.md), [`@control-cli`](./skills/control-cli/SKILL.md), and [`@control-ui`](./skills/control-ui/SKILL.md) from Cursor's `cursor-team-kit`, which `poteto-mode` uses before commits and when verifying a CLI or UI. Their license is in [`LICENSES/cursor-team-kit`](./LICENSES/cursor-team-kit/LICENSE). The [adapter](./docs/harness/opencode.md#cursor-only-features) explains how to handle other Cursor services.
+## Regenerate and verify parity
 
-## Known OpenCode behavior
-
-- The plugin installs no slash commands. Type `@<skill>`. A skill name after `/` is plain text and attaches nothing.
-- `opencode mini` lists no skills in its autocomplete, so type the full id. In the TUI, an agent with the same name as a skill wins the autocomplete.
-- A leading mention attaches any registered skill, including a project skill such as the `verify-<app>` skill that `@create-verification-skill` writes. An unknown mention gets no feedback.
-- List the plugin twice and the first entry wins. The second shows `Duplicate plugin ID` only in `/api/plugin`.
-- A background subagent that hits an `ask` permission waits for you in the TUI. `opencode run` rejects the request automatically, so the subagent is cancelled. Both bundled agents deny `.env` reads instead of asking, so OpenCode's default `.env` prompt never stops them.
-- The Babysit playbook's PR watcher, `watch-pr`, needs [Bun](https://bun.sh).
-
-## Source and tests
-
-The bundle is based on [`cursor/plugins` at `dc596cc`](https://github.com/cursor/plugins/tree/dc596cc050ee187d0a3d67360e764e4c8238f543). [`scripts/vendor-pstack.mjs`](https://github.com/just-joshn/opencode-pstack/blob/main/scripts/vendor-pstack.mjs) reads the pinned source files and applies [`scripts/pstack-vendor.patch`](https://github.com/just-joshn/opencode-pstack/blob/main/scripts/pstack-vendor.patch) to reproduce this repo's OpenCode version of the skills, agents, guide, adapter, and licenses.
-
-Use a local `cursor/plugins` checkout that contains the pinned commit. The command uses that commit regardless of which branch the checkout is on.
+The vendored tree (63 skills, 2 agents, 17 guide assets, and 2 licenses, totaling 629 generated files) is built from [`cursor/plugins`](https://github.com/cursor/plugins) at commit `cdc384e8db8b16cd19717e2d12ed5597c10eaeeb`.
 
 ```sh
-node scripts/vendor-pstack.mjs /path/to/cursor-plugins --check
-node scripts/vendor-pstack.mjs /path/to/cursor-plugins --export /path/to/new-directory
+node scripts/generate-opencode-pstack.mjs /path/to/cursor-plugins --check
+npm test
 ```
 
-After editing a vendored file, run `--refresh` with the same checkout path to update the patch. Review the patch and rerun `--check`. CI fetches the pinned commit and runs `--check` on every pull request.
+`npm test` runs five checks in sequence.
 
-Run `npm ci` and `npm test`. The tests install a packed tarball in a clean OpenCode server with a scripted local model.
+1. `npm run typecheck` checks `src/` against `@opencode/plugin@2.5.0` with `tsc --noEmit`.
+2. `npm run check:upstream` verifies the 629 generated files match the pinned `cursor/plugins` commit.
+3. `npm run check:parity` audits the SDK contract, skill and agent inventory, guide assets, adapter coverage against `claude-code.md`, and all internal Markdown links and heading anchors.
+4. `npm run test:unit` runs unit tests for mention parsing, permission evaluation, path boundaries, and malformed profile handling.
+5. `npm run test:integration` packs a tarball, installs it with `npm install --omit=dev`, starts a real OpenCode v2.5.0 server, and runs 11 end-to-end tests against live HTTP APIs and CLI commands.

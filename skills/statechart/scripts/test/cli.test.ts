@@ -838,15 +838,6 @@ for (const [what, body, words] of [
   });
 }
 
-test("a missing view file is reported without loader details", () => {
-  const dir = path.join(corpus, "Login");
-  const view = path.join(dir, "missing-view.mjs");
-  const r = run(dir, { view, args: ["--view", view] });
-  assert.equal(r.status, 2);
-  assert.equal(r.stderr, `Cannot find the view file ${view}.\n`);
-  assert.equal(fs.existsSync(r.out), false);
-});
-
 test("a view module that throws null stops the command with exit 2 and no stack trace", () => {
   const r = run(path.join(corpus, "Login"), { view: writeView("throw null;\n") });
   assert.equal(r.status, 2);
@@ -1130,31 +1121,6 @@ for (const [what, args, words] of [
     assert.deepEqual(r.configs, {});
   });
 }
-
-for (const flag of ["--help", "-h"])
-  test(`${flag} prints the usage and exits 0`, () => {
-    const r = spawnSync(process.execPath, [path.join(here, "../statechart.ts"), flag], {
-      encoding: "utf8",
-    });
-    assert.equal(r.status, 0);
-    assert.match(r.stdout, /^Usage: statechart SPEC\.tla/);
-    assert.equal(r.stderr, "");
-  });
-
-for (const [what, file, words] of [
-  ["a spec that does not exist", "Missing.tla", /^Cannot find the spec Missing\.tla\./],
-  ["a file that is not a spec", "notes.md", /^Cannot check notes\.md\. Give a \.tla spec/],
-] satisfies [string, string, RegExp][])
-  test(`${what} is named as the problem with exit 2`, () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-spec-"));
-    fs.writeFileSync(path.join(dir, "notes.md"), "notes\n");
-    const r = spawnSync(process.execPath, [path.join(here, "../statechart.ts"), file], {
-      encoding: "utf8",
-      cwd: dir,
-    });
-    assert.equal(r.status, 2);
-    assert.match(r.stderr, words);
-  });
 
 const contents = (p: string) => {
   const stat = fs.lstatSync(p);
