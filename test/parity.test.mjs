@@ -188,10 +188,16 @@ before(async () => {
   llmRequests = mock.requests;
   await new Promise((resolve) => llmServer.listen(llmPort, "127.0.0.1", resolve));
 
+  const rulesDir = path.join(configDir, "rules");
+  mkdirSync(rulesDir, { recursive: true });
+  const modelRulePath = path.join(rulesDir, "pstack-models.md");
+  writeFileSync(modelRulePath, "# pstack model configuration\n# defaults: 3\n# budget: medium\nfeature, refactoring: mock/mock-model\n");
+
   writeFileSync(
     path.join(configDir, "opencode.jsonc"),
     JSON.stringify({
       plugins: [installedPluginDir],
+      instructions: [modelRulePath],
       permissions: [{ action: "*", resource: "*", effect: "allow" }],
       providers: {
         mock: {
@@ -606,4 +612,21 @@ test("11. OpenCode v2.5.0 adapter CLI and model catalog endpoints work live", as
   assert.equal(modelsRes.status, 200);
   const models = Array.isArray(modelsRes.json) ? modelsRes.json : (modelsRes.json?.data ?? []);
   assert.ok(models.some((m) => m.id === "mock-model" && m.providerID === "mock"), "/api/model must return live model catalog");
+});
+
+test("12. <config>/rules/pstack-models.md registered via instructions loads into every session system prompt", async () => {
+  llmRequests.length = 0;
+  llmHandler = () => ({ text: "RULE_LOADED_OK" });
+
+  const sessionID = await createSession("model-rule-instructions");
+  await api("POST", `/api/session/${encodeURIComponent(sessionID)}/prompt`, {
+    text: "confirm model rule is in context",
+  });
+  await waitForAssistantTurn(sessionID);
+  assert.ok(llmRequests.length >= 1, "LLM must receive the session prompt");
+  const systemText = JSON.stringify(llmRequests[0].messages?.filter((m) => m.role === "system") ?? []);
+  assert.ok(
+    systemText.includes("feature, refactoring: mock/mock-model"),
+    `pstack-models.md must be loaded via opencode.jsonc instructions into system prompt; got: ${systemText.slice(0, 500)}`,
+  );
 });

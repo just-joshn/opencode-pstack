@@ -10,7 +10,7 @@ pstack skills use Cursor names. In OpenCode, read this file once per session, th
 | `AskQuestion` | `question` when the client supports interactive prompts. In headless `opencode run`, `question` is auto-rejected, so ask in plain text. |
 | Open a todolist, or copy steps into the todolist tool | Use `todowrite` if enabled (`experimental.todo: true`). Otherwise keep the checklist in your reply and update it at each phase. |
 | Run another pstack skill (`/name` or "the **name** skill") | Call the `skill` tool with `{ "id": "<name>" }`. `disable-model-invocation: true` hides a skill from the advertised list (`autoinvoke: false`) while still allowing explicit loading by ID. If `skill` is unavailable, `read` `<pstack>/skills/<name>/SKILL.md`. Tell the user to type `/<name>`, `/pstack:<name>`, or `@<name>`. A principle cited as "the **x** principle skill" has ID `principle-x`. |
-| `Read`, `Write`, `Edit`, `Bash` | `read`, `write`, `edit` (or `patch`), `shell`. |
+| `Read`, `Write`, `Edit`, `Bash` | `read`, `write`, `edit`, `shell`. |
 | `Grep`, `Glob` | `grep`, `glob` (or `shell` with `rg` when not exposed). |
 
 ## Subagent fields
@@ -18,7 +18,7 @@ pstack skills use Cursor names. In OpenCode, read this file once per session, th
 | Cursor | OpenCode |
 | --- | --- |
 | `subagent_type: generalPurpose` | `agent: "general"`. It inherits the session's MCP tools. |
-| `poteto-agent`, `comment-sicko` | `agent: "pstack/poteto-agent"` and `agent: "pstack/comment-sicko"`. Every `pstack/poteto-agent` kickoff starts with `Read <pstack>/skills/poteto-mode/worker.md before anything else.` using the absolute path, plus the absolute `poteto-mode/SKILL.md` path. For `no-comments`, pass the scoped diff and history to `pstack/comment-sicko` (read-only) and apply accepted edits in the parent. |
+| `poteto-agent`, `comment-sicko` | `agent: "pstack/poteto-agent"` and `agent: "pstack/comment-sicko"`. Every `pstack/poteto-agent` kickoff starts with `Read <pstack>/skills/poteto-mode/worker.md before anything else.` using the absolute path, plus the absolute `poteto-mode/SKILL.md` path. If no path was passed, `pstack/poteto-agent` loads `poteto-mode` via the `skill` tool (`{ "id": "poteto-mode" }`) or reads `<pstack>/skills/poteto-mode/SKILL.md`. For `no-comments`, pass the scoped diff and history to `pstack/comment-sicko` (read-only) and apply accepted edits in the parent. |
 | The `model:` line in `poteto-agent`'s file | Dropped when registering `pstack/poteto-agent` so no Cursor slug ever reaches the API. Map the role model with the Models table on every `subagent` call. |
 | `readonly: true` | `agent: "explore"` for read-only codebase exploration. It can run `shell`, so also state "do not edit files" in the brief and verify `git status` afterward. For enforced read-only review, use `pstack/comment-sicko`. |
 | `readonly: false` | `agent: "general"` unless the skill names a pstack agent. |
@@ -53,9 +53,9 @@ OpenCode loads files listed in `instructions` in `opencode.json(c)` into every s
 | Cursor | OpenCode |
 | --- | --- |
 | `.cursor/skills/`, `~/.cursor/skills/` | `.opencode/skills/`, `~/.config/opencode/skills/` (OpenCode also discovers `.claude/skills/` and `.agents/skills/`). |
-| `~/.cursor/plugins/`, `.cursor-plugin/plugin.json` | Configured via `plugins` in `opencode.json(c)` or placed under `.opencode/plugins/` / `~/.config/opencode/plugins/`. |
+| `~/.cursor/plugins/`, `.cursor-plugin/plugin.json` | Configured via `plugins` in `opencode.json(c)` or installed with `opencode plugin add`. |
 | `.cursor/rules/*.mdc`, always-applied rules | `AGENTS.md` or file paths in `opencode.json(c)` `instructions`. OpenCode never reads `.mdc` files. The model rule uses `<config>/rules/pstack-models.md` via `instructions`. |
-| `https://github.com/cursor/plugins/blob/main/pstack/<path>` | `<pstack>/<path>` when bundled (`skills/`, `agents/`, `docs/guide/`, `docs/harness/opencode.md`). Read the local copy and never fetch it. |
+| `https://github.com/cursor/plugins/blob/main/pstack/<path>` | `<pstack>/<path>` when that file exists (`skills/`, `agents/`, `docs/guide/`, `docs/harness/opencode.md`, and `README.md`). Read the local copy and never fetch it. Give the user the URL when they need a link. |
 | Transcripts in `~/.cursor/projects/<slug>/agent-transcripts/` | `opencode session list --format json --max-count 10000` lists top-level sessions for the current project (default without `--max-count` is 100). Child sessions are queried via `GET /api/session?parentID=<sessionID>`. Export a verified session with `opencode session export <sessionID>` (add `--sanitize` before sharing). |
 
 ## Cursor-only features
@@ -68,6 +68,11 @@ OpenCode has no Cursor Automations, Bugbot, Cursor cloud agents, or Cursor built
 | Bugbot | Bugbot comments on a GitHub PR are ordinary review threads, so triage them with the forge command (`gh`). Skip a step that starts, waits for, or configures Bugbot when the PR has no Bugbot check or comment. |
 | Cursor cloud agents | `environment: "cloud"` maps to a local Git worktree, as in Subagent fields. Skip a step that needs the cloud agent dashboard or cloud machine itself. |
 | A built-in PR tool | Use the forge command that the step gives, such as `gh pr create`. That is not a skip, so write no line. |
+
+## Other Cursor names
+
+| Cursor | OpenCode |
+| --- | --- |
 | `/loop` | OpenCode's built-in `/goal <finish condition>` keeps a session working across turns until the finish condition holds. Only the user can start it; tell the user once to send `/goal <condition>`, then keep working. |
 | Custom Mode | OpenCode has no mode that auto-attaches a skill on every turn. Tell the user to start each task with `/poteto-mode` (or `@poteto-mode`). |
 | `/add-plugin` | Run `opencode plugin add <package-or-git-spec>` or add the plugin entry to `plugins` in `opencode.json(c)`. |
