@@ -2,6 +2,36 @@
 
 All notable changes to `opencode-pstack` are documented in this file.
 
+## [1.1.0] - 2026-12-09
+
+### Added
+
+- `pstack/poteto-agent` sessions start with `worker.md` and the `poteto-mode` skill attached to their first prompt, through the native `prompt` hook. Follow-ups via `sessionID` do not attach them again.
+- The `context` hook removes every tool that a bundled agent's rules deny outright. Under a global `allow *`, `pstack/comment-sicko` is now offered only `read`, `glob`, `grep`, and `skill`. Before, it could also run Code Mode (`execute`), `worktree_create`, `opencode_session_move`, and plugin tools that skip `permission.assert`. `pstack/poteto-agent` is no longer offered `question`.
+- `pstack/comment-sicko` may load the `why` skill that its body tells it to run.
+- Bundled agents keep their enforced rules when another plugin or the user's config already defines the same agent ID. The plugin then leaves `description`, `mode`, and `system` alone.
+- The generator exits 1 when a required upstream input is missing (`pstack/agents`, `pstack/docs/guide`, either LICENSE, or a `cursor-team-kit` dependency skill).
+- `docs/parity/requirements.json` holds the parity contract: every row of the pinned Claude Code adapter plus runtime and packaging requirements. `npm run parity` checks it against upstream, runs the type check, drift check, audit, and tagged tests, and writes `docs/parity/matrix.md` with the measured parity. `docs/parity/live-checks.json` records real-model checks keyed to the adapter's sha256.
+- The live suite now runs against OpenCode 2.5.1 and covers:
+  - tool schemas, `question` in `opencode run`, background results, resume, failure, cancellation, variants, and model inheritance;
+  - native worktrees at a base ref, transcripts, and project skill discovery;
+  - reload, restart, uninstall, `opencode plugin add`/`remove` from a Git specifier, and the absence of config writes.
+- CI (`.github/workflows/ci.yml`) and `.node-version`, replacing the workflows removed in 1.0.0.
+- README sections for install, configure, update, remove, and troubleshooting.
+
+### Changed
+
+- Pinned `cursor/plugins` to `ea36ce9a157adb2d05bcf9b7aa757e5c4b259edc`. Upstream `pstack/`, `harness/pstack/`, `cursor-team-kit/`, and `scripts/` are byte-identical to the previous pin.
+- `@opencode/plugin` and `@opencode/cli` moved from 2.5.0 to 2.5.1.
+- `docs/harness/opencode.md`:
+  - `environment: "cloud"` and `cloud_base_branch` map to native OpenCode worktrees (`opencode.worktree_create`, or `opencode api POST /api/worktree` with `branch` and the `x-opencode-directory` header) instead of hand-made Git worktrees. The worker session moves into the worktree with `opencode.session.move` before it gets its task, so its tools run there.
+  - `run_in_background` documents completed, error, and interrupt results.
+  - `readonly: true` warns that a global `allow` rule overrides `explore`'s edit denial.
+  - Child sessions are listed with `opencode api GET "/api/session?parentID=<id>"`.
+  - The skip line reads `Skipped in OpenCode V2: <step>. <reason>.` It is written verbatim, once per skipped step, and never when nothing was skipped.
+  - Setup-pstack recommends `inherit-parent` for any default model missing from the catalog, panel seats included, and treats `providerID/modelID` as the family and `#variant` as the effort.
+  - A missing rule file or role line falls back to the skill default. Transcript reads stay within the current project's sessions. Bugbot triage uses the forge command that the step gives.
+
 ## [1.0.1] - 2026-12-09
 
 ### Changed
