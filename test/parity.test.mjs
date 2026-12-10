@@ -661,6 +661,58 @@ test("[CC-SUB-CLOUD, CC-SUB-BASE-BRANCH, CC-ONLY-CLOUD-AGENTS] POST /api/worktre
   }
 });
 
+test("[CC-SUB-CLOUD, CC-SUB-BASE-BRANCH] a worker's commits survive worktree removal only on the task branch the adapter creates", async () => {
+  llm.handle((req) => {
+    if (hasToolResult(req)) return { text: "WT_TOOL_DONE" };
+    if (lastMessageIncludes(req, "user", "T-WT-TOOL")) {
+      return { toolCalls: [{ id: "wt-tool", name: "execute", arguments: { code: 'return await tools.opencode.worktree_create({ name: "e2e-tool" })' } }] };
+    }
+    return { text: "PARENT_OK" };
+  });
+  const toolSession = await createSession("worktree-tool");
+  await prompt(toolSession, "T-WT-TOOL");
+  const toolTurn = await waitUntil("worktree_create result", () => parentTurns("T-WT-TOOL").find(hasToolResult));
+  const toolDir = JSON.parse(toolResult(toolTurn, "wt-tool")).directory;
+  assert.equal(git(toolDir, "branch", "--show-current"), "", "opencode.worktree_create checks out no branch");
+
+  const header = ["-H", `x-opencode-directory:${projectDir}`, "--server", server.url];
+  const projectID = JSON.parse((await opencode(["api", "GET", "/api/location", ...header])).stdout).project.id;
+  const created = await opencode(["api", "POST", "/api/worktree", ...header, "-d", JSON.stringify({ projectID, name: "e2e-keep", branch: "feature-x" })]);
+  assert.equal(created.code, 0, created.stderr);
+  const dir = realpathSync(JSON.parse(created.stdout).directory);
+  assert.equal(git(dir, "branch", "--show-current"), "", "POST /api/worktree checks out no branch");
+
+  const sessionID = await createSession("worktree-keep");
+  const moved = await opencode(["api", "POST", `/api/session/${sessionID}/move`, ...header, "-d", JSON.stringify({ directory: dir })]);
+  assert.equal(moved.code, 0, moved.stderr);
+  await waitUntil("moved into worktree", async () => JSON.stringify((await api("GET", `/api/session/${sessionID}`)).json).includes(dir));
+
+  git(dir, "switch", "-qc", "e2e-task");
+  writeFileSync(path.join(dir, "kept.txt"), "kept\n");
+  git(dir, "add", "kept.txt");
+  git(dir, "commit", "-qm", "worker commit");
+  const kept = git(dir, "rev-parse", "HEAD");
+
+  const remove = (directory) => opencode(["api", "DELETE", "/api/worktree", ...header, "-d", JSON.stringify({ projectID, directory, force: false })]);
+  writeFileSync(path.join(dir, "uncommitted.txt"), "x\n");
+  assert.notEqual((await remove(dir)).code, 0, "force:false must refuse a worktree with uncommitted files");
+  rmSync(path.join(dir, "uncommitted.txt"));
+  const removed = await remove(dir);
+  assert.equal(removed.code, 0, removed.stderr);
+  assert.ok(!existsSync(dir), `${dir} must be removed`);
+  assert.equal(git(projectDir, "rev-parse", "e2e-task"), kept, "removal must keep the task branch and its commit");
+  await waitUntil("location reload after worktree removal", async () => (await api("POST", "/api/location/reload")).status === 204);
+  const resumed = await api("POST", `/api/session/${sessionID}/prompt`, { text: "resume after removal" });
+  assert.equal(resumed.status, 404, `a session whose worktree was removed takes no further prompt; got: ${JSON.stringify(resumed)}`);
+
+  writeFileSync(path.join(toolDir, "lost.txt"), "lost\n");
+  git(toolDir, "add", "lost.txt");
+  git(toolDir, "commit", "-qm", "detached commit");
+  const lost = git(toolDir, "rev-parse", "HEAD");
+  assert.equal((await remove(toolDir)).code, 0);
+  assert.equal(git(projectDir, "branch", "--contains", lost), "", "a commit on no branch is reachable from no branch after removal");
+});
+
 test("[CC-SUB-CLOUD, CC-SUB-RESUME, CC-ONLY-CLOUD-AGENTS] a pstack/poteto-agent child moved into a worktree over HTTP or opencode api runs shell and write there", async () => {
   const location = (await api("GET", "/api/location")).json;
   const projectID = location?.project?.id ?? location?.data?.project?.id;
