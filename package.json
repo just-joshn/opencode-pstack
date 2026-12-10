@@ -25,7 +25,8 @@
     "check:parity": "node scripts/verify-parity.mjs",
     "test:unit": "node --test test/unit.test.mjs",
     "test:integration": "node --test test/parity.test.mjs",
-    "test": "npm run typecheck && npm run check:upstream && npm run check:parity && npm run test:unit && npm run test:integration"
+    "test": "npm run typecheck && npm run check:upstream && npm run check:parity && npm run test:unit && npm run test:integration",
+    "parity": "node scripts/parity-matrix.mjs"
   },
   "dependencies": {
     "@opencode/plugin": "2.5.1",
