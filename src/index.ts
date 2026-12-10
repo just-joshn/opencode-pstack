@@ -5,6 +5,7 @@ import { Plugin, Skill } from "@opencode/plugin";
 import { extractLeadingMentions } from "./mentions.ts";
 import {
   compilePermissionRule,
+  deniedTools,
   evaluatePermissionRules,
   isPathOutsideRoot,
   type CompiledRule,
@@ -14,6 +15,7 @@ import { loadBundledAgents, loadBundledSkills } from "./profiles.ts";
 const SKILLS_DIR = new URL("../skills/", import.meta.url);
 const AGENTS_DIR = new URL("../agents/", import.meta.url);
 const ADAPTER_PATH = fileURLToPath(new URL("../docs/harness/opencode.md", import.meta.url));
+const WORKER_URI = new URL("../skills/poteto-mode/worker.md", import.meta.url).href;
 
 export default Plugin.define({
   id: "pstack",
@@ -41,12 +43,14 @@ export default Plugin.define({
     await ctx.agent.transform((editor) => {
       enforcedRules.clear();
       for (const profile of agents) {
-        if (editor.get(profile.name)) continue;
+        const existed = editor.get(profile.name) !== undefined;
         enforcedRules.set(profile.name, profile.permissions.map(compilePermissionRule));
         editor.update(profile.name, (agent) => {
-          agent.description = profile.description;
-          agent.mode = profile.mode;
-          agent.system = `Read \`${ADAPTER_PATH}\` once per session before following pstack skills.\n\n${profile.body}`;
+          if (!existed) {
+            agent.description = profile.description;
+            agent.mode = profile.mode;
+            agent.system = `Read \`${ADAPTER_PATH}\` once per session before following pstack skills.\n\n${profile.body}`;
+          }
           agent.permissions.push(...profile.permissions);
         });
       }
@@ -90,8 +94,8 @@ export default Plugin.define({
     });
 
     await ctx.permission.hook("evaluate", async (event) => {
-      if (!event.agent) return;
-      const rules = enforcedRules.get(event.agent);
+      const agent = event.agent ?? (await ctx.session.get({ sessionID: event.sessionID })).agent;
+      const rules = agent && enforcedRules.get(agent);
       if (!rules) return;
 
       const isDenied = (resource: string) =>
@@ -115,10 +119,24 @@ export default Plugin.define({
       }
       if (denied === undefined) return;
       event.effect = "deny";
-      event.message = `${event.agent} denies ${event.action} on ${denied}`;
+      event.message = `${agent} denies ${event.action} on ${denied}`;
     });
 
-    await ctx.session.hook("prompt", async ({ prompt }) => {
+    await ctx.session.hook("context", async (event) => {
+      const rules = enforcedRules.get(event.agent);
+      if (!rules) return;
+      for (const name of deniedTools(rules, Object.keys(event.tools))) delete event.tools[name];
+    });
+
+    await ctx.session.hook("prompt", async ({ sessionID, prompt }) => {
+      const session = await ctx.session.get({ sessionID });
+      if (session.agent === "pstack/poteto-agent" && (await ctx.session.context({ sessionID })).length === 0) {
+        if (!(prompt.skills ?? []).some(({ id }) => id === "poteto-mode")) {
+          prompt.skills = [...(prompt.skills ?? []), { id: Skill.ID.make("poteto-mode") }];
+        }
+        prompt.files = [...(prompt.files ?? []), { uri: WORKER_URI }];
+      }
+
       const mentions = extractLeadingMentions(prompt.text);
       if (mentions.length === 0) return;
       const registeredIDs = (await ctx.skill.list()).data.map(({ id }) => id);

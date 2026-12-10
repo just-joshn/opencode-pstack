@@ -55,6 +55,7 @@ const AGENT_PERMISSIONS = {
   ],
   "comment-sicko": [
     { action: "*", resource: "*", effect: "deny" },
+    { action: "skill", resource: "why", effect: "allow" },
     { action: "external_directory", resource: "*", effect: "allow" },
     { action: "external_directory", resource: "*/.ssh/*", effect: "deny" },
     { action: "external_directory", resource: "*/.aws/*", effect: "deny" },
@@ -134,8 +135,17 @@ function main() {
   const pstack = join(upstream, "pstack");
   const teamKit = join(upstream, "cursor-team-kit");
   const pstackSkillsDir = join(pstack, "skills");
-  if (!existsSync(pstackSkillsDir)) {
-    console.error(`FAIL missing upstream pstack skills at ${pstackSkillsDir}`);
+  const required = [
+    pstackSkillsDir,
+    join(pstack, "agents"),
+    join(pstack, GUIDE),
+    join(pstack, "LICENSE"),
+    join(teamKit, "LICENSE"),
+    ...DEPENDENCY_SKILLS.map((name) => join(teamKit, "skills", name)),
+  ];
+  const missing = required.filter((p) => !existsSync(p));
+  if (missing.length > 0) {
+    for (const p of missing) console.error(`FAIL missing required upstream input ${p}`);
     process.exit(1);
   }
   if (existsSync(join(upstream, ".git"))) {

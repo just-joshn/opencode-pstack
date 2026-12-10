@@ -44,6 +44,12 @@ export function evaluatePermissionRules(
   return undefined;
 }
 
+export function deniedTools(rules: readonly CompiledRule[], names: readonly string[]): string[] {
+  return names.filter((name) =>
+    evaluatePermissionRules(rules, name, "*") === "deny" &&
+    !rules.some((rule) => rule.effect !== "deny" && rule.action.test(name)));
+}
+
 export function isPathOutsideRoot(root: string, target: string): boolean {
   const relative = path.relative(root, target);
   return relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
