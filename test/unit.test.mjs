@@ -23,7 +23,7 @@ test("[RT-READONLY, RT-WORKER-NO-QUESTION] deniedTools strips every tool an agen
     "opencode_session_rename", "some_plugin_tool",
   ];
   const keep = (agent) => tools.filter((t) => !deniedTools(rules.get(agent), tools).includes(t));
-  assert.deepEqual(keep("pstack/comment-sicko"), ["read", "glob", "grep", "skill"]);
+  assert.deepEqual(keep("pstack/comment-sicko"), ["read", "glob", "grep"]);
   assert.deepEqual(deniedTools(rules.get("pstack/poteto-agent"), tools), ["question"]);
 });
 

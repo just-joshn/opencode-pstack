@@ -55,7 +55,6 @@ const AGENT_PERMISSIONS = {
   ],
   "comment-sicko": [
     { action: "*", resource: "*", effect: "deny" },
-    { action: "skill", resource: "why", effect: "allow" },
     { action: "external_directory", resource: "*", effect: "allow" },
     { action: "external_directory", resource: "*/.ssh/*", effect: "deny" },
     { action: "external_directory", resource: "*/.aws/*", effect: "deny" },

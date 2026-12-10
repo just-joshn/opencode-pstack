@@ -28,7 +28,7 @@ const AGENTS_MD_MARKER = "AGENTS_MD_MARKER_7f3c";
 const WORKER_MARKER = "You are working for the operator";
 const POTETO_MODE_MARKER = "# Poteto mode";
 const GIT_ID = ["-c", "user.email=e2e@example.invalid", "-c", "user.name=e2e"];
-const COMMENT_SICKO_TOOLS = ["glob", "grep", "read", "skill"];
+const COMMENT_SICKO_TOOLS = ["glob", "grep", "read"];
 
 function skillMarker(id) {
   const body = readFileSync(path.join(ROOT, "skills", id, "SKILL.md"), "utf8").replace(/^---\n[\s\S]*?\n---\n/, "");
@@ -330,27 +330,6 @@ test("[RT-READONLY, RT-SECRETS, CC-SUB-READONLY-TRUE, CC-SUB-FILE-ATTACH] pstack
   for (const name of ["edit", "shell", "execute"]) {
     assert.ok(combined.includes(`Tool is not available for this request: ${name}`), `${name} calls must be refused; got: ${combined}`);
   }
-});
-
-test("[RT-READONLY, CC-TOOLS-SKILL] pstack/comment-sicko loads the why skill its body names and is refused any other skill", async () => {
-  const trigger = "T7W spawn reviewer for why";
-  const marker = "T7W_REVIEW_TASK";
-  llm.handle((req) => {
-    if (childTask(req)?.includes(marker)) {
-      if (hasToolResult(req)) return { text: "WHY_DONE" };
-      return { toolCalls: [{ id: "load-why", name: "skill", arguments: { id: "why" } }, { id: "load-poteto", name: "skill", arguments: { id: "poteto-mode" } }] };
-    }
-    if (lastMessageIncludes(req, "user", trigger)) {
-      return { toolCalls: [spawn("spawn-why", { agent: "pstack/comment-sicko", description: "why", prompt: `${marker} load why` })] };
-    }
-    return { text: "PARENT_OK" };
-  });
-  await prompt(await createSession("comment-sicko-why"), trigger);
-  const done = await waitUntil("reviewer skill results", () => childTurns(marker).find(hasToolResult), 30_000, 100);
-  const result = (id) => toolResult(done, id);
-  assert.ok(hasText(result("load-why"), skillMarker("why")), `why must load; got: ${result("load-why")}`);
-  assert.ok(!result("load-poteto").includes(POTETO_MODE_MARKER), `poteto-mode must not load; got: ${result("load-poteto")}`);
-  assert.match(result("load-poteto"), /pstack\/comment-sicko denies skill on poteto-mode/);
 });
 
 test("[RT-SECRETS, RT-WORKER-NO-QUESTION] pstack/poteto-agent is denied .env reads and question while .env.example stays readable", async () => {

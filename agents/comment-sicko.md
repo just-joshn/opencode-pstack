@@ -6,9 +6,6 @@ permissions:
   - action: "*"
     resource: "*"
     effect: deny
-  - action: skill
-    resource: why
-    effect: allow
   - action: external_directory
     resource: "*"
     effect: allow
