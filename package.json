@@ -1,7 +1,7 @@
 {
   "name": "opencode-pstack",
   "version": "1.1.0",
-  "description": "Native OpenCode v2 plugin providing full parity with Cursor's pstack plugin and its cursor-team-kit dependencies",
+  "description": "Native OpenCode v2 plugin for Cursor's pstack plugin and its cursor-team-kit dependencies",
   "type": "module",
   "license": "MIT",
   "exports": {

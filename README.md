@@ -51,7 +51,9 @@ The plugin registers every bundled skill (all of `pstack` plus `deslop`, `contro
 The plugin registers two subagents without pinned model slugs so each inherits the parent model unless the caller passes `model` to `subagent`.
 
 - [`pstack/poteto-agent`](./agents/poteto-agent.md). Delegate worker subagent (`mode: subagent`). Its first prompt arrives with `worker.md` and the `poteto-mode` skill attached. It is not offered `question`, and it is denied reads of `.env` and `.envrc` files (including symlink targets), while `*.env.example` stays readable.
-- [`pstack/comment-sicko`](./agents/comment-sicko.md). Read-only comment reviewer (`mode: subagent`). It is offered only `read`, `glob`, `grep`, and `skill` (for the `why` skill), and every other call is refused, along with reads of secret files (including symlink targets). This holds under a global `allow *` permission rule, and when your config or another plugin also defines `pstack/comment-sicko`.
+- [`pstack/comment-sicko`](./agents/comment-sicko.md). Read-only comment reviewer (`mode: subagent`). It is offered only `read`, `glob`, and `grep`, and every other call is refused, along with reads of secret files (including symlink targets). This holds under a global `allow *` permission rule.
+
+Both agents keep these rules even when your config or another plugin defines an agent with the same ID. To run one with different rules, define your own agent under another name in `agents`.
 
 ## Update
 
@@ -61,6 +63,8 @@ For a plugin installed with `opencode plugin add`, check for and apply updates.
 opencode plugin check
 opencode plugin update
 ```
+
+A `github:just-joshn/opencode-pstack` install stays on the commit it installed until you run `opencode plugin update`. To update automatically, install `github:just-joshn/opencode-pstack#main` instead. OpenCode then checks for a newer commit on startup and every 24 hours.
 
 For a local checkout, pull and reinstall, then restart OpenCode or run `opencode reload`.
 
@@ -80,6 +84,7 @@ npm install --omit=dev
 - pstack is configured twice, for example through a GitHub spec and a local path. Check the `plugins` array and `opencode plugin list`, and keep one pstack entry.
 - `Model "x" is not available`. The model rule names a model your providers no longer offer. Rerun `/setup-pstack`.
 - A skill's question is cancelled in `opencode run`. Headless runs cancel the `question` tool with an error. The skills then ask in plain text, so answer in your next prompt.
+- `/reload` fails once with `Directory not found` right after a pstack worker's worktree was removed. OpenCode 2.5.1 fails the first reload after removing a worktree it had opened. Run `/reload` again.
 - You need more detail. Add `--print-logs` to print logs to stderr, and add `--standalone` to include server logs.
 
 ## Regenerate and verify parity
