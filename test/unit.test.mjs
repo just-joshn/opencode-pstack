@@ -1,14 +1,83 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdtempSync, mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
+import plugin from "../src/index.ts";
 import { extractLeadingMentions } from "../src/mentions.ts";
-import { compilePermissionRule, evaluatePermissionRules, isPathOutsideRoot } from "../src/permissions.ts";
+import { compilePermissionRule, deniedTools, evaluatePermissionRules, isPathOutsideRoot } from "../src/permissions.ts";
 import { loadBundledAgents, loadBundledSkills } from "../src/profiles.ts";
 
-test("extractLeadingMentions captures leading run and stops at prose or paths", () => {
+const ROOT = resolve(fileURLToPath(import.meta.url), "../..");
+const UPSTREAM = process.env.CURSOR_PLUGINS_DIR ?? "/tmp/cursor-plugins-upstream";
+const bundledRules = async () =>
+  new Map((await loadBundledAgents(pathToFileURL(join(ROOT, "agents/")))).map((a) => [a.name, a.permissions.map(compilePermissionRule)]));
+
+test("[RT-READONLY, RT-WORKER-NO-QUESTION] deniedTools strips every tool an agent's generated rules deny outright", async () => {
+  const rules = await bundledRules();
+  const tools = [
+    "read", "glob", "grep", "skill", "edit", "write", "shell", "subagent", "question", "todowrite", "webfetch",
+    "websearch", "execute", "worktree_create", "worktree_list", "worktree_remove", "opencode_session_move",
+    "opencode_session_rename", "some_plugin_tool",
+  ];
+  const keep = (agent) => tools.filter((t) => !deniedTools(rules.get(agent), tools).includes(t));
+  assert.deepEqual(keep("pstack/comment-sicko"), ["read", "glob", "grep"]);
+  assert.deepEqual(deniedTools(rules.get("pstack/poteto-agent"), tools), ["question"]);
+});
+
+test("[RT-READONLY] the evaluate hook falls back to the session's agent when the event names none", async () => {
+  const hooks = {};
+  const noop = async () => {};
+  const ctx = {
+    skill: { transform: async (fn) => fn({ get: () => undefined, add: noop }), list: async () => ({ data: [] }) },
+    agent: { transform: async (fn) => fn({ get: () => undefined, update: (_id, f) => f({ permissions: [] }) }) },
+    command: { list: async () => ({ data: [] }), transform: async (fn) => fn({ add: noop }) },
+    permission: { hook: async (name, fn) => { hooks[name] = fn; } },
+    session: {
+      hook: async (name, fn) => { hooks[name] = fn; },
+      get: async () => ({ agent: "pstack/comment-sicko", location: { directory: ROOT } }),
+    },
+  };
+  await plugin.setup(ctx);
+  const event = { sessionID: "ses_x", action: "edit", resources: ["src/index.ts"], effect: "allow" };
+  await hooks.evaluate(event);
+  assert.equal(event.effect, "deny");
+  assert.match(event.message, /pstack\/comment-sicko denies edit/);
+});
+
+const REQUIRED_ROOTS = [
+  "pstack/agents",
+  "pstack/docs/guide",
+  "pstack/LICENSE",
+  "cursor-team-kit/LICENSE",
+  "cursor-team-kit/skills/control-cli",
+  "cursor-team-kit/skills/control-ui",
+  "cursor-team-kit/skills/deslop",
+];
+
+test("[ST-GENERATED] the generator exits 1 naming each missing required upstream input", { skip: !existsSync(join(UPSTREAM, "pstack")) && `no upstream checkout at ${UPSTREAM}` }, () => {
+  const copy = realpathSync(mkdtempSync(join(tmpdir(), "pstack-upstream-")));
+  try {
+    for (const dir of ["pstack", "cursor-team-kit"]) cpSync(join(UPSTREAM, dir), join(copy, dir), { recursive: true });
+    for (const rel of REQUIRED_ROOTS) {
+      const target = join(copy, rel);
+      renameSync(target, `${target}.hidden`);
+      try {
+        const res = spawnSync(process.execPath, [join(ROOT, "scripts/generate-opencode-pstack.mjs"), "--check", copy], { encoding: "utf8" });
+        assert.equal(res.status, 1, `${rel}: ${res.stdout}${res.stderr}`);
+        assert.ok(res.stderr.includes(`FAIL missing required upstream input ${target}`), `${rel}: ${res.stderr}`);
+      } finally {
+        renameSync(`${target}.hidden`, target);
+      }
+    }
+  } finally {
+    rmSync(copy, { recursive: true, force: true });
+  }
+});
+
+test("[RT-MENTIONS] extractLeadingMentions captures leading run and stops at prose or paths", () => {
   assert.deepEqual(
     extractLeadingMentions("  @poteto-mode @tdd, fix the retry bug @unslop"),
     [
@@ -20,7 +89,7 @@ test("extractLeadingMentions captures leading run and stops at prose or paths", 
   assert.deepEqual(extractLeadingMentions("check @poteto-mode later"), []);
 });
 
-test("evaluatePermissionRules applies last-matching-rule semantics and bare shell commands", () => {
+test("[RT-READONLY, RT-SECRETS] evaluatePermissionRules applies last-matching-rule semantics and bare shell commands", () => {
   const rules = [
     { action: "*", resource: "*", effect: "deny" },
     { action: "read", resource: "*", effect: "allow" },
@@ -38,13 +107,13 @@ test("evaluatePermissionRules applies last-matching-rule semantics and bare shel
   assert.equal(evaluatePermissionRules(rules, "shell", "rm -rf /"), "deny");
 });
 
-test("isPathOutsideRoot distinguishes in-project paths from outside targets", () => {
+test("[RT-SECRETS] isPathOutsideRoot distinguishes in-project paths from outside targets", () => {
   assert.equal(isPathOutsideRoot("/repo/.env-project", "/repo/.env-project/src/index.ts"), false);
   assert.equal(isPathOutsideRoot("/repo/.env-project", "/etc/passwd"), true);
   assert.equal(isPathOutsideRoot("/repo/proj", "/repo/proj-other/file.ts"), true);
 });
 
-test("loadBundledSkills and loadBundledAgents skip malformed files and keep valid ones", async () => {
+test("[RT-SKILLS, RT-AUTOINVOKE, RT-AGENTS] loadBundledSkills and loadBundledAgents skip malformed files and keep valid ones", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pstack-unit-"));
   try {
     const skillsDir = join(dir, "skills");

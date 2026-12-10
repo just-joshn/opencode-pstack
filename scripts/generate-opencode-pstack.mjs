@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { parse, stringify } from "yaml";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const PINNED_COMMIT = "1d1b72adc74c5cfef7a5fbcf8efffb6987f925ce";
+const PINNED_COMMIT = "ea36ce9a157adb2d05bcf9b7aa757e5c4b259edc";
 const GITHUB = "https://github.com/cursor/plugins";
 const ADAPTER = "docs/harness/opencode.md";
 const GUIDE = "docs/guide";
@@ -134,8 +134,17 @@ function main() {
   const pstack = join(upstream, "pstack");
   const teamKit = join(upstream, "cursor-team-kit");
   const pstackSkillsDir = join(pstack, "skills");
-  if (!existsSync(pstackSkillsDir)) {
-    console.error(`FAIL missing upstream pstack skills at ${pstackSkillsDir}`);
+  const required = [
+    pstackSkillsDir,
+    join(pstack, "agents"),
+    join(pstack, GUIDE),
+    join(pstack, "LICENSE"),
+    join(teamKit, "LICENSE"),
+    ...DEPENDENCY_SKILLS.map((name) => join(teamKit, "skills", name)),
+  ];
+  const missing = required.filter((p) => !existsSync(p));
+  if (missing.length > 0) {
+    for (const p of missing) console.error(`FAIL missing required upstream input ${p}`);
     process.exit(1);
   }
   if (existsSync(join(upstream, ".git"))) {

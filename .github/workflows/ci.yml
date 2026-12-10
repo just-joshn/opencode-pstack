@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      # Scripts stay on: @opencode/cli's postinstall installs node_modules/.bin/opencode.
+      - run: npm ci
+      - run: npm pack --dry-run
+      - name: Fetch pinned cursor/plugins
+        run: |
+          mkdir -p "$RUNNER_TEMP/cursor-plugins"
+          cd "$RUNNER_TEMP/cursor-plugins"
+          git init -q
+          git fetch -q --depth=1 https://github.com/cursor/plugins.git "$(node "$GITHUB_WORKSPACE/scripts/generate-opencode-pstack.mjs" --revision)"
+          git checkout -q FETCH_HEAD
+      - name: Configure git for test repos
+        run: |
+          git config --global user.email "ci@example.com"
+          git config --global user.name "CI"
+      - run: npm run parity -- --check
+        env:
+          CURSOR_PLUGINS_DIR: ${{ runner.temp }}/cursor-plugins
