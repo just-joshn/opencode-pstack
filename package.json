@@ -28,11 +28,11 @@
     "test": "npm run typecheck && npm run check:upstream && npm run check:parity && npm run test:unit && npm run test:integration"
   },
   "dependencies": {
-    "@opencode/plugin": "2.5.0",
+    "@opencode/plugin": "2.5.1",
     "yaml": "^2.7.0"
   },
   "devDependencies": {
-    "@opencode/cli": "2.5.0",
+    "@opencode/cli": "2.5.1",
     "@types/node": "^22.0.0",
     "typescript": "^5.8.0"
   }
