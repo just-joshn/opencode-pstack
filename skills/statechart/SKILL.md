@@ -6,6 +6,8 @@ disable-model-invocation: true
 
 # Statechart
 
+In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. The adapter overrides Cursor-specific tools, paths, and instructions.
+
 Draw how a TLA+ system moves between states or how a Lean 4 proof works, in the operator's words.
 
 ## Run

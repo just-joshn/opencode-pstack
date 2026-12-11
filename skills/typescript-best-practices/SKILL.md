@@ -7,6 +7,8 @@ disable-model-invocation: true
 
 # TypeScript best practices
 
+In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. The adapter overrides Cursor-specific tools, paths, and instructions.
+
 Apply the **type-system-discipline** principle skill first.
 
 | Rule | Summary |

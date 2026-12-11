@@ -1,7 +1,7 @@
 {
   "name": "opencode-pstack",
   "version": "1.1.0",
-  "description": "Native OpenCode v2 plugin for Cursor's pstack plugin and its cursor-team-kit dependencies",
+  "description": "Cursor's pstack workflows for OpenCode v2",
   "type": "module",
   "license": "MIT",
   "exports": {
@@ -9,32 +9,23 @@
   },
   "files": [
     "src",
-    "skills",
     "agents",
-    "docs/guide",
-    "docs/harness",
-    "LICENSES",
-    "LICENSE",
-    "README.md",
-    "CHANGELOG.md"
+    "skills",
+    "docs",
+    "LICENSES"
   ],
   "scripts": {
+    "generate": "node scripts/generate-pstack-harness-trees.mjs",
+    "check:upstream": "node scripts/generate-pstack-harness-trees.mjs --check",
     "typecheck": "tsc --noEmit",
-    "generate": "node scripts/generate-opencode-pstack.mjs",
-    "check:upstream": "node scripts/generate-opencode-pstack.mjs --check",
-    "check:parity": "node scripts/verify-parity.mjs",
-    "test:unit": "node --test test/unit.test.mjs",
-    "test:integration": "node --test test/parity.test.mjs",
-    "test": "npm run typecheck && npm run check:upstream && npm run check:parity && npm run test:unit && npm run test:integration",
-    "parity": "node scripts/parity-matrix.mjs"
+    "test": "npm run typecheck && node --test test/*.test.mjs"
   },
   "dependencies": {
     "@opencode/plugin": "2.5.1",
-    "yaml": "^2.7.0"
+    "yaml": "^2.8.2"
   },
   "devDependencies": {
-    "@opencode/cli": "2.5.1",
     "@types/node": "^22.0.0",
-    "typescript": "^5.8.0"
+    "typescript": "^5.9.3"
   }
 }

@@ -1,5 +1,7 @@
 # Build the change and clean the diff
 
+The [OpenCode adapter](../harness/opencode.md) maps the Cursor examples in this guide.
+
 The build playbooks share one discipline. Say what you observed, and let the playbook demand the evidence. This page shows what to put in the prompt for each common build task, then the cleanup habit that keeps diffs reviewable.
 
 ## Prompt each build playbook with what you know
