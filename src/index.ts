@@ -49,7 +49,7 @@ async function readSkills() {
 }
 
 export default Plugin.define({
-  id: "opencode-pstack",
+  id: "pstack-opencode-adaptor",
   async setup(ctx) {
     const [skills, poteto, reviewer] = await Promise.all([
       readSkills(),
