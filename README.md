@@ -29,7 +29,7 @@ The [pstack guide](docs/guide/README.md) explains the workflows. The [OpenCode a
 
 ## Regenerate and verify
 
-The generator reads the shared sources used by the [upstream Claude Code tree](https://github.com/cursor/plugins/tree/69cc6836c79e0fe9ec02748f638d76b2caf0f554/harness/pstack/claude-code). It pins the source revision, preserves executable script modes, and adds the OpenCode instructions to the generated files.
+The generator reads the shared `pstack/` and `cursor-team-kit/` sources from a [pinned revision of cursor/plugins](https://github.com/cursor/plugins/tree/69cc6836c79e0fe9ec02748f638d76b2caf0f554). It preserves executable script modes and uses this repository's [OpenCode adapter](docs/harness/opencode.md) for the mappings.
 
 ```sh
 npm ci

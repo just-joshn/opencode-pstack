@@ -6,10 +6,10 @@ The shared pstack skills use Cursor names. This adapter takes precedence over Cu
 
 | Cursor | OpenCode v2 |
 | --- | --- |
-| `Task`, `Task` subagent, `Task` call | Use `subagent` with `agent`, a short `description`, and a complete `prompt`. Record its returned `sessionID`. See [Tools](https://opencode.ai/docs/tools/#subagent). |
+| `Task` | Use `subagent` with `agent`, a short `description`, and a complete `prompt`. Record its returned `sessionID`. See [Tools](https://opencode.ai/docs/tools/#subagent). |
 | `AskQuestion` | Use `question` when the client supports its interactive form. Otherwise ask in the chat. |
-| Open a todolist | Use the todo tool if the session exposes one. Otherwise keep the checklist in the conversation. |
-| Run another pstack skill | Call `skill` with `{ "id": "<name>" }`. Users can type `@<name>`, `/<name>`, or `/pstack:<name>`. Use `principle-<name>` for a leaf principle. `disable-model-invocation: true` hides a skill from automatic discovery and leaves explicit activation available. See [Skills](https://opencode.ai/docs/skills/#loading). |
+| Open a todolist, or copy steps into the todolist tool | Use `todowrite` if the session exposes it. Otherwise keep the checklist in the conversation and update it at each phase. [Set `experimental.todo` to `true`](https://opencode.ai/docs/config/#todos) to enable the tool. |
+| Run another pstack skill (`/name` or "the **name** skill") | Call `skill` with `{ "id": "<name>" }`. Users can type `@<name>`, `/<name>`, or `/pstack:<name>`. Use `principle-<name>` for a leaf principle. `disable-model-invocation: true` hides a skill from automatic discovery and leaves explicit activation available. See [Skills](https://opencode.ai/docs/skills/#loading). |
 | `Read`, `Write`, `Edit`, `Bash` | Use `read`, `write`, `edit` or `patch`, and `shell` as exposed by the session. |
 | `Grep`, `Glob` | Use `grep` and `glob`. |
 
@@ -19,13 +19,13 @@ The shared pstack skills use Cursor names. This adapter takes precedence over Cu
 | --- | --- |
 | `subagent_type: generalPurpose` | `agent: "general"`. |
 | `poteto-agent`, `comment-sicko` | Use `agent: "pstack/poteto-agent"` and `agent: "pstack/comment-sicko"`. Start each kickoff with `Read <absolute path to worker.md> before anything else.` Include the absolute path to `skills/poteto-mode/SKILL.md` for `pstack/poteto-agent`. The worker also receives the absolute `worker.md` and adapter paths in its system prompt. The comment reviewer can read, glob, and grep. Pass it the scoped files or a saved diff. The parent runs Git and the `why` skill for findings that need history. |
-| `model:` in the Cursor `poteto-agent` | Choose a verified model for the role. The packaged worker has no pinned model. If the `subagent` tool does not expose a model override and the role requires one, report the limitation. |
+| The `model:` line in `poteto-agent`'s file | Choose a verified model for the role. The packaged worker has no pinned model. If the `subagent` tool does not expose a model override and the role requires one, report the limitation. |
 | `readonly: true` | Use `explore` for exploration and tell it to leave files unchanged. `explore` can run shell commands. Use `pstack/comment-sicko` for comment review with the narrower permissions. |
 | `readonly: false` | Use `general` unless the workflow names a pstack agent. |
 | `environment: "cloud"` | Use a local OpenCode worktree for checkout isolation. See [Worktrees](#worktrees). |
 | `environment: "local"` | Omit the field. |
-| `cloud_base_branch` | Pass the starting ref as `branch` when you create the worktree through the API. |
-| `run_in_background` | Omit the field. Subagents run in the background. Continue when the child reports that it is idle. To stop it, use the documented `session.interrupt` operation. |
+| `cloud_base_branch: <b>` | Pass the starting ref as `branch` when you create the worktree through the API. |
+| `run_in_background: true` | Omit the field. Subagents run in the background. Continue when the child reports that it is idle. To stop it, use the documented `session.interrupt` operation. |
 | `resume` | For a permitted follow-up, pass the same `sessionID` and a new `prompt`. Use a fresh child otherwise. |
 | `file_attachments` | Include absolute paths in the brief. |
 
@@ -44,10 +44,11 @@ The bundled `worktree-audit.sh` queries OpenCode for the latest session at each 
 
 | Cursor | OpenCode v2 |
 | --- | --- |
-| `claude-<family>-<version>-<effort>[-fast]`, `grok-*`, `gpt-*`, `gemini-*` | Treat these as role defaults to look up in OpenCode's live catalog. Use the returned `providerID`, model `id`, and `variants[].id`. Use `providerID/modelID#variant` for verified selectors. Never pass a Cursor slug or infer a variant from its suffix. |
-| `inherit-parent`, `auto` | Omit the model override. With no model configured on the child agent, it inherits the parent session's model. |
-| A role value `<model> <effort>` | Write `providerID/modelID#variant` or `providerID/modelID` when you select the provider default. The first `/` separates the provider ID from the model ID. |
-| `pstack-models.mdc` | Read `<config>/rules/pstack-models.md` through OpenCode's `instructions` config. |
+| `claude-<family>-<version>-<effort>[-fast]`, such as `claude-opus-5-5-xhigh` | Treat these as role defaults to look up in OpenCode's live catalog. Use the returned `providerID`, model `id`, and `variants[].id`. Use `providerID/modelID#variant` for verified selectors. Never pass a Cursor slug or infer a variant from its suffix. |
+| A `gemini-*` or other non-Claude slug | Look it up in the same catalog. Omit the override if no matching selector is available and say why. |
+| `auto` or `inherit-parent` | Omit the model override. With no model configured on the child agent, it inherits the parent session's model. |
+| A role value `<model> <effort>`, such as `opus high` | Write `providerID/modelID#variant` or `providerID/modelID` when you select the provider default. The first `/` separates the provider ID from the model ID. |
+| The `pstack-models.mdc` rule, `~/.cursor/rules/pstack-models.mdc` | Read `<config>/rules/pstack-models.md` through OpenCode's `instructions` config. |
 
 Use [OpenCode's model references](https://opencode.ai/docs/models/#references). Compare the same model across variants by catalog identity. When the workflow needs a different vendor, use the underlying model vendor. A routing provider alone does not establish that two models come from different vendors.
 
@@ -66,10 +67,10 @@ Apply the upstream role and budget steps with the following OpenCode changes.
 | Cursor | OpenCode v2 |
 | --- | --- |
 | `.cursor/skills/`, `~/.cursor/skills/` | `.opencode/skills/` and `~/.config/opencode/skills/`. |
-| `~/.cursor/plugins/`, `.cursor-plugin/plugin.json`, `/add-plugin` | Use `plugins` in `opencode.json(c)`, or `opencode plugin add <package-or-git-spec>`. A package declares its server part in `package.json` `exports`. |
-| `.cursor/rules/`, always-applied rule | Use `AGENTS.md` or the `instructions` array. Store the pstack model rule separately as described above. |
+| `~/.cursor/plugins/`, `.cursor-plugin/plugin.json` | Use `plugins` in `opencode.json(c)`, or `opencode plugin add <package-or-git-spec>`. A package declares its server part in `package.json` `exports`. |
+| `.cursor/rules/*.mdc`, always-applied rules | Use `AGENTS.md` or the `instructions` array. Store the pstack model rule separately as described above. |
 | `https://github.com/cursor/plugins/blob/main/pstack/<path>` | Read the corresponding local file under `<pstack>` when it is present. |
-| `agent-transcripts/`, `.cursor/projects/` | Use `opencode session list --format json` or `GET /api/session`. Scope API results by `project` or exact `directory`. Use `parentID=null` for root sessions, `parentID=<sessionID>` for children, and follow `cursor.next` to page. Identify the current session by its ID, independent of the list order. Use `opencode session export <sessionID>` to read an in-scope transcript. Use `--sanitize` before sharing an export. |
+| Transcripts in `~/.cursor/projects/<slug>/agent-transcripts/` | Use `opencode session list --format json` or `GET /api/session`. Scope API results by `project` or exact `directory`. Use `parentID=null` for root sessions, `parentID=<sessionID>` for children, and follow `cursor.next` to page. Identify the current session by its ID, independent of the list order. Use `opencode session export <sessionID>` to read an in-scope transcript. Use `--sanitize` before sharing an export. |
 
 ## Cursor-only features
 
@@ -77,10 +78,10 @@ For each step that needs a Cursor-only feature, write `Skipped in OpenCode V2: <
 
 | Cursor | OpenCode v2 |
 | --- | --- |
-| Cursor Automations | For a timed check, use the available OpenCode automation tool or the [documented experimental automation API](https://opencode.ai/docs/build/api/#tag-experimental). Use the `at`, `every`, or `cron` trigger that matches the task, and stop the schedule when its finish condition holds. Skip the Cursor webhook contract, sender-key flow, `update_state` calls, and wake payloads. |
+| Cursor Automations: routines, `update_state` routine calls, `api2.cursor.sh/automations` webhooks, routine wakes, and `SendToUser` secret requests | For a timed check, use the available OpenCode automation tool or the [documented experimental automation API](https://opencode.ai/docs/build/api/#tag-experimental). Use the `at`, `every`, or `cron` trigger that matches the task, and stop the schedule when its finish condition holds. Skip the Cursor webhook contract, sender-key flow, `update_state` calls, and wake payloads. |
 | Bugbot | Read existing Bugbot threads with the forge CLI and judge each comment. Skip any step that requires configuring or starting the Cursor integration itself. |
-| Cursor cloud agents and Projects | Use subagents in local worktrees. Skip the Cursor cloud dashboard and remote machine operations. |
-| Built-in PR tool | Use the forge CLI in the playbook. This is a supported substitute. |
+| Cursor cloud agents | Use subagents in local worktrees for Cursor cloud agents and Projects. Skip the Cursor cloud dashboard and remote machine operations. |
+| A built-in PR tool | Use the forge CLI in the playbook. This is a supported substitute. |
 | `/loop` | If the playbook specifies a recurring wake, use an OpenCode automation for that interval. Do not assume a continuation command provides a timed wake. |
 | Custom Mode | Use `/poteto-mode` or `@poteto-mode` when starting a new task. |
 | `/create-skill` | Write a project skill using [OpenCode's skill format](https://opencode.ai/docs/skills/#create). |

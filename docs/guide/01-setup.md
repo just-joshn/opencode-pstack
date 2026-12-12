@@ -53,7 +53,7 @@ Pick something real but small, and describe it the way you'd describe it to a co
 /poteto-mode add a --json flag to this command. text output stays byte-identical. verify both.
 ```
 
-Watch the todo list. Its first items are the matched playbook's steps copied in, the Feature playbook for this prompt.
+Follow the todo list when enabled, or the checklist in the conversation. The first items come from the Feature playbook.
 
 Follow up in the same session. Use `/poteto-mode` again when you start a new task.
 

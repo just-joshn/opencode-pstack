@@ -12,6 +12,36 @@ const generated = ["agents", "skills", "docs/guide", "LICENSE", "LICENSES/cursor
 const kitSkills = ["control-cli", "control-ui", "deslop"]
 const adapterLine = `In OpenCode, read [the OpenCode adapter](../../${adapter}) once per session before you follow this skill. The adapter overrides Cursor-specific tools, paths, and instructions.`
 const markdownLink = /\]\(([^)\s]+)\)/g
+const namedSkillRoute = /the \*\*([a-z0-9]+(?:-[a-z0-9]+)*)\*\* skill|`\/([a-z0-9]+(?:-[a-z0-9]+)*)`/g
+const cursorMappings = [
+  [/`Task`|\bTask (tool|subagent|call)/, "`Task`"],
+  [/AskQuestion/, "`AskQuestion`"],
+  [/\btodo ?list\b/i, "Open a todolist"],
+  [/`(?:Grep|Glob)`/, "`Grep`, `Glob`"],
+  [/generalPurpose/, "`subagent_type: generalPurpose`"],
+  [/poteto-agent|comment-sicko/, "`poteto-agent`, `comment-sicko`"],
+  [/readonly: true|readonly\/Ask/, "`readonly: true`"],
+  [/readonly: false/, "`readonly: false`"],
+  [/environment: "cloud"/, '`environment: "cloud"`'],
+  [/environment: "local"/, '`environment: "local"`'],
+  [/cloud_base_branch/, "`cloud_base_branch:"],
+  [/run_in_background/, "`run_in_background: true`"],
+  [/`resume`/, "`resume`"],
+  [/file_attachments/, "`file_attachments`"],
+  [/\bclaude-[a-z]+-\d/, "`claude-<family>"],
+  [/\b(?:gemini|grok|gpt)-\d/, "A `gemini-*` or other non-Claude slug"],
+  [/inherit-parent/, "`auto` or `inherit-parent`"],
+  [/pstack-models\.mdc/, "The `pstack-models.mdc` rule"],
+  [/\.cursor\/skills/, "`.cursor/skills/`"],
+  [/\.cursor\/plugins|\.cursor-plugin/, "`~/.cursor/plugins/`"],
+  [/\.cursor\/rules|always-applied rule/, "`.cursor/rules/*.mdc`"],
+  [/github\.com\/cursor\/plugins\/blob\/main\/pstack\//, "`https://github.com/cursor/plugins/blob/main/pstack/"],
+  [/agent-transcripts|\.cursor\/projects/, "Transcripts in"],
+  [/Cursor [Aa]utomation|cursor\.(sh|com)\/automations/, "Cursor Automations:"],
+  [/Bugbot/, "Bugbot"],
+  [/[Cc]loud [Aa]gent/, "Cursor cloud agents"],
+  [/built-in PR tool/, "A built-in PR tool"],
+]
 
 function read(path) {
   return { bytes: readFileSync(path), executable: (statSync(path).mode & 0o111) !== 0 }
@@ -27,6 +57,38 @@ function filesUnder(root, path) {
     .flatMap((name) => filesUnder(root, posix.join(path, name)))
 }
 
+function cursorTerms(markdown) {
+  return [...markdown.matchAll(/^\| (.+?) \|/gm)]
+    .map(([, term]) => term)
+    .filter((term) => term !== "Cursor" && term !== "---")
+}
+
+function findWrappedSkills(files, guideTerms) {
+  const wrappedSkills = new Set()
+  const required = new Set()
+  for (const [path, { bytes }] of files) {
+    const skill = path.match(/^skills\/([^/]+)\/.*\.md$/)?.[1]
+    if (!skill) continue
+    const entry = `skills/${skill}/SKILL.md`
+    if (!files.has(entry)) continue
+
+    const text = bytes.toString("utf8")
+    const mappings = cursorMappings.filter(([pattern]) => pattern.test(text)).map(([, fragment]) => fragment)
+    const hasBareRoute = text.split("\n").some((line) =>
+      [...line.matchAll(namedSkillRoute)].some(([, bold, command]) => {
+        const name = bold ?? command
+        return name !== skill && files.has(`skills/${name}/SKILL.md`) && !line.includes(`(../${name}/`)
+      })
+    )
+    if (hasBareRoute) mappings.push("Run another pstack skill")
+    for (const fragment of mappings) required.add(fragment)
+    if (mappings.length) wrappedSkills.add(entry)
+  }
+  const missing = [...required].filter((fragment) => !guideTerms.some((term) => term.startsWith(fragment)))
+  if (missing.length) throw new Error(`OpenCode adapter has no row for:\n${missing.join("\n")}`)
+  return wrappedSkills
+}
+
 function render(source) {
   const pstack = join(source, "pstack")
   const kit = join(source, "cursor-team-kit")
@@ -36,6 +98,7 @@ function render(source) {
     if (!inputs.length) throw new Error(`Missing upstream input: ${join(pstack, path)}`)
     for (const input of inputs) files.set(input, { ...read(join(pstack, input)), origin: pstack })
   }
+  const wrappedSkills = findWrappedSkills(files, cursorTerms(readFileSync(join(root, adapter), "utf8")))
   for (const id of kitSkills) {
     const path = `skills/${id}`
     if (!existsSync(join(kit, path, "SKILL.md"))) throw new Error(`Missing upstream skill: ${id}`)
@@ -63,7 +126,7 @@ function render(source) {
     }
     if (!path.endsWith(".md")) continue
     let text = entry.bytes.toString("utf8")
-    if (/^skills\/(?!principle-)[^/]+\/SKILL\.md$/.test(path)) {
+    if (wrappedSkills.has(path) || /^skills\/(?!principle-)[^/]+\/SKILL\.md$/.test(path)) {
       text = text.replace(/^---\n[\s\S]*?\n---\n(?:\n# [^\n]+\n)?/, (opening) => (
         `${opening}\n${adapterLine}\n`
       ))
@@ -77,6 +140,11 @@ function render(source) {
       text = text.replace(/\bTask spawn\b/, "subagent launch")
         .replace(/With no path, before any other work, search [^\n]+?(?= Navigate to a leaf)/,
           "If your parent gave you no path, load the `poteto-mode` skill by ID.")
+    }
+    if (path === "skills/poteto-help/SKILL.md") {
+      text = text.replace(/^1\. Install with .+$/m, "1. Follow the [OpenCode installation steps](../../README.md#install).")
+        .replace(/^pstack is built for Cursor, and it also installs in Claude Code .+$/m,
+          "In OpenCode, slash commands also accept the `pstack:` prefix, as in `/pstack:poteto-mode`. The [OpenCode adapter](../../docs/harness/opencode.md) maps the Cursor names and explains how to report a skipped Cursor-only step.")
     }
     if (path === "skills/poteto-mode/playbooks/worktree-cleanup.md") {
       text = text.replace("The transcript scan is slow, so background it.",
@@ -97,6 +165,8 @@ function render(source) {
         "## Install the plugin\n\nFollow [the OpenCode installation steps](../../README.md#install).\n\n")
         .replace("~/.cursor/rules/pstack-models.mdc", "~/.config/opencode/rules/pstack-models.md")
         .replace(".cursor/skills/verify-<app>/", ".opencode/skills/verify-<app>/")
+        .replace(/^Watch the todo list\.[^\n]+/m,
+          "Follow the todo list when enabled, or the checklist in the conversation. The first items come from the Feature playbook.")
         .replace(/From here you can type normal follow-ups\.[^\n]+/,
           "Follow up in the same session. Use `/poteto-mode` again when you start a new task.")
     }
