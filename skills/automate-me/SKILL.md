@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Automate me
 
-In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
+In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. The adapter overrides Cursor-specific tools, paths, and instructions.
 
 A guided flow for turning the user's working conventions into a skill agents will follow. The output is one `-mode` skill tailored to them (e.g. `jay-mode`, `priya-mode`).
 

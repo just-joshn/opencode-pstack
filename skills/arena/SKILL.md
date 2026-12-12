@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Arena
 
-In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
+In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. The adapter overrides Cursor-specific tools, paths, and instructions.
 
 Open a todolist with one entry per phase (Frame, Fan out, Cross-judge, Pick, Graft, Verify) before launching anything.
 

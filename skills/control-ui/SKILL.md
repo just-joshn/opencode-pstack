@@ -5,6 +5,8 @@ description: Build or adapt a local browser/CDP harness to drive and inspect a w
 
 # Control UI
 
+In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. The adapter overrides Cursor-specific tools, paths, and instructions.
+
 Use local browser automation to verify UI behavior with evidence. First reuse the repo's own Playwright, browser, or Electron harness if it exists; otherwise assemble a temporary local harness around the app's dev server or Chromium debug port.
 
 ## What It Is Used For

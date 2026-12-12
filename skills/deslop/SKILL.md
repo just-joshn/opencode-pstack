@@ -5,6 +5,8 @@ description: Remove AI-generated code slop and clean up code style
 
 # Remove AI code slop
 
+In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. The adapter overrides Cursor-specific tools, paths, and instructions.
+
 Check the diff against main and remove AI-generated slop introduced in the branch.
 
 ## Focus Areas

@@ -5,6 +5,8 @@ description: Build or adapt a local harness to drive, inspect, and profile an in
 
 # Control CLI
 
+In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. The adapter overrides Cursor-specific tools, paths, and instructions.
+
 Use a repeatable local harness to exercise an interactive CLI instead of poking at it manually. First reuse the repo's own test/demo harness if it exists; otherwise assemble a temporary harness from standard local tools.
 
 ## What It Is Used For

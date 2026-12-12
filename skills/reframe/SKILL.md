@@ -4,6 +4,8 @@ description: "Teach the expert words for what the operator is building, borrow w
 disable-model-invocation: true
 ---
 
+In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. The adapter overrides Cursor-specific tools, paths, and instructions.
+
 Teach the operator the expert words for what they are building. Start from their own files, code and description, not a summary.
 
 If their description could name more than one problem, first list the two or three problems it could be, each with the one term that names it and the sign that would tell it apart from the others. Then teach the words for the most likely one and say why you picked it.

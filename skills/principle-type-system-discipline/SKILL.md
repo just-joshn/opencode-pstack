@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Type System Discipline
 
-In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
+In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. The adapter overrides Cursor-specific tools, paths, and instructions.
 
 Make the compiler reject impossible states, mismatched primitives, and unhandled variants.
 
