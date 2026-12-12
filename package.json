@@ -1,6 +1,6 @@
 {
-  "name": "opencode-pstack",
-  "version": "2.0.0",
+  "name": "pstack-opencode-adaptor",
+  "version": "3.0.0",
   "description": "Cursor's pstack workflows for OpenCode v2",
   "type": "module",
   "license": "MIT",

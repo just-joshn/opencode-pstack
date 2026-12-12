@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.0.0] - 2026-12-11
+
+### Breaking changes
+
+- Renamed the repository, npm package, and OpenCode plugin ID to `pstack-opencode-adaptor`. Update any Git install target or local checkout path that uses the old name. If you disable the plugin by ID, replace `-opencode-pstack` with `-pstack-opencode-adaptor` in OpenCode's `plugins` config.
+
 ## [2.0.0] - 2026-12-11
 
 ### Changed

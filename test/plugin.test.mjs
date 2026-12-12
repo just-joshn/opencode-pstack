@@ -10,6 +10,7 @@ import { test } from "node:test"
 import { setTimeout as delay } from "node:timers/promises"
 
 const npm = process.platform === "win32" ? "npm.cmd" : "npm"
+const adapterName = "pstack-opencode-adaptor"
 
 test("OpenCode loads the packed skills and limits the reviewer's tools", { timeout: 90_000 }, async (t) => {
   const scratch = await realpath(await mkdtemp(join(tmpdir(), "pstack-test-")))
@@ -31,11 +32,12 @@ test("OpenCode loads the packed skills and limits the reviewer's tools", { timeo
   })
 
   const [tarball] = JSON.parse(execFileSync(npm, ["pack", "--json", "--pack-destination", scratch], { encoding: "utf8" }))
+  assert.equal(tarball.name, adapterName)
   execFileSync(npm, [
     "install", "--prefix", scratch, "--ignore-scripts", "--prefer-offline", "--no-audit", "--no-fund",
     join(scratch, tarball.filename),
   ], { stdio: "pipe" })
-  const plugin = join(scratch, "node_modules", "opencode-pstack")
+  const plugin = join(scratch, "node_modules", tarball.name)
   await Promise.all([mkdir(project), mkdir(home)])
   const userSkills = join(project, ".opencode", "skills")
   await mkdir(userSkills, { recursive: true })
@@ -113,11 +115,18 @@ test("OpenCode loads the packed skills and limits the reviewer's tools", { timeo
   }
 
   let commands
+  let registeredPlugin
   for (let attempt = 0; attempt < 100; attempt++) {
-    commands = (await api(`/api/command?${location}`)).data
-    if (commands.some(({ name }) => name === "pstack:poteto-mode")) break
+    const [commandList, pluginList] = await Promise.all([
+      api(`/api/command?${location}`),
+      api(`/api/plugin?${location}`),
+    ])
+    commands = commandList.data
+    registeredPlugin = pluginList.data.find(({ id }) => id === adapterName)
+    if (registeredPlugin && commands.some(({ name }) => name === "pstack:poteto-mode")) break
     await delay(100)
   }
+  assert.ok(registeredPlugin, `missing plugin: ${adapterName}`)
   const skillIDs = (await readdir(join(plugin, "skills"), { withFileTypes: true }))
     .filter((entry) => entry.isDirectory()).map(({ name }) => name).sort()
   assert.ok(skillIDs.includes("poteto-mode"))

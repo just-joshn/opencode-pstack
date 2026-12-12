@@ -1,4 +1,4 @@
-# pstack for OpenCode v2
+# pstack-opencode-adaptor
 
 This adapter runs [Lauren Tan's pstack](https://github.com/cursor/plugins/tree/main/pstack) in OpenCode. It includes the upstream skills, their scripts and references, both subagents, the guide, and the three Cursor Team Kit skills pstack calls.
 
@@ -9,15 +9,17 @@ Use OpenCode v2.5.1. From a checkout of this repository, run `npm ci`. Add the a
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": ["/absolute/path/to/opencode-pstack"],
+  "plugins": ["/absolute/path/to/pstack-opencode-adaptor"],
 }
 ```
 
 OpenCode also supports [installing a Git revision](https://opencode.ai/docs/plugins/#manage). For a revision that includes this adapter, use:
 
 ```sh
-opencode plugin add 'github:just-joshn/opencode-pstack#<commit>'
+opencode plugin add 'github:just-joshn/pstack-opencode-adaptor#<commit>'
 ```
+
+To disable the plugin by ID, append `"-pstack-opencode-adaptor"` to `plugins`.
 
 ## Use pstack
 
